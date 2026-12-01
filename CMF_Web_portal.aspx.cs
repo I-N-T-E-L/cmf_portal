@@ -6624,7 +6624,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         }
     }
 
-    private static string ExtractSelectedFilterValues(DropDownList ddl)
+    private static string ExtractSelectedFilterValues(ListControl ddl)
     {
         if (ddl == null) return "All";
         string[] values = HttpContext.Current != null && HttpContext.Current.Request != null
@@ -6642,115 +6642,136 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
             return nonAll.Length > 0 ? string.Join(",", nonAll) : "All";
         }
 
+        var selectedFromItems = ddl.Items.Cast<ListItem>()
+            .Where(item => item.Selected && !string.IsNullOrWhiteSpace(item.Value) && !item.Value.Equals("All", StringComparison.OrdinalIgnoreCase))
+            .Select(item => item.Value.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        if (selectedFromItems.Length > 0)
+        {
+            return string.Join(",", selectedFromItems);
+        }
+
         return ddl.SelectedValue ?? "All";
     }
 
     protected void ddlOwnerHeader_SelectedIndexChanged(object sender, EventArgs e)
     {
-        DropDownList ddl = sender as DropDownList;
+        ListControl ddl = sender as ListControl;
         if (ddl != null)
         {
             Session["ownerFilter"] = ExtractSelectedFilterValues(ddl);
-            if (ddlOwnerTop != null) ddlOwnerTop.SelectedValue = ddl.SelectedValue;
+            string val = Session["ownerFilter"] as string;
+            if (ddlOwnerTop != null && val != null && !val.Contains(",")) ddlOwnerTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
 
     protected void ddlRvpReproHeader_SelectedIndexChanged(object sender, EventArgs e)
     {
-        DropDownList ddl = sender as DropDownList;
+        ListControl ddl = sender as ListControl;
         if (ddl != null)
         {
             Session["rvpReproFilter"] = ExtractSelectedFilterValues(ddl);
-            if (ddlRvpReproTop != null) ddlRvpReproTop.SelectedValue = ddl.SelectedValue;
+            string val = Session["rvpReproFilter"] as string;
+            if (ddlRvpReproTop != null && val != null && !val.Contains(",")) ddlRvpReproTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
 
     protected void ddlIdstHeader_SelectedIndexChanged(object sender, EventArgs e)
     {
-        DropDownList ddl = sender as DropDownList;
+        ListControl ddl = sender as ListControl;
         if (ddl != null)
         {
             Session["idstFilter"] = ExtractSelectedFilterValues(ddl);
-            if (ddlIdstTop != null) ddlIdstTop.SelectedValue = ddl.SelectedValue;
+            string val = Session["idstFilter"] as string;
+            if (ddlIdstTop != null && val != null && !val.Contains(",")) ddlIdstTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
 
     protected void ddlCompanyHeader_SelectedIndexChanged(object sender, EventArgs e)
     {
-        DropDownList ddl = sender as DropDownList;
+        ListControl ddl = sender as ListControl;
         if (ddl != null)
         {
             Session["companyFilter"] = ExtractSelectedFilterValues(ddl);
-            if (ddlCompanyTop != null) ddlCompanyTop.SelectedValue = ddl.SelectedValue;
+            string val = Session["companyFilter"] as string;
+            if (ddlCompanyTop != null && val != null && !val.Contains(",")) ddlCompanyTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
 
     protected void ddlDetailHeader_SelectedIndexChanged(object sender, EventArgs e)
     {
-        DropDownList ddl = sender as DropDownList;
+        ListControl ddl = sender as ListControl;
         if (ddl != null)
         {
             Session["detailFilter"] = ExtractSelectedFilterValues(ddl);
-            if (ddlDetailTop != null) ddlDetailTop.SelectedValue = ddl.SelectedValue;
+            string val = Session["detailFilter"] as string;
+            if (ddlDetailTop != null && val != null && !val.Contains(",")) ddlDetailTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
 
     protected void ddlComponentHeader_SelectedIndexChanged(object sender, EventArgs e)
     {
-        DropDownList ddl = sender as DropDownList;
+        ListControl ddl = sender as ListControl;
         if (ddl != null)
         {
             Session["componentFilter"] = ExtractSelectedFilterValues(ddl);
-            if (ddlComponentTop != null) ddlComponentTop.SelectedValue = ddl.SelectedValue;
+            string val = Session["componentFilter"] as string;
+            if (ddlComponentTop != null && val != null && !val.Contains(",")) ddlComponentTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
 
     protected void ddlComponentGroupHeader_SelectedIndexChanged(object sender, EventArgs e)
     {
-        DropDownList ddl = sender as DropDownList;
+        ListControl ddl = sender as ListControl;
         if (ddl != null)
         {
             Session["componentFilter"] = ExtractSelectedFilterValues(ddl);
-            if (ddlComponentTop != null) ddlComponentTop.SelectedValue = ddl.SelectedValue;
+            string val = Session["componentFilter"] as string;
+            if (ddlComponentTop != null && val != null && !val.Contains(",")) ddlComponentTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
 
     protected void ddlLosHeader_SelectedIndexChanged(object sender, EventArgs e)
     {
-        DropDownList ddl = sender as DropDownList;
+        ListControl ddl = sender as ListControl;
         if (ddl != null)
         {
             Session["losFilter"] = ExtractSelectedFilterValues(ddl);
-            if (ddlLosTop != null) ddlLosTop.SelectedValue = ddl.SelectedValue;
+            string val = Session["losFilter"] as string;
+            if (ddlLosTop != null && val != null && !val.Contains(",")) ddlLosTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
 
     protected void ddlMilestoneHeader_SelectedIndexChanged(object sender, EventArgs e)
     {
-        DropDownList ddl = sender as DropDownList;
+        ListControl ddl = sender as ListControl;
         if (ddl != null)
         {
             Session["milestoneFilter"] = ExtractSelectedFilterValues(ddl);
-            if (ddlMilestoneTop != null) ddlMilestoneTop.SelectedValue = ddl.SelectedValue;
+            string val = Session["milestoneFilter"] as string;
+            if (ddlMilestoneTop != null && val != null && !val.Contains(",")) ddlMilestoneTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
 
     protected void ddlStatusHeader_SelectedIndexChanged(object sender, EventArgs e)
     {
-        DropDownList ddl = sender as DropDownList;
+        ListControl ddl = sender as ListControl;
         if (ddl != null)
         {
             Session["issueStatusFilter"] = ExtractSelectedFilterValues(ddl);
-            if (ddlStatusTop != null) ddlStatusTop.SelectedValue = ddl.SelectedValue;
+            string val = Session["issueStatusFilter"] as string;
+            if (ddlStatusTop != null && val != null && !val.Contains(",")) ddlStatusTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
@@ -7410,7 +7431,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
     private void PopulateHeaderDropdown(string dropdownId, string viewStateKey, string sessionKey)
     {
         if (overall_request_details.HeaderRow == null) return;
-        DropDownList ddl = overall_request_details.HeaderRow.FindControl(dropdownId) as DropDownList;
+        ListControl ddl = overall_request_details.HeaderRow.FindControl(dropdownId) as ListControl;
         if (ddl != null && ViewState[viewStateKey] != null)
         {
             List<FilterItem> items = ViewState[viewStateKey] as List<FilterItem>;

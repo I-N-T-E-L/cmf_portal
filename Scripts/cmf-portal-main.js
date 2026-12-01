@@ -223,6 +223,7 @@ function toggleSidebar() {
             }
             choose(control, 0);
         });
+        summary.appendChild(reset);
         var list = document.createElement('div');
         list.className = 'portal-filter-menu-options';
         list.id = control.select.id + '_filterOptions';
