@@ -1,4 +1,87 @@
-﻿function runIssueRowAiAction(trigger, mode) {
+﻿function initializeWorkspaceTopScrollbar() {
+    var workspace = document.querySelector('#portalLayoutShell > .portal-main-workspace');
+    var header = document.querySelector('.portal-app-header');
+    if (!workspace || !header || workspace._topScrollbar) return;
+    var scrollbar = document.createElement('div');
+    var spacer = document.createElement('div');
+    scrollbar.className = 'portal-workspace-top-scroll';
+    scrollbar.hidden = true;
+    scrollbar.tabIndex = 0;
+    scrollbar.setAttribute('role', 'region');
+    scrollbar.setAttribute('aria-label', 'Horizontal workspace scroll');
+    scrollbar.title = 'Horizontal workspace scroll';
+    spacer.setAttribute('aria-hidden', 'true');
+    scrollbar.appendChild(spacer);
+    header.after(scrollbar);
+    workspace._topScrollbar = scrollbar;
+    var queued = false;
+
+    function update() {
+        queued = false;
+        var range = Math.max(0, workspace.scrollWidth - workspace.clientWidth);
+        var headerBounds = header.getBoundingClientRect();
+        var left = Math.max(0, workspace.getBoundingClientRect().left);
+        var visibleWidth = Math.min(workspace.clientWidth, headerBounds.right - left);
+        scrollbar.hidden = visibleWidth <= 0 || range <= 1;
+        if (scrollbar.hidden) return;
+        var top = headerBounds.bottom + 'px';
+        if (scrollbar.style.top !== top) scrollbar.style.top = top;
+        var position = left + 'px';
+        var visible = visibleWidth + 'px';
+        if (scrollbar.style.left !== position) scrollbar.style.left = position;
+        if (scrollbar.style.width !== visible) scrollbar.style.width = visible;
+        var width = (scrollbar.clientWidth + range) + 'px';
+        if (spacer.style.width !== width) spacer.style.width = width;
+        if (Math.abs(scrollbar.scrollLeft - workspace.scrollLeft) > 1) scrollbar.scrollLeft = workspace.scrollLeft;
+    }
+
+    function queueUpdate() {
+        if (queued) return;
+        queued = true;
+        window.requestAnimationFrame(update);
+    }
+
+    scrollbar.addEventListener('scroll', function () {
+        if (Math.abs(workspace.scrollLeft - scrollbar.scrollLeft) > 1) workspace.scrollLeft = scrollbar.scrollLeft;
+    }, { passive: true });
+    workspace.addEventListener('scroll', function () {
+        if (Math.abs(scrollbar.scrollLeft - workspace.scrollLeft) > 1) scrollbar.scrollLeft = workspace.scrollLeft;
+    }, { passive: true });
+    scrollbar.addEventListener('keydown', function (event) {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        var next = event.key === 'ArrowLeft' ? scrollbar.scrollLeft - 40
+            : event.key === 'ArrowRight' ? scrollbar.scrollLeft + 40
+            : event.key === 'Home' ? 0 : event.key === 'End' ? scrollbar.scrollWidth : null;
+        if (next === null) return;
+        event.preventDefault();
+        scrollbar.scrollLeft = next;
+        workspace.scrollLeft = scrollbar.scrollLeft;
+    });
+    window.addEventListener('resize', queueUpdate);
+    window.addEventListener('scroll', queueUpdate, { passive: true });
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', queueUpdate);
+    if (typeof ResizeObserver !== 'undefined') {
+        var resizeObserver = new ResizeObserver(queueUpdate);
+        resizeObserver.observe(workspace);
+        resizeObserver.observe(header);
+        Array.from(workspace.children).forEach(function (child) {
+            if (child !== scrollbar) resizeObserver.observe(child);
+        });
+    }
+    if (typeof MutationObserver !== 'undefined') {
+        var mutationObserver = new MutationObserver(function (records) {
+            if (records.some(function (record) { return !scrollbar.contains(record.target); })) queueUpdate();
+        });
+        mutationObserver.observe(workspace, { childList: true, subtree: true, attributes: true,
+            attributeFilter: ['class', 'style', 'hidden'] });
+    }
+    queueUpdate();
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initializeWorkspaceTopScrollbar);
+else initializeWorkspaceTopScrollbar();
+
+function runIssueRowAiAction(trigger, mode) {
     var row = trigger.closest('tr');
     var button = row.querySelector(mode === 'details' ? '.field-sightingid .issue-details-ai-btn' : '.field-status .issue-details-ai-btn');
     if (!button) {

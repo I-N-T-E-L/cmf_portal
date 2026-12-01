@@ -85,6 +85,7 @@
 :is(#homePlatformInsights, #homeOverallInsights) .ci-briefing-panel[hidden] { display: none; }
 :is(#homePlatformInsights, #homeOverallInsights) .ci-platform-section { min-width: 0; border-radius: 8px; overflow-wrap: anywhere; }
 :is(#homePlatformInsights, #homeOverallInsights) .ci-platform-bullets { margin: 6px 0 0; padding-left: 48px; list-style: disc; }
+:is(#homePlatformInsights, #homeOverallInsights) ol.ci-platform-bullets { list-style: decimal; }
 :is(#homePlatformInsights, #homeOverallInsights) .ci-platform-bullets > li { min-width: 0; margin: 0 0 6px; overflow-wrap: anywhere; }
 :is(#homePlatformInsights, #homeOverallInsights) .ci-platform-bullets > li:last-child { margin-bottom: 0; }
 :is(#homePlatformInsights, #homeOverallInsights) .ci-platform-bullets .ci-evidence { margin: 0; line-height: 1.45; }

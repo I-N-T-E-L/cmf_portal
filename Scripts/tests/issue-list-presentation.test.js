@@ -808,7 +808,7 @@ test('header stays outside native workspace horizontal scrolling without JavaScr
     assert.match(page, /<\/header>[\s\S]*?<div class="container-scroller">/);
     assert.match(theme, /body \.container-scroller \{\s*overflow: visible !important;\s*\}/);
     assert.match(theme, /body #portalLayoutShell > \.portal-main-workspace \{\s*overflow-x: auto !important;/);
-    assert.match(theme, /body \.portal-app-header \{\s*position: relative !important;\s*top: auto !important;/);
+    assert.match(theme, /body \.portal-app-header \{\s*position: sticky !important;\s*top: 0 !important;/);
     assert.doesNotMatch(mainScript, /syncHeaderHorizontalPosition|header\.style\.setProperty\('left'/);
 });
 
@@ -820,7 +820,7 @@ test('header shows the existing total visits label below the updated timestamp',
     assert.doesNotMatch(header[0].match(/<div id="updateinfo"[\s\S]*?<\/div>\s*<\/header>/)[0], /session_count/);
     assert.match(theme, /body \.portal-app-header \.portal-header-metadata \{\s*display: flex;\s*flex-direction: column;\s*align-items: flex-start;/);
     assert.match(theme, /body \.portal-app-header \.portal-header-visits \{[^}]*font-size: 12px;[^}]*font-variant-numeric: tabular-nums;/);
-    assert.match(page, /cmf-portal-theme\.css\?v=20261120-header-visits-v8/);
+    assert.match(page, /cmf-portal-theme\.css\?v=20261130-top-scroll-v4/);
     assert.match(server, /string session_count_table = "CMFUserVisitCounts_Final";/);
     assert.match(server, /SET SessionCount = SessionCount \+ 1 WHERE Username = @username/);
     assert.match(server, /SELECT ISNULL\(SUM\(SessionCount\), 0\) FROM/);
@@ -829,8 +829,75 @@ test('header shows the existing total visits label below the updated timestamp',
 test('left menu uses native sticky positioning without scroll-frame corrections', () => {
     const mainScript = fs.readFileSync(path.join(root, 'Scripts', 'cmf-portal-main.js'), 'utf8');
     assert.match(theme, /body #mainMenuSidebar \{\s*position: sticky !important;/);
+    assert.match(theme, /body #mainMenuSidebar \{[^}]*height: calc\(100vh - 64px\) !important;[^}]*top: 64px !important;/);
     assert.match(theme, /body:not\(\.modal-open\) \{\s*overflow: visible !important;/);
     assert.doesNotMatch(mainScript, /function (?:sync|clear)SidebarViewportStickiness|sidebar\.style\.setProperty\('(?:top|position)'/);
+});
+
+test('main menu defaults to collapsed on every load without changing filter persistence', () => {
+    const elements = {};
+    for (const id of ['mainMenuSectionBody', 'mainMenuToggleBtn', 'mainMenuSidebar', 'portalLayoutShell',
+        'mainMenuReopenBtn', 'issueTopFilterBody', 'issueFiltersToggleBtn']) {
+        const classes = new Set();
+        elements[id] = {
+            classList: { add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name) },
+            attributes: {},
+            setAttribute(name, value) { this.attributes[name] = value; },
+            querySelector: () => ({ textContent: '' })
+        };
+    }
+    const stored = { 'cmf.collapsible.mainMenu': '0', 'cmf.collapsible.issueFilters.inline': '1' };
+    const writes = [];
+    const reads = [];
+    const context = vm.createContext({
+        document: { getElementById: id => elements[id] },
+        window: {},
+        localStorage: {
+            getItem(key) { reads.push(key); return stored[key] ?? null; },
+            setItem(key, value) { writes.push([key, value]); stored[key] = value; }
+        },
+        requestAnimationFrame: callback => callback(),
+        hidePendingCellTooltip() {},
+        formatIssueLongCells() {},
+        formatPendingLongCells() {}
+    });
+    for (const name of ['getCollapsibleConfig', 'setCollapsibleSection', 'toggleCollapsibleSection', 'initCollapsibleSections']) {
+        const definition = page.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'));
+        assert.ok(definition, name);
+        vm.runInContext(definition[0], context);
+    }
+    context.initCollapsibleSections();
+    assert.equal(elements.mainMenuSectionBody.classList.contains('is-collapsed'), true);
+    assert.equal(elements.portalLayoutShell.classList.contains('main-menu-collapsed'), true);
+    assert.equal(elements.mainMenuToggleBtn.attributes['aria-expanded'], 'false');
+    assert.equal(elements.issueTopFilterBody.classList.contains('is-collapsed'), true);
+    assert.deepEqual(reads, ['cmf.collapsible.issueFilters.inline']);
+    context.toggleCollapsibleSection('mainMenu');
+    assert.equal(elements.mainMenuToggleBtn.attributes['aria-expanded'], 'true');
+    assert.equal(elements.mainMenuSidebar.classList.contains('is-collapsed'), false);
+    assert.equal(writes.length, 0);
+    context.initCollapsibleSections();
+    assert.equal(elements.mainMenuSidebar.classList.contains('is-collapsed'), true);
+    context.toggleCollapsibleSection('issueFilters');
+    assert.deepEqual(writes, [['cmf.collapsible.issueFilters.inline', '0']]);
+    assert.match(page, /<div class="portal-layout-shell main-menu-collapsed" id="portalLayoutShell">/);
+    assert.match(page, /<aside class="portal-left-nav is-collapsed" id="mainMenuSidebar">/);
+    assert.match(page, /id="mainMenuToggleBtn"[^>]*aria-expanded="false"/);
+    assert.match(page, /id="mainMenuSectionBody" class="collapsible-body is-collapsed"/);
+});
+
+test('main menu expansion overlays a fixed icon rail on desktop and mobile', () => {
+    const layout = theme.match(/body #portalLayoutShell \{([^}]*)\}/);
+    const collapsedLayout = theme.match(/body #portalLayoutShell\.main-menu-collapsed \{([^}]*)\}/);
+    assert.match(layout[1], /grid-template-columns: 54px minmax\(0, 1fr\) !important;/);
+    assert.match(collapsedLayout[1], /grid-template-columns: 54px minmax\(0, 1fr\) !important;/);
+    const sidebar = theme.match(/body #mainMenuSidebar \{([^}]*)\}/);
+    assert.match(sidebar[1], /width: 168px !important;/);
+    assert.match(sidebar[1], /z-index: 90 !important;/);
+    const mobile = theme.slice(theme.indexOf('@media (max-width: 900px)'));
+    assert.match(mobile, /body #mainMenuSidebar\.is-collapsed \{/);
+    assert.doesNotMatch(mobile, /body #mainMenuSidebar \{/);
+    assert.doesNotMatch(mobile, /body #mainMenuSidebar \.portal-section-header/);
 });
 
 test('AI Insights hides pagination for empty views while retaining the empty-state message', () => {
@@ -1299,6 +1366,87 @@ test('AI Insights keeps its seven-day input independent of calendar-week chart c
     assert.match(script, /rendered-dashboard-v4/);
 });
 
+test('workspace top scrollbar appears only for overflow and synchronizes both directions', () => {
+    const script = fs.readFileSync(path.join(root, 'Scripts', 'cmf-portal-main.js'), 'utf8');
+    const frames = [], elements = [], resizeTargets = [], windowEvents = {};
+    let mutationCallback, resizeCallback;
+    let workspaceTop = 64;
+    const header = { clientWidth: 900, children: [], after(element) { this.nextSibling = element; },
+        getBoundingClientRect() { return { left: 0, top: 0, right: 900, bottom: 64 }; } };
+    const workspace = { clientWidth: 700, scrollWidth: 700, scrollLeft: 0, children: [], handlers: {},
+        insertBefore(element) { this.children.unshift(element); },
+        getBoundingClientRect() { return { left: 54, top: workspaceTop }; },
+        addEventListener(name, handler) { this.handlers[name] = handler; } };
+    const context = vm.createContext({
+        document: { querySelector: selector => selector === '.portal-app-header' ? header : workspace, createElement() {
+            const element = { clientWidth: 700, scrollWidth: 1000, scrollLeft: 0, style: {}, attributes: {}, handlers: {},
+                appendChild(child) { this.child = child; }, setAttribute(name, value) { this.attributes[name] = value; },
+                contains(target) { return target === this || target === this.child; },
+                addEventListener(name, handler) { this.handlers[name] = handler; } };
+            elements.push(element);
+            return element;
+        } },
+        window: { requestAnimationFrame(callback) { frames.push(callback); }, addEventListener(name, callback) { windowEvents[name] = callback; } },
+        ResizeObserver: class { constructor(callback) { resizeCallback = callback; } observe(target) { resizeTargets.push(target); } },
+        MutationObserver: class { constructor(callback) { mutationCallback = callback; } observe() {} }
+    });
+    vm.runInContext(script.match(/function initializeWorkspaceTopScrollbar\(\) \{[\s\S]*?\r?\n\}/)[0], context);
+    const update = () => frames.splice(0).forEach(callback => callback());
+    context.initializeWorkspaceTopScrollbar();
+    update();
+    const [bar, spacer] = elements;
+    assert.equal(bar.hidden, true);
+    assert.equal(bar.tabIndex, 0);
+    assert.equal(bar.attributes['aria-label'], 'Horizontal workspace scroll');
+    assert.equal(header.nextSibling, bar, 'The scrollbar must be a separate element immediately below the blue header.');
+    assert.equal(header.children.length, 0, 'The scrollbar must not be part of the blue strip.');
+    assert.equal(workspace.children.length, 0, 'The scrollbar must not create an extra workspace row.');
+    context.initializeWorkspaceTopScrollbar();
+    assert.equal(elements.length, 2, 'Initialization must not duplicate the scrollbar.');
+    assert.ok(resizeTargets.includes(workspace));
+    assert.ok(resizeTargets.includes(header));
+    workspace.scrollWidth = 1000;
+    resizeCallback();
+    update();
+    assert.equal(bar.hidden, false);
+    assert.equal(spacer.style.width, '1000px', 'Both scrollers must have the same range.');
+    assert.equal(bar.style.left, '54px');
+    assert.equal(bar.style.width, '700px');
+    assert.equal(bar.style.top, '64px');
+    workspaceTop = -300;
+    windowEvents.scroll();
+    update();
+    assert.equal(bar.style.left, '54px', 'Vertical scrolling must not shift the fixed scrollbar.');
+    assert.equal(bar.style.top, '64px');
+    assert.equal(bar.style.width, '700px');
+    bar.scrollLeft = 180;
+    bar.handlers.scroll();
+    assert.equal(workspace.scrollLeft, 180);
+    workspace.scrollLeft = 90;
+    workspace.handlers.scroll();
+    assert.equal(bar.scrollLeft, 90);
+    let prevented = false;
+    bar.handlers.keydown({ key: 'ArrowRight', preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(workspace.scrollLeft, 130);
+    bar.handlers.keydown({ key: 'Home', preventDefault() {} });
+    assert.equal(workspace.scrollLeft, 0);
+    mutationCallback([{ target: spacer }]);
+    assert.equal(frames.length, 0, 'Scrollbar updates must not trigger an observer loop.');
+    workspace.scrollWidth = 700;
+    mutationCallback([{ target: workspace }]);
+    update();
+    assert.equal(bar.hidden, true);
+    const styles = fs.readFileSync(path.join(root, 'Content', 'cmf-portal-theme.css'), 'utf8');
+    assert.match(styles, /body \.portal-workspace-top-scroll \{\s*position: fixed;\s*top: 64px;[\s\S]*?overflow-x: scroll;/);
+    assert.match(styles, /body \.portal-workspace-top-scroll \{[^}]*height: 11px;/);
+    assert.match(styles, /\.portal-workspace-top-scroll::-webkit-scrollbar \{ width: 10px; height: 10px; \}/);
+    assert.match(styles, /\.portal-workspace-top-scroll::-webkit-scrollbar-track \{ background: transparent; \}/);
+    assert.match(styles, /\.portal-workspace-top-scroll::-webkit-scrollbar-thumb \{\s*border-radius: 999px;\s*background: #adb8c6;/);
+    assert.match(styles, /\.portal-workspace-top-scroll:hover::-webkit-scrollbar-thumb \{ background: #adb8c6; \}/);
+    assert.match(styles, /\.portal-workspace-top-scroll\[hidden\] \{ display: none !important; \}/);
+});
+
 test('platform briefing separates Summary and Customer Issues panels with conditional Open and Pending boxes', () => {
     const script = fs.readFileSync(path.join(root, 'Scripts', 'cmf-dashboard-insights.js'), 'utf8');
     const context = vm.createContext({});
@@ -1323,12 +1471,66 @@ test('platform briefing separates Summary and Customer Issues panels with condit
     }
     assert.match(html, /<strong>Observation &lt;0&gt;:<\/strong>/);
     assert.match(html, /Highlights[\s\S]*Lowlights/);
+    const template = context.platformFindings({ Mode: 'ai', Pipeline: 'platform-summary-briefing-v1', Findings: [
+        { ...findings[0], Title: 'Broad Design Coverage', Summary: '17 of 20 designs (85%) have one or fewer open design-table records.' },
+        { ...findings[1], Title: 'Highest Design-Level Backlog', Summary: 'dell_nvl_trinity has 4 of 15 open design-table records (27%).' }
+    ] });
+    assert.match(template, /<h3><span>Lowlights<\/span><\/h3>/);
+    assert.doesNotMatch(template, /Areas Requiring Attention/);
+    assert.match(template, /<strong>Broad Design Coverage:<\/strong> 17 of 20 designs \(85%\)/);
+    assert.match(template, /<strong>Highest Design-Level Backlog:<\/strong> dell_nvl_trinity has 4 of 15 open design-table records \(27%\)/);
+    assert.doesNotMatch(html, /Areas Requiring Attention/);
+    assert.doesNotMatch(context.platformFindings({ Mode: 'ai', Pipeline: 'overall-page-briefing-v1', Findings: findings }), /Areas Requiring Attention/);
+    assert.doesNotMatch(context.platformFindings({ Mode: 'ai', Pipeline: 'platform-customer-briefing-v1', Findings: findings }), /Areas Requiring Attention/);
+    const recommendation = { ...findings[1], Id: 'recommendation', Section: 'recommendations',
+        Title: 'Improve Overall TPT', Summary: 'Investigate the contributors to the 17-day target deviation.' };
+    const recommended = context.platformFindings({ Mode: 'ai', Pipeline: 'platform-summary-briefing-v1',
+        Findings: [findings[0], findings[1], recommendation] });
+    assert.match(recommended, /Highlights[\s\S]*Lowlights[\s\S]*Recommended Focus Areas/);
+    assert.match(recommended, /<h3><span>Recommended Focus Areas<\/span><\/h3><ol class="ci-platform-bullets">/);
+    assert.equal((recommended.match(/data-finding-id="recommendation"/g) || []).length, 1);
+    const overallRecommended = context.platformFindings({ Mode: 'ai', Pipeline: 'overall-page-briefing-v1',
+        Findings: [findings[0], findings[1], recommendation] });
+    assert.match(overallRecommended, /Highlights[\s\S]*Lowlights[\s\S]*Recommended Focus Areas/);
+    assert.match(overallRecommended, /<h3><span>Recommended Focus Areas<\/span><\/h3><ol class="ci-platform-bullets">/);
+    assert.equal((overallRecommended.match(/data-finding-id="recommendation"/g) || []).length, 1);
+    assert.match(overallRecommended, /id="overall-insight-source-recommendation-toggle"/);
+    assert.match(recommended, /<strong>Improve Overall TPT:<\/strong> Investigate the contributors to the 17-day target deviation/);
+    assert.match(recommended, /aria-controls="platform-insight-source-recommendation"/);
+    const clientSections = [
+        ['highlights', 'Broad Design Coverage', '17 of 20 designs (85%) have one or fewer open design-table records.'],
+        ['highlights', 'Disposition TPT on Track', 'CMF Disposition TPT is meeting its defined target.'],
+        ['highlights', 'CMF Closure Rate', '91 of 122 accepted CMFs (75%) have been closed, including duplicates.'],
+        ['focus', 'Overall TPT Exceeds Target', 'CMF Overall TPT is 17 days above target, indicating a need to improve end-to-end turnaround time.'],
+        ['focus', 'Aged CMF Assessments', '2 of 8 pending CMF assessments (25%) have exceeded the 2-day threshold.'],
+        ['focus', 'Open Records Concentrated in HW and iGFX', 'HW accounts for 8 of 15 open records (53%), followed by iGFX with 7 (47%).'],
+        ['focus', 'Highest Design-Level Backlog', 'dell_nvl_trinity has 4 of 15 open design-table records (27%), the highest among all designs.'],
+        ['focus', 'iGFX Assessment Backlog', 'iGFX accounts for 2 of 8 pending CMF assessments (25%).'],
+        ['recommendations', 'Improve Overall TPT', 'Identify and address the primary contributors to the 17-day target deviation.'],
+        ['recommendations', 'Reduce Open Backlog', 'Prioritize outstanding HW, iGFX, and dell_nvl_trinity records.'],
+        ['recommendations', 'Clear Aged Assessments', 'Resolve the 2 CMF assessments pending beyond 2 days.']
+    ].map(([Section, Title, Summary], index) => ({ ...findings[1], Id: 'client-' + index, Section, Title, Summary }));
+    const fullClient = context.platformFindings({ Mode: 'ai', Pipeline: 'platform-summary-briefing-v1', Findings: clientSections });
+    for (const finding of clientSections) {
+        assert.ok(fullClient.includes('<strong>' + finding.Title + ':</strong> ' + finding.Summary));
+        assert.equal((fullClient.match(new RegExp('data-finding-id="' + finding.Id + '"', 'g')) || []).length, 1);
+        assert.ok(fullClient.includes('aria-controls="platform-insight-source-' + finding.Id + '"'));
+    }
+    assert.ok(fullClient.indexOf('Broad Design Coverage') < fullClient.indexOf('Disposition TPT on Track'));
+    assert.ok(fullClient.indexOf('Overall TPT Exceeds Target') < fullClient.indexOf('Improve Overall TPT'));
+    assert.ok(fullClient.indexOf('Highest Design-Level Backlog') < fullClient.indexOf('Reduce Open Backlog'));
+    assert.ok(fullClient.indexOf('Aged CMF Assessments') < fullClient.indexOf('Clear Aged Assessments'));
+    assert.match(context.platformFindings({ Mode: 'ai', Pipeline: 'platform-summary-briefing-v1', Findings: [recommendation] }), /Recommended Focus Areas/);
+    assert.doesNotMatch(template, /Recommended Focus Areas|<ol/);
+    for (const pipeline of ['platform-page-briefing-v3', 'platform-customer-briefing-v1'])
+        assert.doesNotMatch(context.platformFindings({ Mode: 'ai', Pipeline: pipeline, Findings: [recommendation] }), /Recommended Focus Areas|Improve Overall TPT/);
     assert.doesNotMatch(html, /Changes Over Time|Concentrations &amp; Exposure|Assessment Queue|Lowlights \/ Focus Areas/);
     assert.match(html, /Evidence &amp; analysis 0 <button[^>]+aria-expanded="false"[^>]+aria-controls="platform-insight-source-f0"/);
     assert.match(html, /<i class="fas fa-link" aria-hidden="true"><\/i><\/button><\/p><details class="ci-support" id="platform-insight-source-f0"/);
     assert.equal((html.match(/title="Source and justification for Observation &lt;/g) || []).length, 19);
     assert.doesNotMatch(html, />\s*Source<\/button>/);
     const styles = fs.readFileSync(path.join(root, 'Content', 'cmf-dashboard-insights.css'), 'utf8');
+    assert.match(styles, /:is\(#homePlatformInsights, #homeOverallInsights\) ol\.ci-platform-bullets \{ list-style: decimal; \}/);
     assert.match(styles, /:is\(#homePlatformInsights, #homeOverallInsights\) \.ci-platform-bullets \{[^}]*padding-left: 48px/);
     assert.match(styles, /:is\(#homePlatformInsights, #homeOverallInsights\) \.ci-source-summary \{ display: none; \}/);
     assert.match(styles, /:is\(#homePlatformInsights, #homeOverallInsights\) \.ci-support \{ border-top: 0; margin-top: 0; \}/);
@@ -1631,53 +1833,68 @@ test('platform panels publish Summary first and isolate customer polling failure
     context.loadPlatform(state, false);
     assert.equal(requests[0].url, 'CMF_Web_portal.aspx/GetPlatformDashboardSummaryBriefing');
     await reply(0, { Success: true, Pipeline: 'platform-summary-briefing-v1', Mode: 'ai-loading', Progress: 45, Findings: [{ Title: 'DRAFT' }] });
-    assert.equal(requests.length, 1);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].url, 'CMF_Web_portal.aspx/GetPlatformDashboardCustomerBriefing');
+    assert.deepEqual(requests[1].body, { platform: state.platform, snapshotKey: state.snapshotKey, refresh: false });
+    assert.ok(!events.includes('summary-visible'), 'Customer work starts before Summary finishes, without publishing drafts.');
+    const warmController = state.prefetchController;
+    await reply(1, { Success: true, Pipeline: 'platform-customer-briefing-v1', Mode: 'ai', Findings: [{ Title: 'PREFETCH MUST NOT PUBLISH' }] });
+    assert.equal(state.customerData, null);
     assert.equal(state.data.Findings.length, 0);
-    Array.from(timers.values()).find(timer => timer.delay === 3000).callback();
+    Array.from(timers.values()).find(timer => timer.delay === 1500).callback();
     const summary = { Success: true, Pipeline: 'platform-summary-briefing-v1', Mode: 'ai', Findings: [{ Id: 'f1', Title: 'Reviewed Summary' }] };
-    await reply(1, summary);
-    assert.equal(requests[2].url, 'CMF_Web_portal.aspx/GetPlatformDashboardCustomerBriefing');
-    assert.ok(events.indexOf('summary-visible') < events.indexOf(requests[2].url));
+    await reply(2, summary);
+    assert.equal(requests[3].url, 'CMF_Web_portal.aspx/GetPlatformDashboardCustomerBriefing');
+    assert.ok(events.indexOf('summary-visible') < events.lastIndexOf(requests[3].url));
     assert.equal(state.data, summary);
-    await reply(2, { Success: true, Pipeline: 'platform-customer-briefing-v1', Mode: 'ai-loading', Progress: 20, Findings: [{ Title: 'CUSTOMER DRAFT' }] });
+    await reply(3, { Success: true, Pipeline: 'platform-customer-briefing-v1', Mode: 'ai-loading', Progress: 20, Findings: [{ Title: 'CUSTOMER DRAFT' }] });
     assert.equal(state.data, summary);
     assert.equal(state.customerData.Findings.length, 0);
     Array.from(timers.values()).filter(timer => timer.delay === 3000).at(-1).callback();
-    await reply(3, { Success: true, Pipeline: 'platform-customer-briefing-v1', Mode: 'ai-unavailable', FailureCode: 'provider-authorization', Findings: [] });
+    await reply(4, { Success: true, Pipeline: 'platform-customer-briefing-v1', Mode: 'ai-unavailable', FailureCode: 'provider-authorization', Findings: [] });
     assert.equal(state.data, summary);
     assert.equal(state.customerData.Mode, 'ai-unavailable');
     context.loadPlatform(state, true, 'customers');
-    assert.equal(requests[4].url, 'CMF_Web_portal.aspx/GetPlatformDashboardCustomerBriefing');
-    assert.equal(requests[4].body.refresh, true);
+    assert.equal(requests[5].url, 'CMF_Web_portal.aspx/GetPlatformDashboardCustomerBriefing');
+    assert.equal(requests[5].body.refresh, true);
     assert.equal(state.data, summary);
-    await reply(4, { Success: true, Pipeline: 'platform-summary-briefing-v1', Mode: 'ai', Findings: [{ Title: 'WRONG PANEL' }] });
+    await reply(5, { Success: true, Pipeline: 'platform-summary-briefing-v1', Mode: 'ai', Findings: [{ Title: 'WRONG PANEL' }] });
     assert.equal(state.customerData.Mode, 'ai-unavailable');
     assert.equal(state.data, summary);
     context.loadPlatform(state, true, 'customers');
     state.serial++;
-    await reply(5, { Success: true, Pipeline: 'platform-customer-briefing-v1', Mode: 'ai', Findings: [{ Title: 'STALE CUSTOMER' }] });
+    await reply(6, { Success: true, Pipeline: 'platform-customer-briefing-v1', Mode: 'ai', Findings: [{ Title: 'STALE CUSTOMER' }] });
     assert.equal(state.customerData.Mode, 'ai-loading');
     assert.equal(state.data, summary);
     context.loadPlatform(state, true, 'summary');
-    assert.equal(requests[6].url, 'CMF_Web_portal.aspx/GetPlatformDashboardSummaryBriefing');
-    await reply(6, summary);
-    assert.equal(requests[7].url, 'CMF_Web_portal.aspx/GetPlatformDashboardCustomerBriefing');
-    assert.equal(requests[7].body.refresh, false);
-    await reply(7, { Success: false, ReloadRequired: true });
+    assert.equal(requests[7].url, 'CMF_Web_portal.aspx/GetPlatformDashboardSummaryBriefing');
+    await reply(7, summary);
+    assert.equal(requests[8].url, 'CMF_Web_portal.aspx/GetPlatformDashboardCustomerBriefing');
+    assert.equal(requests[8].body.refresh, false);
+    await reply(8, { Success: false, ReloadRequired: true });
     assert.equal(state.data, summary);
     assert.equal(state.customerReloadRequired, true);
     context.loadPlatform(state, false);
-    await reply(8, { Success: false, ReloadRequired: true });
-    assert.equal(requests.length, 9);
+    await reply(9, { Success: false, ReloadRequired: true });
+    assert.equal(requests.length, 10);
     assert.equal(state.customerData.Mode, 'ai-unavailable');
     assert.equal(state.customerReloadRequired, true);
     state.data = { Mode: 'ai-loading', Progress: 45, Findings: [] };
     context.loadPlatform(state, true, 'customers');
-    await reply(9, { Success: true, Pipeline: 'platform-customer-briefing-v1', Mode: 'ai', Findings: [] });
-    assert.equal(requests[10].url, 'CMF_Web_portal.aspx/GetPlatformDashboardSummaryBriefing');
-    assert.equal(requests[10].body.refresh, false);
-    await reply(10, summary);
+    await reply(10, { Success: true, Pipeline: 'platform-customer-briefing-v1', Mode: 'ai', Findings: [] });
+    assert.equal(requests[11].url, 'CMF_Web_portal.aspx/GetPlatformDashboardSummaryBriefing');
+    assert.equal(requests[11].body.refresh, false);
+    await reply(11, summary);
     assert.equal(state.data, summary);
+    assert.equal(warmController.signal.aborted, false);
+    context.loadPlatform(state, false);
+    await reply(12, { Success: true, Pipeline: 'platform-summary-briefing-v1', Mode: 'ai-loading', Findings: [] });
+    const staleWarmController = state.prefetchController;
+    context.loadPlatform(state, true, 'customers');
+    assert.equal(staleWarmController.signal.aborted, true);
+    await reply(13, { Success: true, Pipeline: 'platform-customer-briefing-v1', Mode: 'ai', Findings: [{ Title: 'STALE PREFETCH' }] });
+    assert.equal(state.customerData.Mode, 'ai-loading');
+    assert.equal(state.customerData.Findings.length, 0);
 });
 
 test('platform panel markup and selected status preserve Summary during customer loading', () => {
