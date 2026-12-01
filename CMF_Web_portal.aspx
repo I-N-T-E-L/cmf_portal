@@ -19142,7 +19142,7 @@ td:nth-child(odd), th:nth-child(odd) {
                 mainMenu: {
                     bodyId: 'mainMenuSectionBody',
                     buttonId: 'mainMenuToggleBtn',
-                    storageKey: 'cmf.collapsible.mainMenu',
+                    defaultCollapsed: true,
                     containerId: 'mainMenuSidebar',
                     shellId: 'portalLayoutShell',
                     reopenButtonId: 'mainMenuReopenBtn'
@@ -19222,7 +19222,7 @@ td:nth-child(odd), th:nth-child(odd) {
                 }, 220);
             }
 
-            if (persistState) {
+            if (persistState && config.storageKey) {
                 try {
                     localStorage.setItem(config.storageKey, collapsed ? '1' : '0');
                 } catch (ignore) {
@@ -19251,7 +19251,7 @@ td:nth-child(odd), th:nth-child(odd) {
                 var cfg = all[sectionName];
                 var initialCollapsed = !!cfg.defaultCollapsed;
                 try {
-                    var storedState = localStorage.getItem(cfg.storageKey);
+                    var storedState = cfg.storageKey ? localStorage.getItem(cfg.storageKey) : null;
                     if (storedState !== null) {
                         initialCollapsed = storedState === '1';
                     }
@@ -27878,11 +27878,11 @@ td:nth-child(odd), th:nth-child(odd) {
             }
         }
 </script>
-    <script src="Scripts/cmf-portal-main.js?v=20261103-title-actions"></script>
-    <script src="Scripts/cmf-dashboard-insights.js?v=43"></script>
+    <script src="Scripts/cmf-portal-main.js?v=20261130-top-scroll-v3"></script>
+    <script src="Scripts/cmf-dashboard-insights.js?v=49"></script>
 
-    <link rel="stylesheet" href="Content/cmf-portal-theme.css?v=20261120-header-visits-v8" />
-    <link rel="stylesheet" href="Content/cmf-dashboard-insights.css?v=39" />
+    <link rel="stylesheet" href="Content/cmf-portal-theme.css?v=20261130-top-scroll-v4" />
+    <link rel="stylesheet" href="Content/cmf-dashboard-insights.css?v=47" />
 
 </head>
 
@@ -28011,17 +28011,17 @@ Submit
                 <asp:ScriptManager ID="ScriptManager1" runat="server">
                 </asp:ScriptManager>
 
-                <div class="portal-layout-shell" id="portalLayoutShell">
-                    <aside class="portal-left-nav" id="mainMenuSidebar">
+                <div class="portal-layout-shell main-menu-collapsed" id="portalLayoutShell">
+                    <aside class="portal-left-nav is-collapsed" id="mainMenuSidebar">
                         <div class="portal-section-header">
-                            <button type="button" id="mainMenuToggleBtn" class="portal-collapse-btn" aria-expanded="true" onclick="toggleCollapsibleSection('mainMenu')" title="Collapse menu" aria-label="Collapse menu">
-                                <span class="toggle-label">&lt;&lt;</span>
+                            <button type="button" id="mainMenuToggleBtn" class="portal-collapse-btn" aria-expanded="false" onclick="toggleCollapsibleSection('mainMenu')" title="Expand menu labels" aria-label="Expand menu labels">
+                                <span class="toggle-label">&gt;&gt;</span>
                             </button>
                         </div>
                         <div class="portal-nav-active-title" aria-live="polite">
                             <asp:Label ID="lblActiveViewTitle" runat="server" Text="Issue List" />
                         </div>
-                        <div id="mainMenuSectionBody" class="collapsible-body">
+                        <div id="mainMenuSectionBody" class="collapsible-body is-collapsed">
                             <asp:LinkButton ID="lnkNavHome" runat="server" CssClass="portal-nav-link" OnClick="btnShowHomeDashboard_Click" aria-label="Dashboard" ToolTip="Dashboard"><i class="fas fa-chart-pie" aria-hidden="true"></i><span>Dashboard</span></asp:LinkButton>
                             <asp:LinkButton ID="lnkNavCmfSummary" runat="server" CssClass="portal-nav-link" OnClick="btnShowGridView3_Click" Visible="false"><i class="fas fa-table-list" aria-hidden="true"></i><span>CMF Summary</span></asp:LinkButton>
                             <asp:LinkButton ID="lnkNavIssueList" runat="server" CssClass="portal-nav-link" OnClick="btnShowGridView1_Click" aria-label="Issue List" ToolTip="Issue List"><i class="fas fa-fire" aria-hidden="true"></i><span>Issue List</span></asp:LinkButton>

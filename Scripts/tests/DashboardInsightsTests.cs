@@ -6,6 +6,225 @@ using System.Linq;
 
 public static class DashboardInsightsTests
 {
+    private static void CheckPlatformSummaryPercentages()
+    {
+        var measurement = new CmfFactMeasurement { Name = "Open", Current = 8m, Denominator = 15m,
+            Unit = "records", CurrentDate = "2026-11-30" };
+        var source = new CmfPlatformBriefingSource { Platform = "NVL_H", Panel = "summary", Hash = "recommendation-fixture",
+            Scope = "NVL H", CapturedAt = "2026-11-30", Evidence = new List<CmfPlatformBriefingEvidence> {
+            new CmfPlatformBriefingEvidence { Id = "e1", Subject = "HW", Section = "ComponentSummary", Kind = "current",
+                Context = new Dictionary<string, string>(), Measurements = new List<CmfFactMeasurement> { measurement } } } };
+        string draft = "{\"findings\":[{\"title\":\"HW open records\",\"summary\":\"HW accounts for 8 of 15 open records (53%).\",\"kind\":\"pattern\",\"tone\":\"attention\",\"section\":\"focus\",\"evidenceIds\":[\"e1\"],\"support\":[{\"evidenceId\":\"e1\",\"measurementNames\":[\"Open\"],\"explanation\":\"The selected Open field establishes the ingredient share within its explicit population.\"}]}]}";
+        Check(CmfPlatformBriefingService.Validate(source, draft).Count == 1, "A verified rounded platform Summary percentage was rejected.");
+        string recommendation = draft.Replace("\"section\":\"focus\"", "\"section\":\"recommendations\"")
+            .Replace("HW open records", "Reduce HW Open Backlog")
+            .Replace("HW accounts for 8 of 15 open records (53%).", "Prioritize outstanding HW Open records.");
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        Func<string, string> withObservation = output => serializer.Serialize(new { findings =
+            ((object[])((Dictionary<string, object>)serializer.DeserializeObject(draft))["findings"])
+                .Concat((object[])((Dictionary<string, object>)serializer.DeserializeObject(output))["findings"]) });
+        bool missingObservationRejected = false;
+        try { CmfPlatformBriefingService.Validate(source, recommendation); }
+        catch (InvalidOperationException exception) { missingObservationRejected = (string)exception.Data["RejectedCheck"] == "recommendation-basis"; }
+        Check(missingObservationRejected, "A recommendation replaced its factual Lowlight.");
+        var recommended = CmfPlatformBriefingService.Validate(source, withObservation(recommendation)).Single(item => item.Section == "recommendations");
+        Check(recommended.Section == "recommendations" && recommended.Evidence.Single().Text.Contains("Rounded share of Open: 53%"),
+            "Recommended focus lost its section or source evidence.");
+        string copiedSentence = recommendation.Replace("Prioritize outstanding HW Open records.", "HW accounts for 8 of 15 open records (53%).");
+        bool copiedObservationRejected = false;
+        try { CmfPlatformBriefingService.Validate(source, withObservation(copiedSentence)); }
+        catch (InvalidOperationException exception) { copiedObservationRejected = (string)exception.Data["RejectedCheck"] == "recommendation-basis"; }
+        Check(copiedObservationRejected, "A recommendation duplicated the entire factual sentence.");
+        source.Evidence[0].Measurements.Add(new CmfFactMeasurement { Name = "Pending", Current = 2m, Denominator = 8m, Unit = "records", CurrentDate = "2026-11-30" });
+        bool differentFieldRejected = false;
+        try { CmfPlatformBriefingService.Validate(source, withObservation(recommendation.Replace("\"Open\"", "\"Pending\""))); }
+        catch (InvalidOperationException exception) { differentFieldRejected = (string)exception.Data["RejectedCheck"] == "recommendation-basis"; }
+        Check(differentFieldRejected, "Sharing an evidence ID bypassed exact observation-field pairing.");
+        source.Evidence[0].Measurements.RemoveAt(1);
+        foreach (string invalidRecommendation in new[] {
+            recommendation.Replace("\"attention\"", "\"neutral\""),
+            recommendation.Replace("\"recommendations\"", "\"unknown\"") })
+        {
+            bool rejected = false;
+            try { CmfPlatformBriefingService.Validate(source, invalidRecommendation); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "Invalid recommendation tone or section was accepted.");
+        }
+        foreach (string panel in new[] { "customers", "" })
+        {
+            source.Panel = panel;
+            bool rejected = false;
+            try { CmfPlatformBriefingService.Validate(source, recommendation); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "Recommendation section leaked outside platform Summary.");
+        }
+        source.Panel = "summary";
+        string originalPlatform = source.Platform;
+        source.Platform = CmfPlatformCatalog.OverallPlatformTableName;
+        source.Panel = null;
+        Check(CmfPlatformBriefingService.Validate(source, withObservation(recommendation)).Count == 2,
+            "Overall rejected a factual Lowlight and its source-backed action.");
+        bool overallMissingObservationRejected = false;
+        try { CmfPlatformBriefingService.Validate(source, recommendation); }
+        catch (InvalidOperationException exception) { overallMissingObservationRejected = (string)exception.Data["RejectedCheck"] == "recommendation-basis"; }
+        Check(overallMissingObservationRejected, "An Overall recommendation replaced its factual Lowlight.");
+        source.Platform = originalPlatform;
+        source.Panel = "summary";
+        measurement.Name = "Closed";
+        bool closureRecommendationRejected = false;
+        try { CmfPlatformBriefingService.Validate(source, recommendation.Replace("\"Open\"", "\"Closed\"")); }
+        catch (InvalidOperationException) { closureRecommendationRejected = true; }
+        Check(closureRecommendationRejected, "A closure-only finding was accepted as an actionable backlog recommendation.");
+        measurement.Name = "Open";
+        int generations = 0, reviews = 0;
+        var approved = CmfPlatformBriefingService.Generate(source, prompt => {
+            generations++;
+            return withObservation(generations == 1 ? recommendation.Replace("Reduce HW Open Backlog", "Guaranteed HW Closure") : recommendation);
+        }, prompt => {
+            reviews++;
+            var packet = (Dictionary<string, object>)serializer.DeserializeObject(prompt.Substring(prompt.IndexOf('\n') + 1));
+            var proposed = ((object[])packet["Findings"]).Cast<Dictionary<string, object>>().ToList();
+            var skeleton = (Dictionary<string, object>)packet["ResponseSkeleton"];
+            skeleton["complete"] = true;
+            foreach (Dictionary<string, object> check in (object[])skeleton["checks"])
+            {
+                bool supported = (string)proposed[Convert.ToInt32(check["index"])]["Title"] != "Guaranteed HW Closure";
+                foreach (string flag in new[] { "supported", "numbers", "scope", "comparisons", "significance" }) check[flag] = supported;
+                check["reason"] = supported ? "" : "Backlog counts support prioritization, not guaranteed closure; use a proposed review action without claiming a guaranteed outcome.";
+            }
+            return serializer.Serialize(skeleton);
+        }, prompt => { throw new Exception("A single recommendation requested ranking."); });
+        Check(generations == 2 && reviews == 2 && approved.Count == 2
+            && approved.Single(item => item.Section == "recommendations").Title == "Reduce HW Open Backlog", "A rejected recommendation bypassed fresh generation and independent review.");
+        Func<string, decimal, CmfFactMeasurement> tptMeasure = (name, value) => new CmfFactMeasurement {
+            Name = name, Current = value, Unit = "days", CurrentDate = "2026-11-30" };
+        var tptSource = new CmfPlatformBriefingSource { Platform = originalPlatform, Panel = "summary", Hash = "recommendation-tpt-fixture",
+            Scope = source.Scope, CapturedAt = source.CapturedAt, Evidence = new List<CmfPlatformBriefingEvidence> {
+                new CmfPlatformBriefingEvidence { Id = "e1", Section = "TPT", Subject = "CMF Overall TPT", Kind = "current",
+                    Context = new Dictionary<string, string>(), Measurements = new List<CmfFactMeasurement> {
+                        tptMeasure("CMF Overall TPT", 38m), tptMeasure("TPT target", 21m), tptMeasure("Difference from TPT target", 17m) } } } };
+        string tptDraft = serializer.Serialize(new { findings = new[] { new {
+            title = "Improve Overall TPT", summary = "Investigate the primary contributors to CMF Overall TPT exceeding target by 17 days.",
+            kind = "pattern", tone = "attention", section = "recommendations", evidenceIds = new[] { "e1" }, support = new[] { new {
+                evidenceId = "e1", measurementNames = new[] { "CMF Overall TPT", "TPT target", "Difference from TPT target" },
+                explanation = "The selected headline and its own target establish the exact deviation requiring investigation, not a known cause." } } } } });
+        var tptAction = (Dictionary<string, object>)((object[])((Dictionary<string, object>)serializer.DeserializeObject(tptDraft))["findings"])[0];
+        var tptObservation = (Dictionary<string, object>)serializer.DeserializeObject(serializer.Serialize(tptAction));
+        tptObservation["section"] = "focus";
+        tptObservation["title"] = "Overall TPT Exceeds Target";
+        tptObservation["summary"] = "CMF Overall TPT is 17 days above target, indicating a need to improve end-to-end turnaround time.";
+        Check(CmfPlatformBriefingService.Validate(tptSource, serializer.Serialize(new { findings = new[] { tptObservation } })).Count == 1,
+            "The client-style TPT Lowlight implication was rejected.");
+        tptDraft = serializer.Serialize(new { findings = new[] { tptObservation, tptAction } });
+        Check(CmfPlatformBriefingService.Validate(tptSource, tptDraft).Single(item => item.Section == "recommendations").Section == "recommendations",
+            "A grounded TPT action with its exact gap was rejected.");
+        bool wrongGapRejected = false;
+        try { CmfPlatformBriefingService.Validate(tptSource, tptDraft.Replace("17 days", "18 days")); }
+        catch (InvalidOperationException) { wrongGapRejected = true; }
+        Check(wrongGapRejected, "A TPT recommendation bypassed exact-gap validation.");
+        string generation = CmfPlatformBriefingService.AnalysisPrompt(source);
+        string review = CmfPlatformBriefingService.VerificationPrompt(source, CmfPlatformBriefingService.Validate(source, draft));
+        foreach (string rules in new[] { generation, review })
+            Check(rules.Contains("PLATFORM SUMMARY TEMPLATE") && rules.Contains("VERIFIED PERCENTAGES")
+                && rules.Contains("SOURCE BREVITY") && rules.Contains("not a limit on findings, fields or necessary evidence")
+                && rules.Contains("RECOMMENDED FOCUS AREAS") && rules.Contains("THREE sections")
+                && rules.Contains("PAIRED ACTIONS") && rules.Contains("not replace them")
+                && !rules.Contains("Move an actionable TPT")
+                && rules.Contains("Two records alone do not make a runner-up material")
+                && rules.Contains("minor rows stay in Source")
+                && !rules.Contains("TWO sections") && !rules.Contains("MUST use focus (Lowlights)")
+                && rules.Contains("halfway away from zero") && rules.Contains("Highest Design-Level Backlog")
+                && rules.Contains("Aged CMF Assessments") && !rules.Contains("NEVER percentages")
+                && !rules.Contains("at most 3 remaining words") && !rules.Contains("exact title 'Aged CMF pending'"),
+                "Platform Summary template generation/review retains conflicting old style rules.");
+        Check(CmfPlatformBriefingService.Validate(source, draft).Single().Evidence.Single().Text.Contains("Rounded share of Open: 53%"),
+            "Source does not disclose the independently derived percentage.");
+        foreach (string invalid in new[] { "54%", "53.3%", "-53%", "53%%" })
+        {
+            bool rejected = false;
+            try { CmfPlatformBriefingService.Validate(source, draft.Replace("53%", invalid)); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "An unsupported or malformed percentage was accepted: " + invalid);
+        }
+        foreach (decimal? denominator in new decimal?[] { null, 0m, 7m })
+        {
+            measurement.Denominator = denominator;
+            bool rejected = false;
+            try { CmfPlatformBriefingService.Validate(source, draft); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "A percentage used an unavailable, zero or smaller-than-numerator denominator.");
+        }
+        measurement.Current = 1m;
+        measurement.Denominator = 8m;
+        Check(CmfPlatformBriefingService.Validate(source, draft.Replace("8 of 15", "1 of 8").Replace("53%", "13%")).Count == 1,
+            "Percentage midpoint rounding is not away from zero.");
+        measurement.Current = 8m;
+        measurement.Denominator = 15m;
+        source.Panel = "customers";
+        bool customerRejected = false;
+        try { CmfPlatformBriefingService.Validate(source, draft); }
+        catch (InvalidOperationException) { customerRejected = true; }
+        Check(customerRejected, "Customer Issues unexpectedly permits percentages.");
+        source.Panel = null;
+        source.Platform = CmfPlatformCatalog.OverallPlatformTableName;
+        Check(CmfPlatformBriefingService.Validate(source, draft).Single().Evidence.Single().Text.Contains("Rounded share of Open: 53%"),
+            "Overall rejected or failed to disclose a verified same-field percentage.");
+        foreach (string invalid in new[] { "54%", "53.3%", "-53%", "53%%" })
+        {
+            bool rejected = false;
+            try { CmfPlatformBriefingService.Validate(source, draft.Replace("53%", invalid)); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "Overall accepted an unsupported or malformed percentage: " + invalid);
+        }
+        foreach (decimal? denominator in new decimal?[] { null, 0m, 7m })
+        {
+            measurement.Denominator = denominator;
+            bool rejected = false;
+            try { CmfPlatformBriefingService.Validate(source, draft); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "Overall accepted an unavailable or invalid percentage denominator.");
+        }
+        measurement.Denominator = 15m;
+        foreach (string rules in new[] { CmfPlatformBriefingService.AnalysisPrompt(source),
+            CmfPlatformBriefingService.VerificationPrompt(source, CmfPlatformBriefingService.Validate(source, withObservation(recommendation))) })
+            Check(rules.Contains("OVERALL SUMMARY TEMPLATE") && rules.Contains("PAIRED ACTIONS")
+                && rules.Contains("VERIFIED PERCENTAGES") && rules.Contains("SOURCE BREVITY")
+                && rules.Contains("at least two assessments") && rules.Contains("dated-age-chart denominator")
+                && rules.Contains("Overall retains material iDST") && !rules.Contains("NEVER percentages")
+                && !rules.Contains("TWO sections") && !rules.Contains("Omit oldest age, standalone iDST"),
+                "Overall generation/review lost the client format or its own population/materiality policies.");
+        tptSource.Platform = CmfPlatformCatalog.OverallPlatformTableName;
+        tptSource.Panel = null;
+        Check(CmfPlatformBriefingService.Validate(tptSource, tptDraft).Count == 2,
+            "Overall rejected the client TPT Lowlight and its exact-gap action.");
+        bool overallWrongGapRejected = false;
+        try { CmfPlatformBriefingService.Validate(tptSource, tptDraft.Replace("17 days", "18 days")); }
+        catch (InvalidOperationException exception) { overallWrongGapRejected = (string)exception.Data["RejectedCheck"] == "tpt-gap"; }
+        Check(overallWrongGapRejected, "Overall client TPT wording bypassed exact-gap validation.");
+        generations = 0;
+        reviews = 0;
+        var overallApproved = CmfPlatformBriefingService.Generate(source, prompt => {
+            generations++;
+            return withObservation(generations == 1 ? recommendation.Replace("Reduce HW Open Backlog", "Guaranteed HW Closure") : recommendation);
+        }, prompt => {
+            reviews++;
+            var packet = (Dictionary<string, object>)serializer.DeserializeObject(prompt.Substring(prompt.IndexOf('\n') + 1));
+            var proposed = ((object[])packet["Findings"]).Cast<Dictionary<string, object>>().ToList();
+            var skeleton = (Dictionary<string, object>)packet["ResponseSkeleton"];
+            skeleton["complete"] = true;
+            foreach (Dictionary<string, object> check in (object[])skeleton["checks"])
+            {
+                bool supported = (string)proposed[Convert.ToInt32(check["index"])]["Title"] != "Guaranteed HW Closure";
+                foreach (string flag in new[] { "supported", "numbers", "scope", "comparisons", "significance" }) check[flag] = supported;
+                check["reason"] = supported ? "" : "Open counts support proposed prioritization, not guaranteed closure.";
+            }
+            return serializer.Serialize(skeleton);
+        }, prompt => { throw new Exception("Overall client Summary requested unnecessary ranking."); });
+        Check(generations == 2 && reviews == 2 && overallApproved.Count == 2
+            && overallApproved.Single(item => item.Section == "recommendations").Title == "Reduce HW Open Backlog",
+            "An unapproved Overall recommendation bypassed fresh generation and independent review.");
+    }
+
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new Exception(message);
@@ -377,23 +596,34 @@ public static class DashboardInsightsTests
             "Overall did not retain concise total-only ingredient Sources and their distinct population.");
         string overallWriting = CmfPlatformBriefingService.AnalysisPrompt(source);
         string overallReview = CmfPlatformBriefingService.VerificationPrompt(source, new List<CmfPlatformBriefingFinding>());
-        Check(overallWriting.Contains("OVERALL CUSTOMER EXCLUSION") && overallReview.Contains("OVERALL CUSTOMER EXCLUSION")
+        Check(overallWriting.Contains("PANEL: Overall Summary only") && overallReview.Contains("PANEL: Overall Summary only")
+            && overallWriting.Contains("Customer Issues are out of scope") && overallReview.Contains("Customer Issues are out of scope")
             && !overallWriting.Contains("REPORTED CUSTOMER EXPOSURE") && !overallReview.Contains("REPORTED CUSTOMER EXPOSURE"),
             "Overall still sends excluded customer-generation or customer-review instructions to the provider.");
-        Check(overallWriting.Contains("SINGLE-PROMINENT-ITEM") && overallReview.Contains("SINGLE-PROMINENT-ITEM")
-            && overallWriting.Contains("NO target, minimum, top-N or maximum number of findings")
-            && overallWriting.Contains("one separate assessment per qualifying measure")
-            && overallWriting.Contains("separate material aging and unassigned-iDST observations")
-            && overallWriting.Contains("splits remain available, not mandatory")
-            && overallReview.Contains("do not reject its omission")
-            && overallWriting.Contains("CustomerIssues uses issue-based bullets")
-            && overallWriting.Contains("omit oldest age from bullets and selected Sources")
-            && overallReview.Contains("NO STANDALONE LOS"),
-            "Overall lost applicable platform Summary, optional-split, pending, TPT or Customer Issues rules.");
+        foreach (string rules in new[] { overallWriting, overallReview })
+            Check(rules.Contains("OVERALL SUMMARY TEMPLATE") && rules.Contains("THREE sections")
+                && rules.Contains("not a fixed 3/5/3 count") && rules.Contains("Each observation covers one distinct concern")
+                && rules.Contains("No additive targets") && rules.Contains("Separate aging, assignment and pending ingredient standouts")
+                && rules.Contains("Omit oldest age, LOS-only findings") && rules.Contains("Other distinct material platform, ingredient, OEM or dated-age observations")
+                && rules.Contains("exact column's total across OEMs") && rules.Contains("supplied same-field matrix denominators")
+                && rules.Contains("PAIRED ACTIONS") && rules.Contains("full source rows are ground truth") == (rules == overallReview),
+                "Overall lost its client Summary, distinct observations, full review or population policies.");
+        foreach (var share in new[] {
+            new { Row = oem, Names = new[] { "Open unique CMFs" }, Summary = "OEM A has 2 of 4 open unique CMFs (50%) in the OEM table.", Percent = "50%" },
+            new { Row = age, Names = new[] { "Pending assessments", "Minimum age", "Maximum age" }, Summary = "2 of 4 dated pending assessments (50%) are exactly 2 days old.", Percent = "50%" },
+            new { Row = overallIngredient, Names = new[] { "Open records including duplicates" }, Summary = "HW has 6 of 8 open records including duplicates (75%) in the Overall heatmap.", Percent = "75%" } })
+        {
+            string shareOutput = serializer.Serialize(new { findings = new[] { new {
+                title = "Scoped Open or Pending Share", summary = share.Summary, kind = "pattern", tone = "attention", section = "focus",
+                evidenceIds = new[] { share.Row.Id }, support = new[] { new { evidenceId = share.Row.Id, measurementNames = share.Names,
+                    explanation = "The selected count uses this field's explicit denominator and preserves its own population." } } } } });
+            Check(CmfPlatformBriefingService.Validate(source, shareOutput).Single().Evidence.Single().Text.Contains(share.Percent),
+                "Overall share validation or Source lost the " + share.Row.Section + " population.");
+        }
         string json = serializer.Serialize(source);
         Check(!json.Contains("9999") && !json.Contains("SECRET") && !json.Contains("16011111111"), "Hidden predictions, historical activity or issue IDs leaked into Overall evidence.");
         Check(source.Evidence.Single(item => item.Subject == "Closed").Measurements.Single().Denominator == 40, "Overall headline closure lost its own denominator.");
-        Check(CmfPlatformBriefingService.AnalysisPrompt(source).Contains("Overall dashboard's own metrics"), "Overall did not receive independent Overall instructions.");
+        Check(overallWriting.Contains("use this dashboard's own metrics and complete tables"), "Overall did not receive independent Overall instructions.");
         var yesterday = serializer.Deserialize<CmfPlatformBriefingSource>(serializer.Serialize(source));
         yesterday.CapturedAt = snapshot.CapturedAt.AddDays(-1).ToString("o");
         foreach (var measurement in yesterday.Evidence.SelectMany(item => item.Measurements)) measurement.CurrentDate = "2026-11-19";
@@ -513,6 +743,22 @@ public static class DashboardInsightsTests
             "Repeated measurement field names still force unnecessary model batches.");
         Check(prompt.Contains("Do not expand abbreviations or decode identifier tokens"),
             "Customer title abbreviations can be expanded beyond the supplied evidence.");
+        var clientSource = CmfPlatformBriefingService.ForPanel(source, "summary");
+        string clientPrompt = CmfPlatformBriefingService.AnalysisPrompt(clientSource);
+        string clientReview = CmfPlatformBriefingService.VerificationPrompt(clientSource, new List<CmfPlatformBriefingFinding>());
+        foreach (string input in new[] { clientPrompt, clientReview })
+        {
+            var clientPacket = (Dictionary<string, object>)serializer.DeserializeObject(input.Substring(input.IndexOf('\n') + 1));
+            var clientRows = (object[])clientPacket["Evidence"];
+            Check(input.Length < 40000 && clientRows.Length == 35
+                && serializer.Serialize(clientPacket["MeasurementColumns"]) == serializer.Serialize(packet["MeasurementColumns"]),
+                "The full-source client contract exceeds the batch budget or drops evidence/schema.");
+            foreach (Dictionary<string, object> row in clientRows)
+                Check(((object[])row["Measurements"]).Length == 8
+                    && ((Dictionary<string, object>)row["Context"])["Population"].ToString() == "Unique records",
+                    "Client generation/review lost fields or population context.");
+        }
+        Console.WriteLine("Client Summary full-source prompt lengths: generation " + clientPrompt.Length + ", review " + clientReview.Length + ".");
         var grouped = new CmfPlatformBriefingSource { Platform = source.Platform, Scope = source.Scope,
             CapturedAt = source.CapturedAt, DateScope = source.DateScope, Hash = "customer-batches", Evidence = source.Evidence.ToList() };
         foreach (string population in new[] { "Open", "Pending" })
@@ -660,6 +906,34 @@ public static class DashboardInsightsTests
         Check(originalKey != (string)key.Invoke(null, new object[] { source, "provider-b" }), "A different provider reused batch approval.");
         source.Evidence[0].Measurements[0].Current = 13;
         Check(originalKey != (string)key.Invoke(null, new object[] { source, "provider-a" }), "Changed measurements reused batch approval.");
+        source.Evidence[0].Measurements[0].Current = 12;
+        generated = 0;
+        reviewed = 0;
+        int laterGenerations = 0;
+        var coherent = CmfPlatformBriefingService.Generate(source, prompt => {
+            generated++;
+            string id = prompt.Contains("\"Id\":\"e1\"") ? "e1" : "e2";
+            bool later = id == "e2";
+            if (later) Check(prompt.Contains("PreviouslyApprovedRecommendations") && prompt.Contains("PREVIOUSLY APPROVED ACTIONS"),
+                "A later Overall batch lost earlier approved actions.");
+            var observation = new { title = "Open Backlog " + id, summary = "This group has 12 of 20 Open records.",
+                kind = "pattern", tone = "attention", section = "focus", evidenceIds = new[] { id }, support = new[] { new {
+                    evidenceId = id, measurementNames = new[] { "Open" }, explanation = "The selected count establishes this group's own Open backlog." } } };
+            var action = new { title = "Reduce Open Backlog", summary = "Prioritize the outstanding Open records.",
+                kind = "pattern", tone = "attention", section = "recommendations", evidenceIds = new[] { id }, support = observation.support };
+            bool includeAction = !later || laterGenerations++ == 0;
+            if (later && !includeAction) Check(prompt.Contains("recommendation-duplicate"), "A duplicate action did not trigger grounded correction.");
+            return serializer.Serialize(new { findings = includeAction ? new object[] { observation, action } : new object[] { observation } });
+        }, prompt => {
+            reviewed++;
+            if (prompt.Contains("\"Id\":\"e2\"")) Check(prompt.Contains("PreviouslyApprovedRecommendations"),
+                "Independent review did not see earlier actions.");
+            return verify(prompt);
+        }, prompt => { throw new Exception("Action coherence requested a ranking-only call."); });
+        Check(generated == 3 && reviewed == 4 && coherent.Count == 3 && coherent.Count(item => item.Section == "recommendations") == 1,
+            "Overall repeated an action, dropped a factual Lowlight or skipped independent review after correction.");
+        source.PreviousRecommendations = coherent.Where(item => item.Section == "recommendations").ToList();
+        Check(originalKey != (string)key.Invoke(null, new object[] { source, "provider-a" }), "Changed earlier actions reused a later batch's approval.");
         Console.WriteLine("Overall retry checks passed: only the failed batch is regenerated and independently reviewed; all approved findings remain retained.");
     }
 
@@ -1184,6 +1458,7 @@ public static class DashboardInsightsTests
                 && reviewRules.Contains("Reject iDST-row aggregation in visible sentences with significance=false"),
                 "Pending ingredient prose still narrates row aggregation or loses its concise supplied-count form.");
         }
+        CheckPlatformSummaryPercentages();
         int backlogGenerations = 0, backlogReviews = 0;
         var correctedBacklog = CmfPlatformBriefingService.Generate(source, prompt => {
             backlogGenerations++;

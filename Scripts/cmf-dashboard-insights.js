@@ -417,6 +417,8 @@
             { key: 'highlights', title: 'Highlights', style: 'metrics' },
             { key: 'focus', title: 'Lowlights', style: 'impact' }
         ];
+        if (data.Pipeline === 'platform-summary-briefing-v1' || data.Pipeline === 'overall-page-briefing-v1')
+            sections.push({ key: 'recommendations', title: 'Recommended Focus Areas', style: 'description' });
         if (data.Findings.some(function (finding) {
             return !finding || !sections.some(function (section) { return section.key === finding.Section; });
         })) return '<p class="ci-empty">Insights aren\'t available right now. Try again.</p>';
@@ -428,8 +430,9 @@
             return populations.length && populations.every(function (population) { return population === populations[0]; })
                 ? populations[0] : '';
         }
-        function bullets(group) {
-            return '<ul class="ci-platform-bullets">' + group.map(function (finding) {
+        function bullets(group, ordered) {
+            var listTag = ordered ? 'ol' : 'ul';
+            return '<' + listTag + ' class="ci-platform-bullets">' + group.map(function (finding) {
                     var customerPipeline = data.Pipeline === 'platform-customer-briefing-v1';
                     var sourceId = (customerPipeline ? 'platform-customer' : data.Pipeline === 'overall-page-briefing-v1' ? 'overall' : 'platform') + '-insight-source-' + finding.Id;
                     return '<li data-finding-id="' + escape((customerPipeline ? 'customer-' : '') + finding.Id) + '"><p class="ci-evidence"><strong>'
@@ -443,7 +446,7 @@
                                 return '<p class="ci-source-detail">' + escape(line) + '</p>';
                             }).join('') + '</li>';
                         }).join('') + '</ul></details></li>';
-                }).join('') + '</ul>';
+                }).join('') + '</' + listTag + '>';
         }
         var operational = sections.map(function (section) {
             var group = data.Findings.filter(function (finding) {
@@ -451,7 +454,7 @@
             });
             if (!group.length) return '';
             return '<section class="cmf-assistant-text-section cmf-assistant-' + section.style + '-section ci-platform-section">'
-                + '<h3><span>' + escape(section.title) + '</span></h3>' + bullets(group) + '</section>';
+                + '<h3><span>' + escape(section.title) + '</span></h3>' + bullets(group, section.key === 'recommendations') + '</section>';
         }).join('');
         var customer = data.Pipeline === 'overall-page-briefing-v1' ? '' : ['Open', 'Pending'].map(function (population) {
             var group = data.Findings.filter(function (finding) { return customerPopulation(finding) === population; });
@@ -585,11 +588,13 @@
 
     function loadPlatform(state, refresh, requestedPanel) {
         if (state.controller) state.controller.abort();
+        if (state.prefetchController) state.prefetchController.abort();
         clearTimeout(state.pollTimer);
         clearTimeout(state.expiryTimer);
         var serial = ++state.serial;
         var consecutiveErrors = 0;
         var generationRetries = 0;
+        var customersWarmed = false;
         var panel = !state.overall && requestedPanel === 'customers' ? 'customers' : 'summary';
         var followCustomers = !state.overall && (!requestedPanel || (requestedPanel === 'summary'
             && state.customerData && state.customerData.Mode === 'ai-loading'));
@@ -603,6 +608,20 @@
         state.viewScrolls = state.viewScrolls || {};
         state.host.querySelector('.ci-content').scrollTop = 0;
         function current(phase) { return active === state && state.serial === serial && panel === phase && state.host.isConnected; }
+        function warmCustomers() {
+            if (state.overall || refresh || requestedPanel || customersWarmed) return;
+            customersWarmed = true;
+            var controller = state.prefetchController = new AbortController();
+            var deadline = setTimeout(function () { controller.abort(); }, 45000);
+            fetch('CMF_Web_portal.aspx/GetPlatformDashboardCustomerBriefing', {
+                method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json; charset=utf-8' },
+                signal: controller.signal,
+                body: JSON.stringify({ platform: state.platform, snapshotKey: state.snapshotKey, refresh: false })
+            }).catch(function () {}).finally(function () {
+                clearTimeout(deadline);
+                if (state.prefetchController === controller) state.prefetchController = null;
+            });
+        }
         function begin(phase, forceRefresh) {
             panel = phase;
             consecutiveErrors = 0;
@@ -689,7 +708,9 @@
                     ? data.FailureCode === 'provider-rate-limited' ? 'Insights are busy. Try again shortly.'
                         : 'Insights aren\'t available right now. Try again.' : '';
                 publish(phase, data.Mode === 'ai' ? data : { Mode: data.Mode, Progress: data.Progress, Findings: [] }, notice);
-                if (data.Mode === 'ai-loading') state.pollTimer = setTimeout(function () { poll(false); }, 3000);
+                if (phase === 'summary' && data.Mode === 'ai-loading') warmCustomers();
+                if (data.Mode === 'ai-loading') state.pollTimer = setTimeout(function () { poll(false); },
+                    !state.overall && phase === 'summary' ? 1500 : 3000);
             }).catch(function (error) {
                 if (!current(phase)) return;
                 var transient = error.retryable === true || ['AbortError', 'TypeError', 'SyntaxError'].indexOf(error.name) >= 0;
@@ -714,6 +735,7 @@
         if (active && active.host === host && active.key === key) return;
         if (active) {
             if (active.controller) active.controller.abort();
+            if (active.prefetchController) active.prefetchController.abort();
             if (active.pageController) active.pageController.abort();
             if (active.summaryController) active.summaryController.abort();
             clearTimeout(active.summaryTimer);

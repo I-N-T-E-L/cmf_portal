@@ -172,7 +172,9 @@ current-only insights, never invented changes or missing-history bullets.
 Daily capture starts on first use, so yesterday comparisons are unavailable until
 a valid previous-day snapshot exists. Numeric changes require both an absolute
 difference of at least 2 units and the existing 10% relative threshold (at least
-2 from zero); no percentages appear in generated text. Summary/TPT and matching
+2 from zero); relative day-change percentages never appear in generated text.
+Individual-platform Summary may show verified current population shares.
+Summary/TPT and matching
 table measurements are eligible, along with material captured design-field
 changes. Aggregate row changes are not proof of individual CMF transitions.
 Unchanged freeze countdown aging is not treated as a sudden change. Yesterday
@@ -244,8 +246,40 @@ Priority order is retained within each section. Section choice,
 tone, sentence format and title are included
 in independent review and bound to the approval hash. Favorable/adverse judgments
 such as strong closure, low backlog or fast turnaround need an explicit target or
-supported comparison, not just an absolute value. Counts-only wording remains;
-the sample layout is not a source of numbers or customer issue descriptions.
+supported comparison, not just an absolute value. Overall and individual-platform Summary
+uses short topic labels, one data-first sentence and verified whole percentages
+beside current count-of-total measurements with valid explicit denominators.
+Its dedicated client-style contract is shared by generation and independent review:
+Title Case labels, natural subject-led sentences, no table/field narration or minor
+comparison tails. Highlights prioritize design coverage, qualifying Disposition TPT
+and accepted-CMF closure (including duplicates). Lowlights prioritize qualifying
+Overall TPT, aged assessments, material Open ingredient concentration, the exact
+design with the largest Open backlog, and material pending ingredient backlog.
+Only material source-backed items are included; no fixed finding quota is imposed.
+Shares round to the nearest whole number, halfway away from zero, and Source
+discloses the derived share. Category-style design labels are allowed, but exact
+design identifiers remain in the sentence. Lowlights are labeled
+`Lowlights`. Customer Issues retains its counts-only policy. Overall uses its
+own complete dashboard tables and preserves OEM-column, dated-age-chart and
+open-matrix populations, including material assignment coverage. Current Overall
+aged/unassigned exposure still requires at least two assessments. The sample supplies style, never live facts or
+unsupported Strong/Healthy judgments; independent approval is still required.
+Overall and individual-platform Summary also support a numbered `Recommended Focus Areas`
+section. Useful source-backed TPT investigations, named open-backlog priorities
+and aged/pending assessment actions follow the factual Lowlights rather than
+replace them. Every selected recommendation field must also support a factual
+Lowlight. Brief references to the same gap, aged count, threshold or exact entities
+are intentional; copying a full factual sentence or repeating statistical paragraphs
+is not. Related ingredient/design open priorities may share one action,
+without adding counts or implying common records or causes. Recommendations
+retain Source links and independent review; they propose review/prioritization,
+not proven causes, specific fixes, guaranteed improvements, owners or deadlines.
+Action sentences may omit ratios/percentages while preserving essential counts,
+thresholds and exact TPT target deviations. Empty sections are omitted.
+Overall's later complete-table batches receive earlier approved actions for
+generation and independent review, retaining distinct factual Lowlights without
+repeating an already-addressed action. Batch-cache identity includes those prior
+actions so an approval cannot be reused under different preceding recommendations.
 Both panels check requested TPT, headline Open and pending-assessment coverage
 before adding points. Positive current TPT averages at or below their own
 user-provided references (Disposition 2 days, Resolution 18 days, Overall 21 days)
@@ -255,8 +289,11 @@ reference comparisons. Above-reference values qualify as adverse Lowlights only
 when the gap is at least 20% of the reference and at least one day. Slight
 above-reference gaps, zero and unavailable cards remain omitted. TPT titles stay
 qualitative and sentences concise. Above-target sentences use plain `above target`
-or `exceeds target` with the exact excess in days, even for large gaps. Source
-retains the actual average, its target and the selected difference. Generation,
+or `exceeds target` with the exact excess in days, even for large gaps.
+Client Summary TPT sentences allow up to 35 words, including a short improvement
+or review implication that does not assert a known cause. Other factual TPT paths
+retain their 12-word limit. Source retains the actual average, its target and the
+selected difference. Generation,
 validation and independent review reject exaggerated qualifiers such as `well above`,
 `far above` and `much beyond`, without changing eligibility or weakening source checks.
 Stable or maintained claims require actual history; no SLA or invented temporal progress.
@@ -359,6 +396,18 @@ Overall additionally sends repeated per-section context once, with exact row
 overrides. Both generation and independent review receive the same lossless
 representation; measurements, units, dates, populations and all rows remain intact.
 Batch sizing includes the shared context itself.
+Individual-platform Summary prefers one short, specific Source explanation per
+cited row rather than repeating counts, ratios, rounding and scope already in
+the backing fields. Essential qualifications, complete evidence and independent
+review remain required; there is no new finding or evidence quota.
+On an initial platform load, the first running Summary response starts a one-shot
+Customer Issues prefetch for the same snapshot, allowing the independent jobs to
+overlap. Prefetch never publishes data or forces regeneration; normal panel
+requests still validate responses, handle failures and publish approved results.
+It is aborted on panel reload/navigation and skipped for Overall and explicit
+refreshes. Running platform Summary jobs are polled every 1.5 seconds; Customer
+Issues and Overall retain their three-second interval. Provider concurrency and
+global pacing are unchanged, so fresh generation still depends on model latency.
 Successful results are cached for 30 minutes by evidence, writing style, platform, configuration,
 scope, calendar date and provider, so unchanged same-day page reloads reuse work
 instead of restarting it solely because the capture timestamp changed. Approved
@@ -491,8 +540,9 @@ The model writes up to three natural-language claims, each with a separate
 verified platform scope, one to three cited fact IDs and an optional cautious
 review suggestion. There are no C# sentence alternatives or exact prose matches.
 Server checks enforce schema, citations, single-platform scope, text limits,
-supported dates, numeric values and directly associated units. AI Insights never
-shows percentages: Summary prose, review suggestions, Highlights, Trends and
+supported dates, numeric values and directly associated units. This legacy
+rendered-fact Insights pipeline does not show percentages: its prose,
+review suggestions, Highlights, Trends and
 supporting evidence use counts, count differences and days instead. Generation
 and verification prompts prohibit percentages; server validation rejects percent
 symbols and percentage wording, including written-out values and percentage-point
