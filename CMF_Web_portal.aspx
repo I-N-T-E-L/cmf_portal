@@ -27878,7 +27878,7 @@ td:nth-child(odd), th:nth-child(odd) {
             }
         }
 </script>
-    <script src="Scripts/cmf-portal-main.js?v=20261103-title-actions"></script>
+    <script src="Scripts/cmf-portal-main.js?v=20261201-multiselect-listbox"></script>
     <script src="Scripts/cmf-dashboard-insights.js?v=43"></script>
 
     <link rel="stylesheet" href="Content/cmf-portal-theme.css?v=20261120-header-visits-v8" />
@@ -29346,7 +29346,7 @@ Submit
                 <div class="filter-header-container">
                     <div class="filter-header-text">Milestone</div>
                     <div class="filter-container">
-                        <asp:DropDownList ID="ddlMilestoneHeader" runat="server" AutoPostBack="true"
+                        <asp:ListBox ID="ddlMilestoneHeader" runat="server" SelectionMode="Multiple" AutoPostBack="true"
                             OnSelectedIndexChanged="ddlMilestoneHeader_SelectedIndexChanged" CssClass="header-dropdown" />
                     </div>
                 </div>
@@ -29361,7 +29361,7 @@ Submit
                 <div class="filter-header-container">
                     <div class="filter-header-text">Progress</div>
                     <div class="filter-container">
-                        <asp:DropDownList ID="ddlStatusHeader" runat="server" AutoPostBack="true"
+                        <asp:ListBox ID="ddlStatusHeader" runat="server" SelectionMode="Multiple" AutoPostBack="true"
                             OnSelectedIndexChanged="ddlStatusHeader_SelectedIndexChanged" CssClass="header-dropdown" />
                     </div>
                 </div>
@@ -29384,7 +29384,7 @@ Submit
                 <div class="filter-header-container">
                     <div class="filter-header-text">Customer Detail</div>
                     <div class="filter-container">
-                        <asp:DropDownList ID="ddlDetailHeader" runat="server" AutoPostBack="true"
+                        <asp:ListBox ID="ddlDetailHeader" runat="server" SelectionMode="Multiple" AutoPostBack="true"
                             OnSelectedIndexChanged="ddlDetailHeader_SelectedIndexChanged" CssClass="header-dropdown" />
                     </div>
                 </div>
@@ -29407,7 +29407,7 @@ Submit
                 <div class="filter-header-container">
                     <div class="filter-header-text">Customer Company</div>
                     <div class="filter-container">
-                        <asp:DropDownList ID="ddlCompanyHeader" runat="server" AutoPostBack="true"
+                        <asp:ListBox ID="ddlCompanyHeader" runat="server" SelectionMode="Multiple" AutoPostBack="true"
                             OnSelectedIndexChanged="ddlCompanyHeader_SelectedIndexChanged" CssClass="header-dropdown" />
                     </div>
                 </div>
@@ -29433,7 +29433,7 @@ Submit
                 <div class="filter-header-container">
                     <div class="filter-header-text">Component</div>
                     <div class="filter-container">
-                        <asp:DropDownList ID="ddlComponentHeader" runat="server" AutoPostBack="true"
+                        <asp:ListBox ID="ddlComponentHeader" runat="server" SelectionMode="Multiple" AutoPostBack="true"
                             OnSelectedIndexChanged="ddlComponentHeader_SelectedIndexChanged" CssClass="header-dropdown" />
                     </div>
                 </div>
@@ -29448,7 +29448,7 @@ Submit
                 <div class="filter-header-container">
                     <div class="filter-header-text">Component Group</div>
                     <div class="filter-container">
-                        <asp:DropDownList ID="ddlComponentGroupHeader" runat="server" AutoPostBack="true"
+                        <asp:ListBox ID="ddlComponentGroupHeader" runat="server" SelectionMode="Multiple" AutoPostBack="true"
                             OnSelectedIndexChanged="ddlComponentGroupHeader_SelectedIndexChanged" CssClass="header-dropdown" />
                     </div>
                 </div>
@@ -29461,7 +29461,7 @@ Submit
                 <div class="filter-header-container">
                     <div class="filter-header-text">Owner</div>
                     <div class="filter-container">
-                        <asp:DropDownList ID="ddlOwnerHeader" runat="server" AutoPostBack="true"
+                        <asp:ListBox ID="ddlOwnerHeader" runat="server" SelectionMode="Multiple" AutoPostBack="true"
                             OnSelectedIndexChanged="ddlOwnerHeader_SelectedIndexChanged" CssClass="header-dropdown" />
                     </div>
                 </div>
@@ -29481,7 +29481,7 @@ Submit
                 <div class="filter-header-container">
                     <div class="filter-header-text">RVP Repro</div>
                     <div class="filter-container">
-                        <asp:DropDownList ID="ddlRvpReproHeader" runat="server" AutoPostBack="true"
+                        <asp:ListBox ID="ddlRvpReproHeader" runat="server" SelectionMode="Multiple" AutoPostBack="true"
                             OnSelectedIndexChanged="ddlRvpReproHeader_SelectedIndexChanged" CssClass="header-dropdown" />
                     </div>
                 </div>
@@ -29500,7 +29500,7 @@ Submit
                 <div class="filter-header-container">
                     <div class="filter-header-text">iDST</div>
                     <div class="filter-container">
-                        <asp:DropDownList ID="ddlIdstHeader" runat="server" AutoPostBack="true"
+                        <asp:ListBox ID="ddlIdstHeader" runat="server" SelectionMode="Multiple" AutoPostBack="true"
                             OnSelectedIndexChanged="ddlIdstHeader_SelectedIndexChanged" CssClass="header-dropdown" />
                     </div>
                 </div>
@@ -29518,7 +29518,7 @@ Submit
                 <div class="filter-header-container">
                     <div class="filter-header-text">LOS</div>
                     <div class="filter-container">
-                        <asp:DropDownList ID="ddlLosHeader" runat="server" AutoPostBack="true"
+                        <asp:ListBox ID="ddlLosHeader" runat="server" SelectionMode="Multiple" AutoPostBack="true"
                             OnSelectedIndexChanged="ddlLosHeader_SelectedIndexChanged" CssClass="header-dropdown" />
                     </div>
                 </div>
