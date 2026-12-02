@@ -1527,7 +1527,7 @@ function showTotalImplementedVerifiedModal(design) {
         }
 
         function updateModalTitleWithEntryCount(modalElement) {
-            if (!modalElement) {
+            if (!modalElement || modalElement.id === 'detailsModalDrivers1') {
                 return;
             }
 

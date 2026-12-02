@@ -201,14 +201,8 @@ FROM (VALUES
     ('7','open','HW',0,'D'), ('8','open','memory',0,'D'), ('9','open','TBT',5,'D'),
     ('10','complete','HW',4,'A')
 ) AS requests(cp_id,status,component_group,age_days,source_platform)";
-        string componentSource = @"(SELECT * FROM (VALUES
-    ('1','HW','Old Lee','A'), ('2','HW',NULL,'A'), ('1','HW','Old Lee','B'),
-    ('3','HW','Stored fallback','C'), ('4','HW','no iDST assigned','C'), ('5','HW',NULL,'C'), ('6','HW','  ','C'),
-    ('7','HW','Old name','D'), ('8','memory','Old name','D'), ('9','TBT','Stored fallback','D'),
-    ('10','HW','Old Lee','A')
-) AS issues(cp_id,component_group,idst,source_platform)) AS src_comp";
         string mappingSource = @"SELECT * FROM (VALUES
-    ('A','HW','Mapped A'), ('B','HW','Mapped B'), ('D','HW',' no iDST assigned '),
+    ('A','HW',' Mapped A '), ('B','HW','Mapped B'), ('D','HW',' no iDST assigned '),
     ('D','memory','  '), ('D','TBT',NULL)
 ) AS mappings(source_platform,component,idst_display_name)";
         var queries = System.Text.RegularExpressions.Regex.Matches(portalSource,
@@ -216,15 +210,16 @@ FROM (VALUES
         Check(queries.Count == 2, "Both dashboard pending queries must be exercised.");
         var expected = new System.Collections.Generic.Dictionary<string, int>
         {
-            { "HW\u001fMapped A", 2 }, { "HW\u001fMapped B", 1 }, { "HW\u001fStored fallback", 1 },
-            { "HW\u001fUnassigned", 4 }, { "memory\u001fUnassigned", 1 }, { "TBT\u001fStored fallback", 1 }
+            { "HW\u001fMapped A", 2 }, { "HW\u001fMapped B", 1 },
+            { "HW\u001fUnassigned", 5 }, { "memory\u001fUnassigned", 1 }, { "TBT\u001fUnassigned", 1 }
         };
         var linkedCounts = new System.Collections.Generic.Dictionary<string, int>();
         foreach (System.Text.RegularExpressions.Match match in queries)
         {
+            Check(!match.Groups["query"].Value.Contains("src_comp") && !match.Groups["query"].Value.Contains("componentLookupSourceSql"),
+                "Pending iDST mappings must not depend on issue rows or stored iDST values.");
             string query = match.Groups["query"].Value
                 .Replace("\" + pendingSourceSql + @\"", pendingSource)
-                .Replace("\" + componentLookupSourceSql + @\"", componentSource)
                 .Replace("\" + pendingIdstMappingSql + @\"", mappingSource);
             using (var command = new SqlCommand(query, connection))
             {
@@ -237,7 +232,7 @@ FROM (VALUES
                     while (reader.Read())
                     {
                         string key = reader.GetString(0) + "\u001f" + reader.GetString(1);
-                        Check(expected.ContainsKey(key), "Mapped iDST, fallback or normalization produced an unexpected group.");
+                        Check(expected.ContainsKey(key), "Mapping-only iDST normalization produced an unexpected group.");
                         if (match.Groups[1].Value == "pendingIdsCommand")
                         {
                             int count;
@@ -263,7 +258,7 @@ FROM (VALUES
                 }
             }
         }
-        Console.WriteLine("Pending iDST mapping SQL fixtures passed (mapped precedence, raw fallback, placeholders, platform isolation, merged rows, counts, aging and link parity).");
+        Console.WriteLine("Pending iDST mapping SQL fixtures passed (mapping-only, no issue-row dependency, missing mappings, placeholders, platform isolation, merged rows, counts, aging and link parity).");
     }
 
     public static void CheckPendingEstimateSql(SqlConnection connection)

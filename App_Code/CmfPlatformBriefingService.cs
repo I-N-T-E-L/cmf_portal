@@ -255,7 +255,7 @@ public static class CmfPlatformBriefingService
                 }
                 if (design)
                 {
-                    evidence.Context["Population"] = "Design-table records; not necessarily unique CMFs and not additive with other tables.";
+                    evidence.Context["Population"] = "Design-table records (unique+duplicates); not unique-only CMFs and not additive with other tables. Retain the combined counts and label them (unique+duplicates).";
                     int freeze = columns.IndexOf("SW Image Freeze"), support = columns.IndexOf("Support Model");
                     if (support >= 0) evidence.Context["Support model"] = row[support];
                     DateTime freezeDate;
@@ -278,6 +278,7 @@ public static class CmfPlatformBriefingService
                     foreach (string subset in new[] { "los", "duplicate", "duplicateLos" })
                     {
                         if (!match.Groups[subset].Success) continue;
+                        if (section == "ComponentSummary" && subset != "los") continue;
                         evidence.Measurements.Add(Measure(label + " " + (subset == "los" ? "LOS subset" : subset == "duplicate" ? "duplicates" : "duplicate LOS subset"),
                             decimal.Parse(match.Groups[subset].Value, CultureInfo.InvariantCulture), "records", snapshot.CapturedAt));
                     }
@@ -368,23 +369,18 @@ public static class CmfPlatformBriefingService
             var totals = rows.Select(row => new {
                 Row = row,
                 Unique = row.Measurements.Where(item => (" " + item.Name).EndsWith(" Open unique", StringComparison.Ordinal)).Sum(item => item.Current),
-                Duplicates = row.Measurements.Where(item => (" " + item.Name).EndsWith(" Open duplicates", StringComparison.Ordinal)).Sum(item => item.Current),
-                Los = row.Measurements.Where(item => (" " + item.Name).EndsWith(" Open LOS subset", StringComparison.Ordinal)
-                    || (" " + item.Name).EndsWith(" Open duplicate LOS subset", StringComparison.Ordinal)).Sum(item => item.Current)
+                Los = row.Measurements.Where(item => (" " + item.Name).EndsWith(" Open LOS subset", StringComparison.Ordinal)).Sum(item => item.Current)
             }).ToList();
-            foreach (var total in totals.Where(item => item.Unique + item.Duplicates > 0))
+            foreach (var total in totals.Where(item => item.Unique > 0))
             {
-                total.Row.Context["Open total basis"] = "Explicit sums across this ingredient's milestone Open columns in the component table; unique and duplicate records are separate, LOS is a subset. Table-cell records, not cross-table totals or proven distinct issue identities across milestones.";
-                var open = Measure("Open records across milestones", total.Unique + total.Duplicates, "records", snapshot.CapturedAt);
-                open.Denominator = totals.Sum(item => item.Unique + item.Duplicates);
+                total.Row.Context["Open total basis"] = "Unique Open counts only across this ingredient's milestone columns; duplicates excluded, LOS is a subset and not added again. Put (unique) immediately after the total count. Table-cell records, not cross-table totals or proven distinct issue identities across milestones.";
+                var open = Measure("Open records (unique) across milestones", total.Unique, "records", snapshot.CapturedAt);
+                open.Denominator = totals.Sum(item => item.Unique);
                 total.Row.Measurements.Add(open);
                 var unique = Measure("Open unique across milestones", total.Unique, "records", snapshot.CapturedAt);
                 unique.Denominator = totals.Sum(item => item.Unique);
                 total.Row.Measurements.Add(unique);
-                var duplicates = Measure("Open duplicates across milestones", total.Duplicates, "records", snapshot.CapturedAt);
-                duplicates.Denominator = totals.Sum(item => item.Duplicates);
-                total.Row.Measurements.Add(duplicates);
-                var los = Measure("Open LOS subset across milestones", total.Los, "records", snapshot.CapturedAt);
+                var los = Measure("Open unique LOS subset across milestones", total.Los, "records", snapshot.CapturedAt);
                 los.Denominator = totals.Sum(item => item.Los);
                 total.Row.Measurements.Add(los);
             }
@@ -401,7 +397,7 @@ public static class CmfPlatformBriefingService
             design.Row.Measurements.Add(open);
         }
         var breadth = Add(source, "DesignExposure", "Design exposure breadth", "distribution");
-        breadth.Context["Population"] = "Distinct non-Total design rows in the complete design table, including all-zero rows. Open records sum milestone columns only, exclude Impl/Verified, and are not proven unique CMFs or additive with other tables. Zero Open records does not establish readiness or completed delivery.";
+        breadth.Context["Population"] = "Distinct non-Total design rows in the complete design table, including all-zero rows. Open records (unique+duplicates) sum milestone columns only, exclude Impl/Verified and are not additive with other tables. Label design observations (unique+duplicates). Zero Open records does not establish readiness or completed delivery.";
         breadth.Measurements.Add(Measure("Designs in scope", designs.Count, "designs", snapshot.CapturedAt));
         foreach (var count in new[] {
             Measure("Designs with Open records", designs.Count(item => item.Open > 0), "designs", snapshot.CapturedAt),
@@ -484,10 +480,9 @@ public static class CmfPlatformBriefingService
                     || !HeatmapLos(duplicateDetails[index], "Open Duplicates", duplicateCount, out duplicateLos)) return;
                 var evidence = new CmfPlatformBriefingEvidence { Section = "Open CMF Heatmap", Subject = Text(Field(row, "Ingredient")) + " / " + platforms[index], Kind = "distribution",
                     Context = new Dictionary<string, string> { { "Platform", platforms[index] }, { "Ingredient", Text(Field(row, "Ingredient")) },
-                        { "Population", "Accepted customer_must_fix CMFs with status=open and a nonblank milestone in the Overall heatmap scope. Unique CMFs and duplicates are separate; LOS is a subset of its corresponding count. Denominators are same-field totals across all ingredient/platform cells, not headline or OEM totals." } },
+                        { "Population", "Accepted customer_must_fix unique CMFs with status=open and a nonblank milestone in the Overall heatmap scope; duplicates excluded. Put (unique) immediately after the total count. LOS is a subset. Denominators are same-field totals across all ingredient/platform cells, not headline or OEM totals." } },
                     Measurements = new List<CmfFactMeasurement> { Measure("Open unique CMFs", uniqueCount, "records", snapshot.CapturedAt),
-                        Measure("Open unique LOS subset", uniqueLos, "records", snapshot.CapturedAt), Measure("Open duplicates", duplicateCount, "records", snapshot.CapturedAt),
-                        Measure("Open duplicate LOS subset", duplicateLos, "records", snapshot.CapturedAt) } };
+                        Measure("Open unique LOS subset", uniqueLos, "records", snapshot.CapturedAt) } };
                 cells.Add(evidence);
             }
         }
@@ -502,19 +497,19 @@ public static class CmfPlatformBriefingService
         foreach (var group in cells.GroupBy(item => item.Context[dimension], StringComparer.OrdinalIgnoreCase))
         {
             var evidence = Add(source, "Open CMFs by " + dimension.ToLowerInvariant(), group.Key, "distribution");
-            evidence.Context["Population"] = "Derived sum of the corresponding Overall open-CMF heatmap cells, not additional CMFs. Unique/duplicate/LOS populations and matrix-wide denominators remain separate.";
+            evidence.Context["Population"] = "Derived sum of corresponding unique Open heatmap cells, not additional CMFs; duplicates excluded, LOS is a subset and not added again. Put (unique) immediately after the total count. Matrix-wide denominators use only unique Open counts.";
             foreach (var field in group.SelectMany(item => item.Measurements).GroupBy(item => item.Name))
             {
                 var measurement = Measure(field.Key, field.Sum(item => item.Current), "records", snapshot.CapturedAt);
                 measurement.Denominator = field.First().Denominator;
                 evidence.Measurements.Add(measurement);
             }
-            var openTotal = Measure("Open records including duplicates", evidence.Measurements
-                .Where(item => item.Name == "Open unique CMFs" || item.Name == "Open duplicates").Sum(item => item.Current), "records", snapshot.CapturedAt);
+            var openTotal = Measure("Open records (unique)", evidence.Measurements
+                .Where(item => item.Name == "Open unique CMFs").Sum(item => item.Current), "records", snapshot.CapturedAt);
             openTotal.Denominator = cells.SelectMany(item => item.Measurements)
-                .Where(item => item.Name == "Open unique CMFs" || item.Name == "Open duplicates").Sum(item => item.Current);
+                .Where(item => item.Name == "Open unique CMFs").Sum(item => item.Current);
             evidence.Measurements.Add(openTotal);
-            evidence.Context["Open total basis"] = "Sum of unique and duplicate status=open heatmap counts in this ingredient/platform group; LOS remains a subset. Not additive with constituent cells and not interchangeable with headline or OEM Open counts.";
+            evidence.Context["Open total basis"] = "Sum of unique status=open heatmap counts in this ingredient/platform group; duplicates excluded and LOS remains a subset. Not additive with constituent cells or interchangeable with headline/OEM Open counts.";
         }
     }
 
@@ -666,7 +661,7 @@ public static class CmfPlatformBriefingService
         string hash = CmfAssistantResponseCache.Fingerprint(new { Pipeline, WritingStyle, snapshot.Platform, snapshot.Configuration, source.Scope, source.DateScope,
             Date = snapshot.CapturedAt.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), source.Evidence });
         return snapshot.Platform == CmfPlatformCatalog.OverallPlatformTableName
-            ? CmfAssistantResponseCache.Fingerprint(new { Hash = hash, Batching = "overall-complete-tables-v4", WritingStyle = "overall-client-summary-v2" }) : hash;
+            ? CmfAssistantResponseCache.Fingerprint(new { Hash = hash, Batching = "overall-complete-tables-v4", WritingStyle = "overall-client-summary-v4" }) : hash;
     }
 
     public static CmfPlatformBriefingSource BuildSource(CmfPanelSnapshotCache snapshot, CmfPlatformBriefingSource previous = null)
@@ -744,7 +739,7 @@ public static class CmfPlatformBriefingService
                 == (panel == "customers")).Select((item, index) => new CmfPlatformBriefingEvidence {
                     Id = "e" + (index + 1).ToString(CultureInfo.InvariantCulture), Section = item.Section, Subject = item.Subject,
                     Kind = item.Kind, Context = item.Context, Measurements = item.Measurements }).ToList() };
-        selected.Hash = CmfAssistantResponseCache.Fingerprint(new { WritingStyle = UsesSummaryTemplate(selected) ? "platform-client-summary-v51" : WritingStyle, selected.Panel, selected.Platform,
+        selected.Hash = CmfAssistantResponseCache.Fingerprint(new { WritingStyle = UsesSummaryTemplate(selected) ? "platform-client-summary-v53" : WritingStyle, selected.Panel, selected.Platform,
             selected.Scope, selected.DateScope, selected.Configuration, selected.Evidence });
         return selected;
     }
@@ -791,11 +786,12 @@ public static class CmfPlatformBriefingService
         return (source.Platform == CmfPlatformCatalog.OverallPlatformTableName
             ? "OVERALL SUMMARY TEMPLATE: write a polished client-facing CMF briefing, not a table recap or technical analysis. THREE sections: highlights, focus (Lowlights), and recommendations (Recommended Focus Areas). "
             : "PLATFORM SUMMARY TEMPLATE: write a polished client-facing CMF briefing, not a table recap or technical analysis. THREE sections: highlights, focus (Lowlights | Areas Requiring Attention), and recommendations (Recommended Focus Areas). ")
-            + "CLIENT LANGUAGE: short Title Case topic label, colon, exactly one clear sentence. Titles at most 8 words/64 characters, no numeric values or trailing colon. Sentences at most 35 words/280 characters, ending in punctuation; prefer 12-25 words. Use familiar CMF/TPT terms, natural active wording and precise populations. No chart-column narration, internal field names, aggregation methodology, capture-date boilerplate, parenthetical technical explanations or repeated ranking comparisons. Source supplies those details. "
+            + "CLIENT LANGUAGE: short Title Case topic label, colon, exactly one clear sentence. Titles at most 8 words/64 characters, no numeric values or trailing colon. Sentences at most 35 words/280 characters, ending in punctuation; prefer 12-25 words. Use familiar CMF/TPT terms, natural active wording and precise populations. No chart-column narration, internal field names, aggregation methodology, capture-date boilerplate, parenthetical technical explanations except required population labels, or repeated ranking comparisons. Source supplies other details. "
+            + "RECORD POPULATIONS: component/ingredient Open observations, including Overall heatmap cells and ingredient/platform totals, use only supplied unique counts and unique denominators; never add duplicates or duplicate LOS. Put the literal (unique) immediately after the total count: N of D (unique) open records (P%). Design-based count/coverage observations retain combined counts: N of D (unique+duplicates) open design-table records (P%), or N of D (unique+duplicates) designs (P%) for design coverage. Without a denominator, put the label immediately after the cited count. Never put these labels after records/designs or at the sentence end. These concise labels are required, not optional technical detail. Independent review rejects missing/wrong labels, misplaced labels or population mixing. Pending assessments are a separate queue: do not relabel or alter them. Headline closure/OEM duplicate fields keep their own populations. Recommendations without counts need not repeat labels. "
             + "HIGHLIGHTS: present broad design coverage first, qualifying Disposition TPT next, and accepted CMF closure next when supported; then other independently material favorable/neutral observations. Suggested labels Broad Design Coverage, Disposition TPT on Track, and CMF Closure Rate. Strong Design Coverage and Healthy CMF Closure Rate require an explicit supporting benchmark/comparison or approved assessment, not merely an attractive percentage. Unsupported judgments use factual labels; never imply readiness, SLA compliance, stability or resolved customer impact. "
-            + "DESIGN COVERAGE: use 'N of D designs (P%) have one or fewer open design-table records.' Use the complete design population and its supplied breadth measurement; do not infer unique CMFs. CLOSURE: use 'N of D accepted CMFs (P%) have been closed, including duplicates.' Only retain accepted and duplicates when those are the actual supplied population. Omit an additional routine Open-share highlight that merely restates status balance; keep its fields in Source unless an independently material change warrants another observation. "
+            + "DESIGN COVERAGE: use 'N of D (unique+duplicates) designs (P%) have one or fewer open design-table records.' Use the complete design population and its supplied breadth measurement; do not infer unique CMFs. CLOSURE: use 'N of D accepted CMFs (P%) have been closed, including duplicates.' Only retain accepted and duplicates when those are the actual supplied population. Omit an additional routine Open-share highlight that merely restates status balance; keep its fields in Source unless an independently material change warrants another observation. "
             + "LOWLIGHTS: factual concerns remain here even when they also motivate a recommendation. Order qualifying Overall TPT deviation, aged assessments, material open-ingredient concentration, maximum design backlog, and leading pending ingredient; then other distinct material concerns. Use labels Overall TPT Exceeds Target, Aged CMF Assessments, Open Records Concentrated in [major ingredients], Highest Design-Level Backlog, and [ingredient] Assessment Backlog. Choose live entities, never sample names. Each observation covers one distinct concern; do not merge ingredient concentration and design maximum into one statistical bullet. "
-            + "LOWLIGHT SENTENCES: state the exact TPT excess in days; a short implication such as a need to improve end-to-end turnaround is a review direction, not proof of a cause or missed delivery. Aging uses 'N of D pending CMF assessments (P%) have exceeded the T-day threshold.' Ingredient concentration uses '[leader] accounts for N of D open records (P%) across milestones, followed by [material runner-up] with M (Q%).' Design maximum uses '[exact identifier] has N of D open design-table records (P%), the highest among all designs' only with complete-table ranking evidence. Pending uses '[ingredient] accounts for N of D pending CMF assessments (P%).' These are sentence patterns, not fixed facts; valid concise paraphrases preserve meaning. "
+            + "LOWLIGHT SENTENCES: state the exact TPT excess in days; a short implication such as a need to improve end-to-end turnaround is a review direction, not proof of a cause or missed delivery. Aging uses 'N of D pending CMF assessments (P%) have exceeded the T-day threshold.' Ingredient concentration uses '[leader] accounts for N of D (unique) open records (P%) across milestones, followed by [material runner-up] with M (Q%).' Design maximum uses '[exact identifier] has N of D (unique+duplicates) open design-table records (P%), the highest among all designs' only with complete-table ranking evidence. Pending uses '[ingredient] accounts for N of D pending CMF assessments (P%).' These are sentence patterns, not fixed facts; valid concise paraphrases preserve meaning. "
             + "PAIRED ACTIONS: recommendations intentionally refer back to factual Lowlights, not replace them. A factual observation and its concise action are complementary, not redundant. Retain the TPT, aging, open-ingredient and maximum-design facts in focus; their corresponding actions belong in recommendations. One open-backlog action can reference the material ingredients and exact design priorities together. Never duplicate the full statistical sentence or repeat recommendations for the same priority. The exact TPT gap and aged count/threshold may repeat briefly as in the client example; do not repeat all percentages, ratios or explanations. "
             + "RECOMMENDED FOCUS AREAS: use action titles Improve Overall TPT, Reduce Open Backlog and Clear Aged Assessments when those priorities are material. TPT action proposes identifying/addressing contributors to the exact day deviation; it does not claim a cause is already identified. Backlog action prioritizes outstanding named ingredients/designs without repeating their counts or adding populations. Aging action proposes resolving the supported aged count beyond the threshold. Other distinct evidence-backed actions may be included, without a quota or filler. No specific technical fix, invented owner/deadline, guaranteed improvement or completed-work claim. Source explains why each selected field establishes the proposed priority. "
             + "VERIFIED PERCENTAGES: observations present N of D with the whole share P%; P = 100 * Current / explicit Denominator, nearest whole number, halfway away from zero. Only records/designs with positive denominators and 0 <= Current <= Denominator qualify. Use ASCII %. Missing denominators mean no ratio/share, not an invented total. Recommendations may omit ratios/percentages. Review every claimed share against its own selected field/population, never another field. No percentage points or relative daily-change percentages. "
@@ -1180,6 +1176,22 @@ public static class CmfPlatformBriefingService
                 || item.Measurements.Any(measurement => measurement.Unit == "records" && measurement.Current > 0
                     && Regex.IsMatch(measurement.Name, @"\b(?:open|pending|aged)\b", RegexOptions.IgnoreCase))))
                 throw new InvalidOperationException("Recommended focus requires actionable TPT or backlog evidence.");
+            if (UsesSummaryTemplate(source) && section != "recommendations")
+            {
+                bool componentCount = selected.Any(item => item.Section == "ComponentSummary"
+                    || item.Section == "Open CMF Heatmap" || item.Section == "Open CMFs by ingredient" || item.Section == "Open CMFs by platform");
+                bool designCount = selected.Any(item => (item.Section == "DesignSummary" || item.Section == "DesignExposure")
+                    && item.Measurements.Any(measurement => measurement.Unit == "records" || measurement.Unit == "designs"));
+                if ((componentCount && (!Regex.IsMatch(summary, @"\b\d+(?:,\d{3})*\s+\(unique\)", RegexOptions.IgnoreCase)
+                        || Regex.IsMatch(summary, @"\bduplicates?\b", RegexOptions.IgnoreCase)))
+                    || (designCount && !Regex.IsMatch(summary, @"\b\d+(?:,\d{3})*\s+\(unique\+duplicates\)", RegexOptions.IgnoreCase)))
+                {
+                    var exception = new InvalidOperationException("Missing or incorrect record population label.");
+                    exception.Data["RejectedCheck"] = "record-population";
+                    exception.Data["Reason"] = "Place the population label immediately after the total count, before the population noun: N of D (unique) open records, or N of D (unique+duplicates) open design-table records/designs. Without a denominator, label the cited count directly. Do not put labels after records/designs, mix populations or remove factual observations; regenerate with the correct counts and label placement.";
+                    throw exception;
+                }
+            }
             var assignmentFields = selected.SelectMany(item => item.Measurements).Select(item => item.Name).ToList();
             if (source.Platform != CmfPlatformCatalog.OverallPlatformTableName
                 && assignmentFields.Any(name => name == "Pending with iDST" || name == "Pending without iDST")
