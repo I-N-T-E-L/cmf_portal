@@ -158,7 +158,7 @@ function createDrawer(response) {
         'cmfAssistantImpactSection', 'cmfRecQuality', 'cmfRecReasoningSection',
         'cmfRecActions', 'cmfDecisionDetailsBody', 'cmfRecHeading', 'cmfRecDrawerBg',
         'cmfRecDrawer', 'cmfRecRecommendation', 'cmfRecEvidence', 'cmfRecCpId',
-        'cmfRecTitle', 'cmfRecComponent'
+        'cmfRecTitle', 'cmfRecComponent', 'cmfSightingChatPanel', 'btnCmfDrawerRefresh'
     ];
     const elements = new Map(ids.map(id => {
         const classes = new Set(id === 'cmfDecisionDetailsBody' ? ['cmf-rec-hidden'] : []);
@@ -168,11 +168,13 @@ function createDrawer(response) {
             style: {},
             classList: {
                 add: value => classes.add(value),
+                remove: value => classes.delete(value),
                 contains: value => classes.has(value),
                 toggle(value, hidden) {
                     if (hidden) classes.add(value);
                     else classes.delete(value);
                 }
+
             }
         }];
     }));
@@ -199,6 +201,55 @@ function createDrawer(response) {
     }
     return { context, elements, requests };
 }
+
+test('CMF Analysis exposes low-confidence guideline explanations only on borderline metrics', () => {
+    const context = vm.createContext({
+        escapeHtml: value => String(value).replace(/</g, '&lt;').replace(/>/g, '&gt;'),
+        normalizeDimensionScore: value => value,
+        extractBriefCmfContributingFactor: rule => rule.Evaluation,
+        buildDistinctClientMetricFactor: () => 'Distinct factor',
+        getCmfMetricScoreClass: () => 'score',
+        buildCmfMetricDisplayName: rule => rule.RuleName
+    });
+    const definition = source.match(/        function renderCmfMetricChips\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    assert.ok(definition);
+    vm.runInContext(definition[0], context);
+    const rules = [
+        { RuleId: 'S', RuleName: 'Severity', Score: '3', Evaluation: 'Display loss',
+            MatchConfidence: 'Borderline', BorderlineNote: 'No guideline for <display loss>' },
+        { RuleId: 'B', RuleName: 'Business Impact', Score: '3', Evaluation: 'Validation blocked',
+            MatchConfidence: 'Direct' }
+    ];
+    const html = context.renderCmfMetricChips(rules);
+    assert.equal((html.match(/Low Confidence/g) || []).length, 1);
+    assert.match(html, /role="tooltip">No guideline for &lt;display loss&gt;/);
+    rules[0].MatchConfidence = 'Direct';
+    assert.doesNotMatch(context.renderCmfMetricChips(rules), /Low Confidence/);
+});
+
+test('SQA details and Back preserve the existing AI Recommendation and follow-up panel', () => {
+    const { context, elements } = createDrawer({});
+    const assessment = { score: 86, fields: [{ name: 'SoC Stepping', status: 'Missing' }] };
+    context.window = { CMF_PORTAL: { currentSightingQualityAssessment: { assessment, payload: { cpId: '123' } } } };
+    context.renderSightingQualityDetails = value => value.fields[0].name + ': ' + value.fields[0].status;
+    for (const name of ['showSightingQualityDetails', 'returnToCmfAssistantFromQualityDetails']) {
+        const definition = source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'));
+        assert.ok(definition, name + ' must remain available');
+        vm.runInContext(definition[0], context);
+    }
+    elements.get('cmfAssistantRecommendationSection').innerHTML = 'AI Recommendation: Committee review';
+    context.showSightingQualityDetails();
+    assert.equal(elements.get('cmfDecisionDetailsBody').classList.contains('cmf-rec-hidden'), false);
+    assert.equal(elements.get('cmfDecisionDetailsBody').innerHTML, 'SoC Stepping: Missing');
+    assert.equal(elements.get('cmfAssistantRecommendationSection').classList.contains('cmf-rec-hidden'), true);
+    assert.equal(elements.get('cmfSightingChatPanel').classList.contains('cmf-rec-hidden'), true);
+    context.returnToCmfAssistantFromQualityDetails();
+    assert.equal(elements.get('cmfDecisionDetailsBody').classList.contains('cmf-rec-hidden'), true);
+    assert.equal(elements.get('cmfAssistantRecommendationSection').classList.contains('cmf-rec-hidden'), false);
+    assert.equal(elements.get('cmfAssistantRecommendationSection').innerHTML, 'AI Recommendation: Committee review');
+    assert.equal(elements.get('cmfSightingChatPanel').classList.contains('cmf-rec-hidden'), false);
+    assert.equal(elements.get('btnCmfDrawerRefresh').style.display, 'inline-flex');
+});
 
 test('the integrated inline JavaScript is syntactically valid', () => {
     const script = source.match(/<script type="text\/javascript">([\s\S]*?)<\/script>/);

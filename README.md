@@ -1367,3 +1367,14 @@ node --test .\Scripts\tests\portal-integration.test.js
 
 These tests cover drawer-mode visibility, Pending Insights success/error responses,
 and impact details without contacting the AI service.
+
+When merging dashboard changes, also preserve the recommendation service's
+`MatchConfidence` and `BorderlineNote` response fields, guideline-gap review
+reasoning, and SQA evidence handling. The CMF Analysis client depends on them for
+Low Confidence tooltips, AI Recommendation reasoning, and SQA details.
+The following focused checks exercise the serialized confidence data and SQA
+classification as well as drawer navigation, without contacting the AI service:
+
+```powershell
+node --test --test-name-pattern="compiled SQA|CMF Analysis recommendation displays|CMF Analysis exposes low-confidence|SQA details and Back" .\Scripts\tests\debug-summary.test.js .\Scripts\tests\portal-integration.test.js
+```

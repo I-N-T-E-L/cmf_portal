@@ -29,8 +29,9 @@ public static class DebugSummaryServiceTests
             new[] { "ME SKU", "ME SKU: corp\nME_SKU: corporate", "Present" },
             new[] { "Title", "DB Title: Issue observed", "Partial" },
             new[] { "Title", "DB Title: Display goes blank after resume", "Present" },
-            new[] { "Impact", "DB Impact: 2-high", "Partial" },
-            new[] { "Impact", "DB Impact: Blocks customer validation and FVT exit", "Present" },
+            new[] { "Impact", "DB Impact: 2-high", "Missing" },
+            new[] { "Impact", "Impact: 2-high", "Partial" },
+            new[] { "Impact", "Impact: Blocks customer validation and FVT exit", "Present" },
             new[] { "Steps to Reproduce", "DB RVP Repro: yes\nProblem Description: crash during stress", "Missing" },
             new[] { "Steps to Reproduce", "Repro Steps: Setup Description", "Missing" },
             new[] { "Steps to Reproduce", "Repro Steps: Plug device and run test", "Partial" },
@@ -68,6 +69,39 @@ public static class DebugSummaryServiceTests
         CheckSightingQualitySevenPointScore();
         CheckSightingQualityStepsEvidence();
         CheckSightingQualityMergedIsolation();
+        CheckRecommendationGuidelineConfidence();
+    }
+
+    private static void CheckRecommendationGuidelineConfidence()
+    {
+        MethodInfo parse = typeof(CmfRecommendationService).GetMethod("ParseStructuredRecommendation", BindingFlags.NonPublic | BindingFlags.Static);
+        string raw = "RECOMMENDATION: CMF_REVIEW\nREASONING:\n"
+            + "- **AI Recommendation:** The failure needs committee review because the scenario is not covered by the active guidelines.\n"
+            + "RULE SCORES:\n"
+            + "S | Severity | 3 | Contributing factor: Display loss. Evidence: Monitor stops responding. | Confidence: Borderline: Display-loss scenario not listed\n"
+            + "B | Business Impact | 3 | Contributing factor: Customer validation blocked. Evidence: Exit testing cannot finish. | Direct\n"
+            + "O | Occurrence | 2 | Contributing factor: Sporadic failure. Evidence: 10% of cycles. | Borderline: Frequency range not listed";
+        var response = (CmfRecommendationResponse)parse.Invoke(null, new object[] { raw });
+        Check(response.Recommendation == "CMF_REVIEW" && response.Evidence.Contains("committee review"), "AI Recommendation reasoning must survive response parsing.");
+        Check(response.RuleScores[0].MatchConfidence == "Borderline"
+            && response.RuleScores[0].BorderlineNote == "Display-loss scenario not listed", "Guideline confidence and its explanation were lost.");
+        Check(!response.RuleScores[0].Evaluation.Contains("Confidence:"), "Confidence metadata leaked into the contributing factor.");
+
+        MethodInfo criticalMetrics = typeof(CmfRecommendationService).GetMethod("GetBorderlineDecisionMetrics", BindingFlags.NonPublic | BindingFlags.Static);
+        var critical = (List<CmfRecommendationRuleScore>)criticalMetrics.Invoke(null, new object[] { response.RuleScores });
+        Check(critical.Count == 1 && critical[0].RuleId == "S", "Only decision-critical guideline gaps should trigger committee review.");
+        MethodInfo reasoning = typeof(CmfRecommendationService).GetMethod("BuildBorderlineReviewReasoning", BindingFlags.NonPublic | BindingFlags.Static);
+        string explanation = (string)reasoning.Invoke(null, new object[] { critical, response.RuleScores, string.Empty });
+        Check(explanation.Contains("CMF_REVIEW") && explanation.Contains("Guideline gap")
+            && explanation.Contains("Display-loss scenario not listed"), "The recommendation must explain the missing guideline scenario.");
+
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        string json = serializer.Serialize(response);
+        var roundTrip = serializer.Deserialize<CmfRecommendationResponse>(json);
+        Check(roundTrip.RuleScores[0].MatchConfidence == "Borderline"
+            && roundTrip.RuleScores[0].BorderlineNote == response.RuleScores[0].BorderlineNote, "The WebMethod response must retain the low-confidence tooltip data.");
+        critical = (List<CmfRecommendationRuleScore>)criticalMetrics.Invoke(null, new object[] { new List<CmfRecommendationRuleScore> { response.RuleScores[1] } });
+        Check(critical.Count == 0, "A direct guideline match must not trigger borderline review.");
     }
 
     public static void CheckSightingQualityMergedIsolation()
@@ -159,10 +193,8 @@ public static class DebugSummaryServiceTests
             var quality = CmfRecommendationService.GenerateSightingQualityAssessment(new CmfRecommendationRequest { CpId = "sqa-seven-point-test", Title = "Test" });
             Check(quality.Fields.Count == 7 && quality.Fields.TrueForAll(field => field.FieldName != "ME SKU"), "ME SKU must be absent from the returned SQA checklist.");
             var directResult = CmfRecommendationService.GenerateCmfPendingRecommendation(new CmfRecommendationRequest { CpId = "sqa-gate-test", Title = "Test" });
-            Check(directResult.Success && directResult.Recommendation == "CMF_INCOMPLETE", "Direct recommendation call with missing fields must resolve to CMF_INCOMPLETE.");
-            Check(directResult.RuleScores != null && directResult.RuleScores.Count > 0, "Recommendation logic must still carry out metric scoring when tagged CMF_INCOMPLETE.");
-            Check(directResult.OverallQualityScore >= 0, "Overall score must be calculated even when incomplete.");
-            Check(directResult.Evidence.Contains("missing from the sighting") && directResult.Evidence.Contains("**CMF_INCOMPLETE**"), "Reasoning must state that missing fields lead to CMF_INCOMPLETE.");
+            Check(!directResult.Success && !directResult.UsedFallback, "An unavailable model must not return a fabricated successful recommendation.");
+            Check(directResult.Message.Contains("Retry"), "An unavailable model must return an actionable retry error.");
         }
         finally
         {
