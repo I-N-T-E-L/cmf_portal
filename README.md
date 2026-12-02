@@ -154,9 +154,13 @@ Source controls and tab styling. Platform panels retain Summary and
 Customer Issues tabs with independent loading, failure and empty states.
 Overall is Summary-only: customer issue records and their
 coverage metadata are excluded from its AI analysis and review, not merely hidden.
-Overall ingredient/platform Open totals explicitly sum unique and duplicate
-heatmap counts without adding LOS; their strict status=open population remains
-separate from headline and OEM Open counts.
+Component/ingredient AI Open observations use unique counts and unique
+denominators only, labeled `(unique)`. Overall ingredient/platform Open totals
+likewise exclude duplicates and do not add LOS subsets. Their strict status=open
+population remains separate from headline and OEM Open counts. Design-based
+count and coverage observations retain combined counts, labeled
+`(unique+duplicates)`. Both generation and independent review require these
+labels; local validation rejects missing or incorrect population labels.
 C# normalizes the
 selected dashboard's Summary/TPT metrics and all populated ingredient, pending,
 milestone and design rows into typed evidence. It removes hidden issue-ID payloads,
@@ -346,14 +350,15 @@ are never subtracted from the headline. User examples guide qualifiers, never
 actual counts, findings or a required number of Highlights.
 The snapshot retains typed oldest-pending age for dashboard use, but briefing
 bullets and selected Source fields omit it. Briefings use explicit cross-milestone
-ingredient Open totals (unique and duplicate counts kept separate; LOS remains a
-subset), and complete-table design exposure counts, including zero-Open designs.
+ingredient Open totals (unique only; duplicates excluded and LOS remains a
+subset), and combined unique+duplicate complete-table design exposure counts,
+including zero-Open designs.
 These can strengthen existing findings without implying an SLA breach or design
 readiness. Their Sources retain the calculation basis and exact populations.
 Prominent Open ingredient bullets normally give the total and meaningful runners-up.
-Unique/duplicate/LOS detail stays available but is optional unless material to the
-claim; Sources select only supporting fields, and review does not require unused
-splits. Pending ingredient findings retain material ingredient splits,
+Duplicate component/heatmap counts are excluded from AI evidence; unique LOS
+detail remains optional unless material to the claim. Sources select only
+supporting fields. Pending ingredient findings retain material ingredient splits,
 using explicit all-iDST ingredient totals when rows repeat; supported aging and
 assignment detail stays within its own population. Generation and independent
 review require these details without adding redundant findings.

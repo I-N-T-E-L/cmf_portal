@@ -20422,13 +20422,14 @@ td:nth-child(odd), th:nth-child(odd) {
             return showPendingSummaryIssues(groupName, idsCsv);
         }
 
-        function openSummaryMetricDetailsFromSummaryPopup(metricLabel, groupName, idsCsv) {
+        function openSummaryMetricDetailsFromSummaryPopup(metricLabel, groupName, idsCsv, sourceType) {
             closeSummaryIssueLinksPopup();
 
             var payload =
                 encodeURIComponent(String(metricLabel || 'Summary Metric')) + '||' +
                 encodeURIComponent(String(groupName || 'Unassigned')) + '||' +
-                encodeURIComponent(String(idsCsv || ''));
+                encodeURIComponent(String(idsCsv || '')) + '||' +
+                encodeURIComponent(String(sourceType || ''));
 
             if (typeof dispatchPopupAsyncFlow === 'function') {
                 return dispatchPopupAsyncFlow('ShowSummaryMetricIssues', payload, '', '', 'ShowSummaryMetricIssues', payload);
@@ -20555,6 +20556,7 @@ td:nth-child(odd), th:nth-child(odd) {
             var isPendingSummaryMetric = String(popupState.metricKey || '').toLowerCase() === 'pending';
             var canOpenSummaryMetricDetails = !isPendingSummaryMetric;
             var metricLabelForDetails = String(popupState.metricLabel || popupState.metricKey || 'Summary Metric');
+            var encodedSummarySource = encodeForInlineJsDecodeArg(popupState.sourceType || '');
             var pendingMetricIds = [];
             var pendingMetricSeen = {};
             var summaryMetricIds = [];
@@ -20610,7 +20612,7 @@ td:nth-child(odd), th:nth-child(odd) {
                     var encodedMetricLabel = encodeForInlineJsDecodeArg(metricLabelForDetails);
                     var encodedSummaryGroup = encodeForInlineJsDecodeArg(String(group.GroupName || 'Unassigned'));
                     var encodedSummaryIds = encodeForInlineJsDecodeArg(normalizedIds.join(','));
-                    countHtml = '<span class="summary-issues-group-count"><a href="javascript:void(0);" class="summary-issues-group-count-link" onclick="return openSummaryMetricDetailsFromSummaryPopup(decodeURIComponent(\'' + encodedMetricLabel + '\'), decodeURIComponent(\'' + encodedSummaryGroup + '\'), decodeURIComponent(\'' + encodedSummaryIds + '\'))">' + escapeHtml(countText) + '</a></span>';
+                    countHtml = '<span class="summary-issues-group-count"><a href="javascript:void(0);" class="summary-issues-group-count-link" onclick="return openSummaryMetricDetailsFromSummaryPopup(decodeURIComponent(\'' + encodedMetricLabel + '\'), decodeURIComponent(\'' + encodedSummaryGroup + '\'), decodeURIComponent(\'' + encodedSummaryIds + '\'), decodeURIComponent(\'' + encodedSummarySource + '\'))">' + escapeHtml(countText) + '</a></span>';
                 }
 
                 html += '<section class="summary-issues-group">';
@@ -20629,7 +20631,7 @@ td:nth-child(odd), th:nth-child(odd) {
                 var encodedSummaryMetaMetric = encodeForInlineJsDecodeArg(metricLabelForDetails);
                 var encodedSummaryMetaGroup = encodeForInlineJsDecodeArg('All Groups');
                 var encodedSummaryMetaIds = encodeForInlineJsDecodeArg(summaryMetricIds.join(','));
-                var summaryMetaLinkHtml = '<a href="javascript:void(0);" class="summary-issues-popup-meta-link" onclick="return openSummaryMetricDetailsFromSummaryPopup(decodeURIComponent(\'' + encodedSummaryMetaMetric + '\'), decodeURIComponent(\'' + encodedSummaryMetaGroup + '\'), decodeURIComponent(\'' + encodedSummaryMetaIds + '\'))">' + escapeHtml(totalIssuesText) + '</a>';
+                var summaryMetaLinkHtml = '<a href="javascript:void(0);" class="summary-issues-popup-meta-link" onclick="return openSummaryMetricDetailsFromSummaryPopup(decodeURIComponent(\'' + encodedSummaryMetaMetric + '\'), decodeURIComponent(\'' + encodedSummaryMetaGroup + '\'), decodeURIComponent(\'' + encodedSummaryMetaIds + '\'), decodeURIComponent(\'' + encodedSummarySource + '\'))">' + escapeHtml(totalIssuesText) + '</a>';
                 var summaryMetaExtraText = metaParts.length > 1 ? (' • ' + escapeHtml(metaParts.slice(1).join(' • '))) : '';
                 meta.innerHTML = summaryMetaLinkHtml + summaryMetaExtraText;
             }
@@ -21177,8 +21179,8 @@ td:nth-child(odd), th:nth-child(odd) {
                 return escapeHtml(normalizedValue);
             }
 
-            var encodedDesign = encodeURIComponent(normalizedDesign);
-            var encodedColumn = encodeURIComponent(normalizedColumn);
+            var encodedDesign = encodeURIComponent(normalizedDesign).replace(/'/g, '%27');
+            var encodedColumn = encodeURIComponent(normalizedColumn).replace(/'/g, '%27');
             var totalClass = /^total$/i.test(normalizedDesign) ? ' is-total' : '';
             var baseClass = 'ccip-design-metric-link' + totalClass;
 
@@ -21186,7 +21188,7 @@ td:nth-child(odd), th:nth-child(odd) {
                 return '<span class="' + baseClass + '">' + escapeHtml(normalizedValue) + '</span>';
             }
 
-            if (/^impl\s*\/\s*verified$/i.test(normalizedColumn)) {
+            if (/^impl\s*\/\s*(?:verified|vrf'd)$/i.test(normalizedColumn)) {
                 return '<a href="javascript:void(0);" class="' + baseClass + '" onclick="return showImplementedVerifiedDetailsModal(decodeURIComponent(\'' + encodedDesign + '\'));">' + escapeHtml(normalizedValue) + '</a>';
             }
 
@@ -27878,7 +27880,7 @@ td:nth-child(odd), th:nth-child(odd) {
             }
         }
 </script>
-    <script src="Scripts/cmf-portal-main.js?v=20261201-scrollbar-multiselect-v1"></script>
+    <script src="Scripts/cmf-portal-main.js?v=20261201-scrollbar-multiselect-v1-issue-title-v1"></script>
     <script src="Scripts/cmf-dashboard-insights.js?v=49"></script>
 
     <link rel="stylesheet" href="Content/cmf-portal-theme.css?v=20261130-top-scroll-v4" />
@@ -30239,9 +30241,10 @@ Target="_blank" />
                             <asp:BoundField DataField="reproducibility" HeaderText="Reproducibility" />
                             <asp:BoundField DataField="date_cmf_ask" HeaderText="Date CMF Ask" />
                 <asp:BoundField DataField="cmf_request" HeaderText="CMF Request" />
+                            <asp:BoundField DataField="impact" HeaderText="Impact" />
+                            <asp:BoundField DataField="cmf_status" HeaderText="CMF Status" />
+                            <asp:BoundField DataField="customer_affected" HeaderText="Affected Customer" />
                             <asp:BoundField DataField="why_cmf_change" HeaderText="Why CMF Change" />
-                            <asp:BoundField DataField="pending_reason" HeaderText="Pending Reason" />
-                            <asp:BoundField DataField="justification" HeaderText="Justi" />
               <%-- Add more columns if you want, e.g. status/component --%>
             </Columns>
           </asp:GridView>

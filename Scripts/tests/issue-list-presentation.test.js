@@ -139,7 +139,7 @@ test('Design Summary zero counts retain metric styling without links or pointer 
                 assert.doesNotMatch(html, /<a\b|href=|onclick=|tabindex=|role=/);
             }
             const html = context.buildDesignSummaryMetricLinkHtml(design, column, 2);
-            const handler = column === 'Impl/Verified' ? 'showImplementedVerifiedDetailsModal' : 'showDriverDetailsModal';
+            const handler = column === 'NVLH_PV' ? 'showDriverDetailsModal' : 'showImplementedVerifiedDetailsModal';
             assert.match(html, /^<a href="javascript:void\(0\);" class="ccip-design-metric-link/);
             assert.ok(html.includes('onclick="return ' + handler + '('));
             assert.ok(html.endsWith('>2</a>'));
@@ -157,6 +157,49 @@ test('Design Summary zero counts retain metric styling without links or pointer 
     assert.match(page, /a\.ccip-design-metric-link \{\s*cursor: pointer;/);
     assert.match(page, /a\.ccip-design-metric-link:hover \{/);
     assert.doesNotMatch(page, /^\.ccip-design-metric-link:hover/m);
+});
+
+test('Design Summary count links execute correct popup handlers with quoted names', () => {
+    const start = page.indexOf('        function buildDesignSummaryMetricLinkHtml(');
+    const end = page.indexOf('        function renderOverallOemTable(', start);
+    assert.ok(start >= 0 && end > start);
+    const calls = [];
+    const context = vm.createContext({
+        escapeHtml: String,
+        showImplementedVerifiedDetailsModal: design => {
+            calls.push(['implemented', design]);
+            return false;
+        },
+        showDriverDetailsModal: (design, column) => {
+            calls.push(['milestone', design, column]);
+            return false;
+        }
+    });
+    vm.runInContext(page.slice(start, end), context);
+    for (const design of ['Design A', 'Total', 'RVP', 'OEM\'s "Board" & Rev <2>']) {
+        for (const column of ['NVLH_PV', "NVLH_'PV", 'Impl/Verified', "Impl/Vrf'd"]) {
+            const html = context.buildDesignSummaryMetricLinkHtml(design, column, 2);
+            const onclick = html.match(/onclick="([^"]+)"/);
+            assert.ok(onclick);
+            assert.equal(vm.runInContext('(function () { ' + onclick[1] + ' })()', context), false);
+            const expected = column.startsWith('Impl/')
+                ? ['implemented', design]
+                : ['milestone', design, column];
+            assert.deepEqual(calls.splice(0), [expected]);
+        }
+    }
+});
+
+test('Design Summary implemented details do not inherit Issue List milestone selections', () => {
+    const start = server.indexOf('    private void BindImplementedVerifiedDetailsModal(string design)');
+    const end = server.indexOf('    //private void BindImplementedVerifiedDetailsModal', start);
+    assert.ok(start >= 0 && end > start);
+    const loader = server.slice(start, end);
+    assert.doesNotMatch(loader, /GetSelectedDrivers\(|AppendDriversInClause\(/);
+    assert.match(loader, /BuildIssueDataSourceSql\(selectedPlatform, "issue_src"\)/);
+    assert.match(loader, /status IN \('implemented', 'verified', 'future'\)/);
+    assert.match(loader, /customer_detail = @design/);
+    assert.match(loader, /CmfPlatformCatalog\.ScopeIssueSql\(modalQuery\.ToString\(\)\)/);
 });
 
 test('Overall component summary sizes columns to fit both header rows', () => {
@@ -1445,6 +1488,199 @@ test('workspace top scrollbar appears only for overflow and synchronizes both di
     assert.match(styles, /\.portal-workspace-top-scroll::-webkit-scrollbar-thumb \{\s*border-radius: 999px;\s*background: #adb8c6;/);
     assert.match(styles, /\.portal-workspace-top-scroll:hover::-webkit-scrollbar-thumb \{ background: #adb8c6; \}/);
     assert.match(styles, /\.portal-workspace-top-scroll\[hidden\] \{ display: none !important; \}/);
+});
+
+test('shared issue list popup titles omit sorting status and entry-count parentheses', () => {
+    const server = fs.readFileSync(path.join(root, 'CMF_Web_portal.aspx.cs'), 'utf8');
+    assert.match(server, /lblDriverName1\.Text = Server\.HtmlEncode\("Issue List - " \+ ingredient\);/);
+    assert.match(server, /string modalTitle = "Issue List - " \+ component \+ " - " \+ driverLabel;/);
+    const script = fs.readFileSync(path.join(root, 'Scripts', 'cmf-portal-main.js'), 'utf8');
+    let count = 7;
+    const context = vm.createContext({ getModalTableEntryCount: () => count });
+    vm.runInContext(script.match(/        function updateModalTitleWithEntryCount\([^)]*\) \{[\s\S]*?\r?\n        \}/)[0], context);
+    const attributes = new Map();
+    const title = { textContent: 'Issue List - HW - NVLH_QS',
+        getAttribute: name => attributes.get(name), setAttribute: (name, value) => attributes.set(name, value) };
+    context.updateModalTitleWithEntryCount({ id: 'detailsModalDrivers1', querySelector: () => title });
+    assert.equal(title.textContent, 'Issue List - HW - NVLH_QS');
+    assert.equal(attributes.size, 0);
+    const otherModal = { id: 'detailsModalDrivers', querySelector: () => title };
+    context.updateModalTitleWithEntryCount(otherModal);
+    assert.equal(title.textContent, 'Issue List - HW - NVLH_QS (7 entries)');
+    count = 1;
+    context.updateModalTitleWithEntryCount(otherModal);
+    assert.equal(title.textContent, 'Issue List - HW - NVLH_QS (1 entry)');
+});
+
+test('issue detail popups show separate trailing fields without pending reason or justification', () => {
+    const page = fs.readFileSync(path.join(root, 'CMF_Web_portal.aspx'), 'utf8');
+    const grids = page.match(/<asp:GridView\b[\s\S]*?<\/asp:GridView>/g) || [];
+    assert.ok(grids.some(grid => /\bID="GridView_cmf_issues"/.test(grid)));
+    const matching = grids.map(grid => Array.from(grid.matchAll(/<asp:BoundField\b[^>]*\/>/g), match => [
+        (match[0].match(/\bDataField="([^"]*)"/) || [])[1],
+        (match[0].match(/\bHeaderText="([^"]*)"/) || [])[1]
+    ]).slice(-4)).filter(fields => fields.map(field => field[0]).join(',') === 'impact,cmf_status,customer_affected,why_cmf_change');
+    assert.ok(matching.length > 0, 'Expected the shared issue-detail popup aliases.');
+    for (const fields of matching) {
+        assert.deepEqual(fields, [
+            ['impact', 'Impact'],
+            ['cmf_status', 'CMF Status'],
+            ['customer_affected', 'Affected Customer'],
+            ['why_cmf_change', 'Why CMF Change']
+        ]);
+    }
+    const shared = grids.find(grid => /\bID="GridView_cmf_issues"/.test(grid));
+    assert.doesNotMatch(shared, /DataField="(?:pending_reason|justification)"|HeaderText="(?:Pending Reason|Justification)"/);
+});
+
+test('issue detail popup loading keeps issue fields separate from pending assessment fields', () => {
+    const server = fs.readFileSync(path.join(root, 'CMF_Web_portal.aspx.cs'), 'utf8');
+    for (const name of ['BindPendingSummaryIssues', 'EnrichCmfIssuesGridData']) {
+        const method = server.match(new RegExp('    private void ' + name + '\\([^)]*\\)[\\s\\S]*?(?=\\n    (?:private|protected|public) |$)'));
+        assert.ok(method, name);
+        for (const field of ['impact', 'cmf_status', 'customer_affected']) {
+            assert.match(method[0], new RegExp('issue_src\\.' + field + '[^\\r\\n]*AS ' + field + '\\b'));
+            assert.match(server, new RegExp('EnsureGridColumn\\(table, "' + field + '", "N/A"\\)'));
+        }
+        assert.match(method[0], /ISNULL\(NULLIF\(LTRIM\(RTRIM\(pending_src\.customer_owner\)\), ''\), 'N\/A'\) AS customer_owner/);
+        assert.doesNotMatch(method[0], /issue_src\.owners_name/);
+        if (name === 'BindPendingSummaryIssues') {
+            assert.doesNotMatch(method[0], /issue_src\.customer_owner/);
+        } else {
+            assert.match(method[0], /string customerOwnerFieldSql = useIssueCustomerOwner\s*\? "ISNULL\(NULLIF\(LTRIM\(RTRIM\(issue_src\.customer_owner\)\), ''\), 'N\/A'\) AS customer_owner"/);
+            assert.match(method[0], /if \(!useIssueCustomerOwner\)\s*\{\s*customerOwnerFieldSql = "ISNULL\(NULLIF\(LTRIM\(RTRIM\(pending_src\.customer_owner\)\), ''\), 'N\/A'\) AS customer_owner";/);
+        }
+        assert.match(method[0], /ISNULL\(NULLIF\(LTRIM\(RTRIM\(pending_src\.why_cmf_change\)\), ''\), 'N\/A'\) AS why_cmf_change/);
+        assert.doesNotMatch(method[0], /WHEN pending_src\.cmf_request = 'cmf_incomplete' THEN ISNULL/);
+        assert.match(method[0], /ISNULL\(NULLIF\(LTRIM\(RTRIM\(pending_src\.reason\)\), ''\), 'N\/A'\) AS pending_reason/);
+        assert.doesNotMatch(method[0], /THEN 'iDST'|THEN 'CE'|THEN 'CMF CHAIR'/);
+        assert.doesNotMatch(method[0], /\bjustification\b/);
+        assert.doesNotMatch(method[0], /issue_src\.impact[^\r\n]*AS why_cmf_change/);
+        assert.doesNotMatch(method[0], /issue_src\.customer_affected[^\r\n]*AS justification/);
+    }
+    const pendingSource = server.match(/    private string BuildPendingAskCteSql\([^)]*\)[\s\S]*?(?=\n    private )/);
+    assert.ok(pendingSource);
+    assert.match(pendingSource[0], /\bcmf_request,\s*reason,\s*why_cmf_change,/);
+    assert.match(server, /pending_src\.source_platform = issue_src\.source_platform/);
+});
+
+test('open and implemented component popups preserve main component blank idst and source ask dates', () => {
+    const server = fs.readFileSync(path.join(root, 'CMF_Web_portal.aspx.cs'), 'utf8');
+    const binding = server.match(/    private void BindCMFIssues\([^)]*\)[\s\S]*?(?=\n    private )/);
+    const enrichment = server.match(/    private void EnrichCmfIssuesGridData\([^)]*\)[\s\S]*?(?=\n    private )/);
+    const normalization = server.match(/    private static void NormalizeCmfIssuesGridSchema\([^)]*\)[\s\S]*?(?=\n    private )/);
+    assert.ok(binding);
+    assert.ok(enrichment);
+    assert.ok(normalization);
+    const implemented = binding[0].match(/else if \(issueType == "ImplementedDuplicate"\)[\s\S]*?(?=\n        if \(includeAllMilestones\))/);
+    assert.ok(implemented);
+    assert.equal((implemented[0].match(/SELECT[^\r\n]*\bcomponent\r?\n/g) || []).length, 6);
+    assert.doesNotMatch(implemented[0], /component_group as component/);
+    assert.match(implemented[0], /A\.component_group = @Component/);
+    assert.match(binding[0], /bool isImplementedPopup = issueType == "Implemented" \|\| issueType == "ImplementedUnique"\s*\|\| issueType == "ImplementedDuplicate" \|\| issueType == "ImplementedCombined";/);
+    assert.match(binding[0], /bool isOpenPopup = issueType == "Open" \|\| issueType == "OpenUnique"\s*\|\| issueType == "OpenDuplicate" \|\| issueType == "OpenCombined";/);
+    assert.match(binding[0], /bool preserveSourceFields = isImplementedPopup \|\| isOpenPopup;/);
+    assert.match(binding[0], /EnrichCmfIssuesGridData\(dt, issueSourceSqlForEnrichment, preserveSourceFields,\s*isOpenPopup \|\| isImplementedPopup, isImplementedPopup\)/);
+    assert.match(binding[0], /NormalizeCmfIssuesGridSchema\(dt, preserveSourceFields\)/);
+    assert.match(enrichment[0], /string idstFieldSql = preserveSourceFields\s*\? "ISNULL\(LTRIM\(RTRIM\(issue_src\.idst\)\), ''\)"\s*: "ISNULL\(NULLIF\(LTRIM\(RTRIM\(issue_src\.idst\)\), ''\), 'Unassigned'\)"/);
+    assert.match(enrichment[0], /string cmfAskDateFieldSql = preserveSourceFields\s*\? "ISNULL\(CONVERT\(NVARCHAR\(MAX\), issue_src\.date_cmf_ask, 121\), 'N\/A'\)"\s*: "ISNULL\(CONVERT\(VARCHAR\(10\), TRY_CONVERT\(DATE, issue_src\.date_cmf_ask\), 120\), 'N\/A'\)"/);
+    assert.match(enrichment[0], /string emptyValue = preserveSourceFields && columnName == "idst" \? string\.Empty : "N\/A";/);
+    assert.match(normalization[0], /EnsureGridColumn\(table, "idst", preserveBlankIdst \? string\.Empty : "N\/A"\)/);
+    const open = binding[0].slice(0, binding[0].indexOf('else if (issueType == "ImplementedDuplicate")'));
+    assert.equal((open.match(/SELECT[^\r\n]*\bcomponent\r?\n/g) || []).length, 6);
+    assert.doesNotMatch(open, /component_group as component/);
+    assert.match(open, /A\.component_group = @Component/);
+});
+
+test('implemented component popups use main owner and fixed version while open and pending restore why', () => {
+    const binding = server.match(/    private void BindCMFIssues\([^)]*\)[\s\S]*?(?=\n    private )/);
+    const pending = server.match(/    private void BindPendingSummaryIssues\([^)]*\)[\s\S]*?(?=\n    private )/);
+    const enrichment = server.match(/    private void EnrichCmfIssuesGridData\([^)]*\)[\s\S]*?(?=\n    private )/);
+    const columns = server.match(/    private void ConfigureCmfIssuesGridColumns\([^)]*\)[\s\S]*?(?=\n    private )/);
+    assert.ok(binding && pending && enrichment && columns);
+    assert.match(binding[0], /EnrichCmfIssuesGridData\(dt, issueSourceSqlForEnrichment, preserveSourceFields,\s*isOpenPopup \|\| isImplementedPopup, isImplementedPopup\)/);
+    assert.match(binding[0], /ConfigureCmfIssuesGridColumns\(isImplementedPopup\);/);
+    assert.match(pending[0], /ConfigureCmfIssuesGridColumns\(false\);/);
+    assert.match(columns[0], /boundField\.DataField == "why_cmf_change" \|\| boundField\.DataField == "fixed_in_version"/);
+    assert.match(columns[0], /boundField\.DataField = isImplementedPopup \? "fixed_in_version" : "why_cmf_change";/);
+    assert.match(columns[0], /boundField\.HeaderText = isImplementedPopup \? "Fixed in Version" : "Why CMF Change";/);
+    assert.match(enrichment[0], /string fixedInVersionFieldSql = includeFixedInVersion\s*\? "ISNULL\(NULLIF\(LTRIM\(RTRIM\(issue_src\.fixed_in_version\)\), ''\), 'N\/A'\) AS fixed_in_version"\s*: "'N\/A' AS fixed_in_version"/);
+    assert.match(enrichment[0], /" \+ fixedInVersionFieldSql \+ @",/);
+    assert.match(enrichment[0], /"fixed_in_version",/);
+    assert.match(server, /EnsureGridColumn\(table, "fixed_in_version", "N\/A"\);/);
+    assert.match(pending[0], /pending_src\.customer_owner/);
+    assert.match(pending[0], /pending_src\.why_cmf_change/);
+    assert.doesNotMatch(pending[0], /issue_src\.customer_owner|issue_src\.fixed_in_version/);
+});
+
+test('summary open and implemented details prefer cmf status with blank idst preserved only for open', () => {
+    const server = fs.readFileSync(path.join(root, 'CMF_Web_portal.aspx.cs'), 'utf8');
+    const details = server.match(/    private DataTable GetSummaryMetricIssueDetailsData\([^)]*\)[\s\S]*?(?=\n    private )/);
+    const binding = server.match(/    private void BindSummaryMetricIssues\([^)]*\)[\s\S]*?(?=\n    private )/);
+    assert.ok(details);
+    assert.ok(binding);
+    assert.match(details[0], /bool preferCmfStatus = false/);
+    assert.match(details[0], /string statusFieldSql = preferCmfStatus/);
+    assert.ok(details[0].includes('? "ISNULL(NULLIF(LTRIM(RTRIM(issue_src.cmf_status)), \'\'), ISNULL(NULLIF(LTRIM(RTRIM(issue_src.status)), \'\'), \'N/A\'))"'));
+    assert.ok(details[0].includes(': "ISNULL(NULLIF(LTRIM(RTRIM(issue_src.status)), \'\'), ISNULL(NULLIF(LTRIM(RTRIM(issue_src.cmf_status)), \'\'), \'N/A\'))"'));
+    assert.match(details[0], /" \+ statusFieldSql \+ @" AS Status,/);
+    assert.match(binding[0], /bool isOpenMetric = string\.Equals\(metricLabel, "Open", StringComparison\.OrdinalIgnoreCase\);/);
+    assert.match(binding[0], /bool isChartDetails = string\.Equals\(sourceType, "trend-week", StringComparison\.OrdinalIgnoreCase\);/);
+    assert.match(binding[0], /GetSummaryMetricIssueDetailsData\(cpIdsCsv,\s*isChartDetails \|\| isOpenMetric \|\| string\.Equals\(metricLabel, "Implemented", StringComparison\.OrdinalIgnoreCase\),\s*isOpenMetric\)/);
+    assert.match(details[0], /bool preserveBlankIdst = false/);
+    assert.match(details[0], /string idstFieldSql = preserveBlankIdst\s*\? "ISNULL\(LTRIM\(RTRIM\(issue_src\.idst\)\), ''\)"\s*: "ISNULL\(NULLIF\(LTRIM\(RTRIM\(issue_src\.idst\)\), ''\), 'N\/A'\)"/);
+    assert.match(details[0], /" \+ idstFieldSql \+ @" AS Idst,/);
+});
+
+test('chart detail source survives async and legacy popup payloads independently of labels', () => {
+    const start = page.indexOf('        function openSummaryMetricDetailsFromSummaryPopup(');
+    const end = page.indexOf('        function encodeForInlineJsDecodeArg(', start);
+    assert.ok(start >= 0 && end > start);
+    for (const asyncDispatch of [true, false]) {
+        for (const source of [undefined, '', 'summary', 'overall-heatmap', 'trend-week']) {
+            const calls = [];
+            let closed = 0;
+            const context = vm.createContext({
+                closeSummaryIssueLinksPopup: () => { closed += 1; },
+                __doPostBack: (...args) => calls.push(args)
+            });
+            if (asyncDispatch) {
+                context.dispatchPopupAsyncFlow = (...args) => {
+                    calls.push(args);
+                    return false;
+                };
+            }
+            vm.runInContext(page.slice(start, end), context);
+            assert.equal(context.openSummaryMetricDetailsFromSummaryPopup(
+                'Renamed chart label', 'OEM\'s Board || A', '11,22', source), false);
+            assert.equal(closed, 1);
+            assert.equal(calls.length, 1);
+            assert.equal(calls[0][0], 'ShowSummaryMetricIssues');
+            assert.deepEqual(calls[0][1].split('||').map(decodeURIComponent),
+                ['Renamed chart label', 'OEM\'s Board || A', '11,22', source || '']);
+            if (asyncDispatch) {
+                assert.equal(calls[0][4], 'ShowSummaryMetricIssues');
+                assert.equal(calls[0][5], calls[0][1]);
+            }
+        }
+    }
+    const renderer = page.slice(page.indexOf('        function renderSummaryIssueLinks('),
+        page.indexOf('        function loadSummaryIssueLinks('));
+    assert.match(renderer, /encodedSummarySource = encodeForInlineJsDecodeArg\(popupState\.sourceType \|\| ''\)/);
+    assert.equal((renderer.match(/\+ encodedSummarySource \+/g) || []).length, 2);
+    const parser = server.match(/    private static void ParseSummaryMetricModalArgument\([\s\S]*?(?=\n    private )/);
+    assert.ok(parser);
+    assert.match(parser[0], /sourceType = string\.Empty;/);
+    assert.match(parser[0], /if \(parts\.Length >= 4\)/);
+    assert.match(parser[0], /cpIdsCsv = SanitizeCpIdCsv\(cpIdsCsv\);/);
+});
+
+test('summary milestone source follows the portal milestone field mapping', () => {
+    const server = fs.readFileSync(path.join(root, 'CMF_Web_portal.aspx.cs'), 'utf8');
+    const details = server.match(/    private DataTable GetSummaryMetricIssueDetailsData\([^)]*\)[\s\S]*?(?=\n    private )/);
+    assert.ok(details);
+    assert.match(details[0], /ISNULL\(NULLIF\(LTRIM\(RTRIM\(issue_src\.drivers\)\), ''\), 'Unassigned'\) AS Milestone/);
+    assert.match(server, /case "milestone": columnName = "drivers"; break;/);
 });
 
 test('platform briefing separates Summary and Customer Issues panels with conditional Open and Pending boxes', () => {

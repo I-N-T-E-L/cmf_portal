@@ -208,21 +208,24 @@ test('the integrated inline JavaScript is syntactically valid', () => {
 
 test('pending summary normalizes missing iDST placeholders before counting and building issue links', () => {
     const server = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
-    const expressions = Array.from(server.matchAll(/CASE\s+WHEN ISNULL\(idst_mapping\.idst_display_name, src_comp\.idst\) IS NULL[\s\S]*?END AS idst_name/g), match => match[0]);
+    const expressions = Array.from(server.matchAll(/CASE\s+WHEN idst_mapping\.idst_display_name IS NULL[\s\S]*?END AS idst_name/g), match => match[0]);
     assert.equal(expressions.length, 2);
     assert.equal(expressions[0], expressions[1]);
-    assert.match(expressions[0], /LOWER\(LTRIM\(RTRIM\(ISNULL\(idst_mapping\.idst_display_name, src_comp\.idst\)\)\)\) = 'no idst assigned' THEN 'Unassigned'/);
-    assert.match(expressions[0], /ELSE LTRIM\(RTRIM\(ISNULL\(idst_mapping\.idst_display_name, src_comp\.idst\)\)\)/);
+    assert.match(expressions[0], /LOWER\(LTRIM\(RTRIM\(idst_mapping\.idst_display_name\)\)\) = 'no idst assigned' THEN 'Unassigned'/);
+    assert.match(expressions[0], /ELSE LTRIM\(RTRIM\(idst_mapping\.idst_display_name\)\)/);
     assert.match(server, /GROUP BY component_group, idst_name/);
 });
 
-test('dashboard pending counts and issue links share the CMF Pending platform-qualified iDST mapping', () => {
+test('dashboard pending counts and issue links use only the pending ingredient platform-qualified iDST mapping', () => {
     const server = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
     const joins = Array.from(server.matchAll(/LEFT JOIN \(" \+ pendingIdstMappingSql \+ @"\) AS idst_mapping[\s\S]*?WHERE pending.status NOT IN \('complete', 'rejected'\)/g), match => match[0]);
     assert.equal(joins.length, 2);
     assert.equal(joins[0], joins[1]);
-    assert.match(joins[0], /idst_mapping.component = src_comp.component_group/);
+    assert.match(joins[0], /idst_mapping.component = pending.component_group/);
     assert.match(joins[0], /idst_mapping.source_platform = pending.source_platform/);
+    const queries = Array.from(server.matchAll(/using \(SqlCommand (?:pendingIdsCommand|pendingCommand) = CmfPlatformCatalog.CreateReadCommand\(@"([\s\S]*?)", con\)\)/g), match => match[1]);
+    assert.equal(queries.length, 2);
+    for (const query of queries) assert.doesNotMatch(query, /src_comp|componentLookupSourceSql/);
     assert.match(server, /BuildPendingIdstMappingSql\(isOverall\s*\? \(IEnumerable<string>\)GetOverallAggregateSourceTables\(\) : new\[\] \{ platformTable \}\)/);
     assert.match(server, /string pendingIdstMappingSql = BuildPendingIdstMappingSql\(pendingPlatforms\)/);
     const helper = server.match(/    private static string BuildPendingIdstMappingSql\([^)]*\)[\s\S]*?\r?\n    \}/);

@@ -14,11 +14,11 @@ public static class DashboardInsightsTests
             Scope = "NVL H", CapturedAt = "2026-11-30", Evidence = new List<CmfPlatformBriefingEvidence> {
             new CmfPlatformBriefingEvidence { Id = "e1", Subject = "HW", Section = "ComponentSummary", Kind = "current",
                 Context = new Dictionary<string, string>(), Measurements = new List<CmfFactMeasurement> { measurement } } } };
-        string draft = "{\"findings\":[{\"title\":\"HW open records\",\"summary\":\"HW accounts for 8 of 15 open records (53%).\",\"kind\":\"pattern\",\"tone\":\"attention\",\"section\":\"focus\",\"evidenceIds\":[\"e1\"],\"support\":[{\"evidenceId\":\"e1\",\"measurementNames\":[\"Open\"],\"explanation\":\"The selected Open field establishes the ingredient share within its explicit population.\"}]}]}";
+        string draft = "{\"findings\":[{\"title\":\"HW open records\",\"summary\":\"HW accounts for 8 of 15 (unique) open records (53%).\",\"kind\":\"pattern\",\"tone\":\"attention\",\"section\":\"focus\",\"evidenceIds\":[\"e1\"],\"support\":[{\"evidenceId\":\"e1\",\"measurementNames\":[\"Open\"],\"explanation\":\"The selected Open field establishes the ingredient share within its explicit population.\"}]}]}";
         Check(CmfPlatformBriefingService.Validate(source, draft).Count == 1, "A verified rounded platform Summary percentage was rejected.");
         string recommendation = draft.Replace("\"section\":\"focus\"", "\"section\":\"recommendations\"")
             .Replace("HW open records", "Reduce HW Open Backlog")
-            .Replace("HW accounts for 8 of 15 open records (53%).", "Prioritize outstanding HW Open records.");
+            .Replace("HW accounts for 8 of 15 (unique) open records (53%).", "Prioritize outstanding HW Open records.");
         var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
         Func<string, string> withObservation = output => serializer.Serialize(new { findings =
             ((object[])((Dictionary<string, object>)serializer.DeserializeObject(draft))["findings"])
@@ -30,7 +30,7 @@ public static class DashboardInsightsTests
         var recommended = CmfPlatformBriefingService.Validate(source, withObservation(recommendation)).Single(item => item.Section == "recommendations");
         Check(recommended.Section == "recommendations" && recommended.Evidence.Single().Text.Contains("Rounded share of Open: 53%"),
             "Recommended focus lost its section or source evidence.");
-        string copiedSentence = recommendation.Replace("Prioritize outstanding HW Open records.", "HW accounts for 8 of 15 open records (53%).");
+        string copiedSentence = recommendation.Replace("Prioritize outstanding HW Open records.", "HW accounts for 8 of 15 (unique) open records (53%).");
         bool copiedObservationRejected = false;
         try { CmfPlatformBriefingService.Validate(source, withObservation(copiedSentence)); }
         catch (InvalidOperationException exception) { copiedObservationRejected = (string)exception.Data["RejectedCheck"] == "recommendation-basis"; }
@@ -326,6 +326,81 @@ public static class DashboardInsightsTests
         Console.WriteLine("Dashboard Insights hybrid grouping, on-demand evidence, rollup and pagination tests passed.");
     }
 
+    public static void CheckBriefingUniqueOpenPopulations()
+    {
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var snapshot = new CmfPanelSnapshotCache { Platform = "CMF_NVL_H_ALL_COMPONENTS_TABLE", CapturedAt = new DateTime(2026, 12, 1),
+            DateScope = "all", Configuration = "fixture", Data = serializer.Deserialize<Dictionary<string, object>>(@"{
+                ""PlatformLabel"":""Fixture"",
+                ""ComponentSummary"":{""Columns"":[""Ingredient"",""QS:::Open""],""Rows"":[[""Graphics"",""8(3)+2(1)""],[""HW"",""3(0)+6(0)""],[""Total"",""11(3)+8(1)""]]},
+                ""DesignSummary"":{""Columns"":[""Design Name"",""SW Image Freeze"",""Support Model"",""QS"",""Impl/Verified""],""Rows"":[[""Design A"","""","""",""4"",""0""],[""Design B"","""","""",""2"",""0""]]}}") };
+        var source = CmfPlatformBriefingService.BuildSource(snapshot);
+        var components = source.Evidence.Where(item => item.Section == "ComponentSummary").ToList();
+        var graphics = components.Single(item => item.Subject == "Graphics");
+        var open = graphics.Measurements.Single(item => item.Name == "Open records (unique) across milestones");
+        Check(open.Current == 8 && open.Denominator == 11, "Ingredient shares must exclude duplicates from both numerator and denominator.");
+        Check(components.All(item => item.Measurements.All(field => field.Name.IndexOf("duplicate", StringComparison.OrdinalIgnoreCase) < 0)),
+            "Component evidence still exposes duplicate counts to AI findings.");
+        Check(graphics.Measurements.Single(item => item.Name == "Open unique LOS subset across milestones").Current == 3,
+            "Unique LOS must remain a subset without duplicate LOS or additional Open records.");
+        var design = source.Evidence.Single(item => item.Section == "DesignSummary" && item.Subject == "Design A");
+        Check(design.Measurements.Single(item => item.Name == "Open design-table records").Current == 4
+            && design.Measurements.Single(item => item.Name == "Open design-table records").Denominator == 6,
+            "Combined design-table counts must not be changed by unique-only ingredient evidence.");
+        var oldPopulation = serializer.Deserialize<CmfPlatformBriefingSource>(serializer.Serialize(source));
+        oldPopulation.CapturedAt = "2026-11-30T00:00:00";
+        foreach (var field in oldPopulation.Evidence.SelectMany(item => item.Measurements)) field.CurrentDate = "2026-11-30";
+        var oldGraphics = oldPopulation.Evidence.Single(item => item.Section == "ComponentSummary" && item.Subject == "Graphics");
+        var oldOpen = oldGraphics.Measurements.Single(item => item.Name == "Open records (unique) across milestones");
+        oldOpen.Name = "Open records across milestones";
+        oldOpen.Current = 10;
+        var oldLos = oldGraphics.Measurements.Single(item => item.Name == "Open unique LOS subset across milestones");
+        oldLos.Name = "Open LOS subset across milestones";
+        oldLos.Current = 6;
+        snapshot.ShowComparisons = true;
+        var compared = CmfPlatformBriefingService.BuildSource(snapshot, oldPopulation).Evidence.Single(item => item.Section == "ComponentSummary" && item.Subject == "Graphics");
+        Check(compared.Measurements.Where(item => item.Name == "Open records (unique) across milestones" || item.Name == "Open unique LOS subset across milestones")
+            .All(item => !item.Previous.HasValue), "Old combined ingredient/LOS totals created a false unique-only day comparison.");
+        source.Panel = "summary";
+        Func<CmfPlatformBriefingEvidence, string, string, string> draft = (row, field, sentence) => serializer.Serialize(new { findings = new[] { new {
+            title = "Scoped Open Backlog", summary = sentence, kind = "pattern", tone = "attention", section = "focus",
+            evidenceIds = new[] { row.Id }, support = new[] { new { evidenceId = row.Id, measurementNames = new[] { field },
+                explanation = "The selected field preserves the row's own Open population and explicit denominator." } } } } });
+        string ingredientDraft = draft(graphics, "Open records (unique) across milestones", "Graphics has 8 of 11 (unique) open records (73%) across milestones.");
+        string designDraft = draft(design, "Open design-table records", "Design A has 4 of 6 (unique+duplicates) open design-table records (67%).");
+        foreach (string platform in new[] { snapshot.Platform, CmfPlatformCatalog.OverallPlatformTableName })
+        {
+            source.Platform = platform;
+            source.Panel = platform == CmfPlatformCatalog.OverallPlatformTableName ? null : "summary";
+            Check(CmfPlatformBriefingService.Validate(source, ingredientDraft).Count == 1
+                && CmfPlatformBriefingService.Validate(source, designDraft).Count == 1,
+                "Correctly labeled unique ingredient and combined design observations must pass.");
+            foreach (string invalid in new[] { ingredientDraft.Replace("11 (unique)", "11"),
+                ingredientDraft.Replace("11 (unique)", "11 (unique+duplicates)"), designDraft.Replace("6 (unique+duplicates)", "6"),
+                designDraft.Replace("6 (unique+duplicates)", "6 (unique)"),
+                ingredientDraft.Replace("11 (unique) open records", "11 open records (unique)"),
+                designDraft.Replace("6 (unique+duplicates) open design-table records", "6 open design-table records (unique+duplicates)") })
+            {
+                bool rejected = false;
+                try { CmfPlatformBriefingService.Validate(source, invalid); }
+                catch (InvalidOperationException exception) { rejected = (string)exception.Data["RejectedCheck"] == "record-population"; }
+                Check(rejected, "A missing or incorrect record population label was accepted.");
+            }
+            bool combinedRejected = false;
+            try { CmfPlatformBriefingService.Validate(source, ingredientDraft.Replace("8 of 11", "10 of 19").Replace("73%", "53%")); }
+            catch (InvalidOperationException) { combinedRejected = true; }
+            Check(combinedRejected, "The old combined ingredient counts bypassed unique-only evidence.");
+            foreach (string prompt in new[] { CmfPlatformBriefingService.AnalysisPrompt(source),
+                CmfPlatformBriefingService.VerificationPrompt(source, CmfPlatformBriefingService.Validate(source, ingredientDraft)) })
+                Check(prompt.Contains("RECORD POPULATIONS") && prompt.Contains("N of D (unique) open records")
+                    && prompt.Contains("N of D (unique+duplicates) open design-table records")
+                    && prompt.Contains("Independent review rejects missing/wrong labels")
+                    && prompt.Contains("Pending assessments are a separate queue"),
+                    "Generation and independent review must share the exact population and label policy.");
+        }
+        Console.WriteLine("Unique ingredient counts, denominators, LOS, combined design totals, exact labels and rejection guards passed.");
+    }
+
     public static void CheckPlatformBriefingProjection()
     {
         var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
@@ -346,25 +421,24 @@ public static class DashboardInsightsTests
         Check(source.Evidence.Any(item => item.Section == "DesignSummary") && source.Evidence.Any(item => item.Section == "MilestoneSummary"), "Platform briefing lost relevant page tables.");
         var component = source.Evidence.Single(item => item.Section == "ComponentSummary");
         Check(component.Measurements.Single(item => item.Name == "QS Open unique").Current == 4
-            && component.Measurements.Single(item => item.Name == "QS Open duplicates").Current == 3
+            && !component.Measurements.Any(item => item.Name.IndexOf("duplicate", StringComparison.OrdinalIgnoreCase) >= 0)
             && component.Measurements.Single(item => item.Name == "QS Open LOS subset").Current == 2, "Unique, duplicate and LOS values were conflated.");
         Check(component.Measurements.First().Denominator == 4, "Total row was counted again.");
-        Check(component.Measurements.Single(item => item.Name == "Open records across milestones").Current == 7,
-            "Ingredient Open totals double-counted LOS subsets.");
+        Check(component.Measurements.Single(item => item.Name == "Open records (unique) across milestones").Current == 4,
+            "Ingredient Open totals included duplicates or double-counted LOS subsets.");
         Check(component.Measurements.Single(item => item.Name == "Open unique across milestones").Current == 4
-            && component.Measurements.Single(item => item.Name == "Open duplicates across milestones").Current == 3
-            && component.Measurements.Single(item => item.Name == "Open LOS subset across milestones").Current == 3,
+            && component.Measurements.Single(item => item.Name == "Open unique LOS subset across milestones").Current == 2,
             "Prominent ingredient aggregate split was lost or counted LOS as extra Open records.");
         var conciseIngredientOutput = serializer.Serialize(new { findings = new[] { new {
-            title = "Graphics open backlog", summary = "Graphics has 7 open records across milestones.",
+            title = "Graphics open backlog", summary = "Graphics has 4 (unique) open records across milestones.",
             kind = "pattern", tone = "neutral", section = "highlights", evidenceIds = new[] { component.Id },
-            support = new[] { new { evidenceId = component.Id, measurementNames = new[] { "Open records across milestones" },
-                explanation = "The component table totals 7 Open records for Graphics across milestone columns, without adding the LOS subset." } } } } });
+            support = new[] { new { evidenceId = component.Id, measurementNames = new[] { "Open records (unique) across milestones" },
+                explanation = "The component table totals 4 unique Open records for Graphics across milestone columns, without duplicates or additional LOS." } } } } });
         var conciseIngredient = CmfPlatformBriefingService.Validate(source, conciseIngredientOutput).Single();
-        Check(conciseIngredient.Evidence.Single().Text.Contains("Field Open records across milestones: 7 records")
+        Check(conciseIngredient.Evidence.Single().Text.Contains("Field Open records (unique) across milestones: 4 records")
             && !conciseIngredient.Evidence.Single().Text.Contains("Field Open unique across milestones")
             && !conciseIngredient.Evidence.Single().Text.Contains("Field Open duplicates across milestones")
-            && !conciseIngredient.Evidence.Single().Text.Contains("Field Open LOS subset across milestones"),
+            && !conciseIngredient.Evidence.Single().Text.Contains("Field Open unique LOS subset across milestones"),
             "A concise ingredient finding forced unnecessary unique/duplicate/LOS fields into its Source.");
         Check(source.Evidence.Single(item => item.Section == "DesignExposure").Measurements
             .Single(item => item.Name == "Designs with Open records").Current == 1, "Design breadth was not projected.");
@@ -526,7 +600,7 @@ public static class DashboardInsightsTests
         Check(mixedRejected, "Open symptoms were incorrectly assigned to the Pending population.");
         Check(CmfPlatformBriefingService.AnalysisPrompt(customers).Contains("Oldest pending age")
             && CmfPlatformBriefingService.AnalysisPrompt(customers).Contains("DesignExposure: breadth/maxima")
-            && CmfPlatformBriefingService.AnalysisPrompt(customers).Contains("Open records across milestones"),
+            && CmfPlatformBriefingService.AnalysisPrompt(customers).Contains("Open records (unique) across milestones"),
             "New exposure and severity evidence was not explained to the model.");
         Console.WriteLine("Platform briefing projection checks passed.");
     }
@@ -573,24 +647,24 @@ public static class DashboardInsightsTests
         Check(cell.Measurements.Single(item => item.Name == "Open unique CMFs").Current == 3
             && cell.Measurements.Single(item => item.Name == "Open unique CMFs").Denominator == 6
             && cell.Measurements.Single(item => item.Name == "Open unique LOS subset").Current == 1
-            && cell.Measurements.Single(item => item.Name == "Open duplicates").Denominator == 2, "Overall heatmap lost counts, LOS subsets or matrix denominators.");
+            && !cell.Measurements.Any(item => item.Name.IndexOf("duplicate", StringComparison.OrdinalIgnoreCase) >= 0), "Overall heatmap lost unique counts, LOS subsets or matrix denominators.");
         Check(source.Evidence.Single(item => item.Section == "Open CMFs by platform" && item.Subject == "PTL")
             .Measurements.Single(item => item.Name == "Open unique CMFs").Current == 3,
             "Overall platform comparisons did not use exact sums of their own heatmap cells.");
         var overallIngredient = source.Evidence.Single(item => item.Section == "Open CMFs by ingredient" && item.Subject == "HW");
-        Check(overallIngredient.Measurements.Single(item => item.Name == "Open records including duplicates").Current == 6
-            && overallIngredient.Measurements.Single(item => item.Name == "Open records including duplicates").Denominator == 8
+        Check(overallIngredient.Measurements.Single(item => item.Name == "Open records (unique)").Current == 5
+            && overallIngredient.Measurements.Single(item => item.Name == "Open records (unique)").Denominator == 6
             && source.Evidence.Single(item => item.Section == "Open CMFs by platform" && item.Subject == "PTL")
-                .Measurements.Single(item => item.Name == "Open records including duplicates").Current == 4,
-            "Overall combined Open counts double-counted LOS or mixed matrix and headline populations.");
+                .Measurements.Single(item => item.Name == "Open records (unique)").Current == 3,
+            "Overall unique Open counts included duplicates, double-counted LOS or mixed matrix and headline populations.");
         string overallIngredientOutput = serializer.Serialize(new { findings = new[] { new {
-            title = "Leading open-CMF ingredient", summary = "HW has 6 of 8 open records in the Overall heatmap.",
+            title = "Leading open-CMF ingredient", summary = "HW has 5 of 6 (unique) open records in the Overall heatmap.",
             kind = "cluster", tone = "neutral", section = "highlights", evidenceIds = new[] { overallIngredient.Id },
-            support = new[] { new { evidenceId = overallIngredient.Id, measurementNames = new[] { "Open records including duplicates" },
-                explanation = "HW has the highest combined Open count in the complete ingredient heatmap, without adding LOS subsets." } } } } });
+            support = new[] { new { evidenceId = overallIngredient.Id, measurementNames = new[] { "Open records (unique)" },
+                explanation = "HW has the highest unique Open count in the complete ingredient heatmap, without duplicates or additional LOS." } } } } });
         var overallIngredientFinding = CmfPlatformBriefingService.Validate(source, overallIngredientOutput).Single();
-        Check(overallIngredientFinding.Evidence.Single().Text.Contains("Field Open records including duplicates: 6 records")
-            && overallIngredientFinding.Evidence.Single().Text.Contains("not interchangeable with headline or OEM Open counts")
+        Check(overallIngredientFinding.Evidence.Single().Text.Contains("Field Open records (unique): 5 records")
+            && overallIngredientFinding.Evidence.Single().Text.Contains("interchangeable with headline/OEM Open counts")
             && !overallIngredientFinding.Evidence.Single().Text.Contains("Field Open unique CMFs")
             && !overallIngredientFinding.Evidence.Single().Text.Contains("Field Open duplicate LOS subset"),
             "Overall did not retain concise total-only ingredient Sources and their distinct population.");
@@ -611,7 +685,7 @@ public static class DashboardInsightsTests
         foreach (var share in new[] {
             new { Row = oem, Names = new[] { "Open unique CMFs" }, Summary = "OEM A has 2 of 4 open unique CMFs (50%) in the OEM table.", Percent = "50%" },
             new { Row = age, Names = new[] { "Pending assessments", "Minimum age", "Maximum age" }, Summary = "2 of 4 dated pending assessments (50%) are exactly 2 days old.", Percent = "50%" },
-            new { Row = overallIngredient, Names = new[] { "Open records including duplicates" }, Summary = "HW has 6 of 8 open records including duplicates (75%) in the Overall heatmap.", Percent = "75%" } })
+            new { Row = overallIngredient, Names = new[] { "Open records (unique)" }, Summary = "HW has 5 of 6 (unique) open records (83%) in the Overall heatmap.", Percent = "83%" } })
         {
             string shareOutput = serializer.Serialize(new { findings = new[] { new {
                 title = "Scoped Open or Pending Share", summary = share.Summary, kind = "pattern", tone = "attention", section = "focus",
@@ -868,7 +942,8 @@ public static class DashboardInsightsTests
             generated++;
             string id = prompt.Contains("\"Id\":\"e1\"") ? "e1" : "e2";
             if (id == "e2" && failSecond) throw new ApplicationException("Temporary provider failure.");
-            return serializer.Serialize(new { findings = new[] { new { title = "Backlog " + id, summary = "This group has 12 of 20 Open records.",
+            return serializer.Serialize(new { findings = new[] { new { title = "Backlog " + id, summary = id == "e1"
+                ? "This ingredient has 12 of 20 (unique) Open records." : "This design has 12 of 20 (unique+duplicates) open design-table records.",
                 kind = "cluster", tone = "attention", section = "focus", evidenceIds = new[] { id }, support = new[] { new {
                     evidenceId = id, measurementNames = new[] { "Open" }, explanation = "The group holds a majority of its supplied Open population." } } } } });
         };
@@ -916,7 +991,8 @@ public static class DashboardInsightsTests
             bool later = id == "e2";
             if (later) Check(prompt.Contains("PreviouslyApprovedRecommendations") && prompt.Contains("PREVIOUSLY APPROVED ACTIONS"),
                 "A later Overall batch lost earlier approved actions.");
-            var observation = new { title = "Open Backlog " + id, summary = "This group has 12 of 20 Open records.",
+            var observation = new { title = "Open Backlog " + id, summary = id == "e1"
+                ? "This ingredient has 12 of 20 (unique) Open records." : "This design has 12 of 20 (unique+duplicates) open design-table records.",
                 kind = "pattern", tone = "attention", section = "focus", evidenceIds = new[] { id }, support = new[] { new {
                     evidenceId = id, measurementNames = new[] { "Open" }, explanation = "The selected count establishes this group's own Open backlog." } } };
             var action = new { title = "Reduce Open Backlog", summary = "Prioritize the outstanding Open records.",
@@ -1459,6 +1535,7 @@ public static class DashboardInsightsTests
                 "Pending ingredient prose still narrates row aggregation or loses its concise supplied-count form.");
         }
         CheckPlatformSummaryPercentages();
+        CheckBriefingUniqueOpenPopulations();
         int backlogGenerations = 0, backlogReviews = 0;
         var correctedBacklog = CmfPlatformBriefingService.Generate(source, prompt => {
             backlogGenerations++;

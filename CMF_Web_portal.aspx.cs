@@ -1109,6 +1109,7 @@ FROM " + tableName);
     date_cmf_ask,
     submitted_date,
     cmf_request,
+    reason,
     why_cmf_change,
     impact,
     status,
@@ -2552,7 +2553,6 @@ ORDER BY group_name, CAST(src.cp_id AS VARCHAR(64))";
     private void BindImplementedVerifiedDetailsModal(string design)
     {
         string issueSourceSql = BuildIssueDataSourceSql(selectedPlatform, "issue_src");
-        List<string> selectedDrivers = GetSelectedDrivers();
         StringBuilder modalQuery = new StringBuilder();
 
         modalQuery.Append("SELECT cp_id, title, status, component, cmf_request, customer_owner, ");
@@ -2580,7 +2580,6 @@ ORDER BY group_name, CAST(src.cp_id AS VARCHAR(64))";
                     command.Parameters.AddWithValue("@design", design);
                 }
 
-                AppendDriversInClause(modalQuery, command, selectedDrivers, "modalDriver");
                 command.CommandText = CmfPlatformCatalog.ScopeIssueSql(modalQuery.ToString());
             });
 
@@ -5071,7 +5070,6 @@ ORDER BY Component, Driver", con))
                 pendingSourceSql = null;
             }
 
-            string componentLookupSourceSql = "(" + BuildSummaryIssueComponentSourceSql(platformTable, false) + ") AS src_comp";
             if (!string.IsNullOrWhiteSpace(pendingSourceSql))
             {
                 string pendingIdstMappingSql = BuildPendingIdstMappingSql(isOverall
@@ -5087,19 +5085,16 @@ WITH pending_rows AS (
     SELECT
         CASE WHEN pending.component_group IS NULL OR pending.component_group = '' OR pending.component_group = 'no iDST assigned' THEN 'Unassigned' ELSE pending.component_group END AS component_group,
         CASE
-                        WHEN ISNULL(idst_mapping.idst_display_name, src_comp.idst) IS NULL
-                            OR LTRIM(RTRIM(ISNULL(idst_mapping.idst_display_name, src_comp.idst))) = ''
-                            OR LOWER(LTRIM(RTRIM(ISNULL(idst_mapping.idst_display_name, src_comp.idst)))) = 'no idst assigned' THEN 'Unassigned'
-            ELSE LTRIM(RTRIM(ISNULL(idst_mapping.idst_display_name, src_comp.idst)))
+            WHEN idst_mapping.idst_display_name IS NULL
+                OR LTRIM(RTRIM(idst_mapping.idst_display_name)) = ''
+                OR LOWER(LTRIM(RTRIM(idst_mapping.idst_display_name))) = 'no idst assigned' THEN 'Unassigned'
+            ELSE LTRIM(RTRIM(idst_mapping.idst_display_name))
         END AS idst_name,
         CAST(pending.cp_id AS VARCHAR(64)) AS cp_id,
         TRY_CAST(pending.date_cmf_ask AS DATE) AS date_cmf_ask
         FROM (" + pendingSourceSql + @") AS pending
-    LEFT JOIN " + componentLookupSourceSql + @"
-      ON CAST(pending.cp_id AS VARCHAR(64)) = CAST(src_comp.cp_id AS VARCHAR(64))
-     AND pending.source_platform = src_comp.source_platform
         LEFT JOIN (" + pendingIdstMappingSql + @") AS idst_mapping
-            ON idst_mapping.component = src_comp.component_group
+            ON idst_mapping.component = pending.component_group
          AND idst_mapping.source_platform = pending.source_platform
     WHERE pending.status NOT IN ('complete', 'rejected')
 )
@@ -5181,19 +5176,16 @@ WITH pending_rows AS (
     SELECT
         CASE WHEN pending.component_group IS NULL OR pending.component_group = '' OR pending.component_group = 'no iDST assigned' THEN 'Unassigned' ELSE pending.component_group END AS component_group,
         CASE
-                        WHEN ISNULL(idst_mapping.idst_display_name, src_comp.idst) IS NULL
-                            OR LTRIM(RTRIM(ISNULL(idst_mapping.idst_display_name, src_comp.idst))) = ''
-                            OR LOWER(LTRIM(RTRIM(ISNULL(idst_mapping.idst_display_name, src_comp.idst)))) = 'no idst assigned' THEN 'Unassigned'
-            ELSE LTRIM(RTRIM(ISNULL(idst_mapping.idst_display_name, src_comp.idst)))
+            WHEN idst_mapping.idst_display_name IS NULL
+                OR LTRIM(RTRIM(idst_mapping.idst_display_name)) = ''
+                OR LOWER(LTRIM(RTRIM(idst_mapping.idst_display_name))) = 'no idst assigned' THEN 'Unassigned'
+            ELSE LTRIM(RTRIM(idst_mapping.idst_display_name))
         END AS idst_name,
         CAST(pending.cp_id AS VARCHAR(64)) AS cp_id,
         TRY_CAST(pending.date_cmf_ask AS DATE) AS date_cmf_ask
         FROM (" + pendingSourceSql + @") AS pending
-    LEFT JOIN " + componentLookupSourceSql + @"
-      ON CAST(pending.cp_id AS VARCHAR(64)) = CAST(src_comp.cp_id AS VARCHAR(64))
-     AND pending.source_platform = src_comp.source_platform
         LEFT JOIN (" + pendingIdstMappingSql + @") AS idst_mapping
-            ON idst_mapping.component = src_comp.component_group
+            ON idst_mapping.component = pending.component_group
          AND idst_mapping.source_platform = pending.source_platform
     WHERE pending.status NOT IN ('complete', 'rejected')
 )
@@ -14723,13 +14715,6 @@ ORDER BY Total_CMF_Approved DESC";
         }
     }
 
-    private static string BuildIssueListModalTitle(string sortingLabel, string groupingLabel)
-    {
-        string normalizedSort = NormalizePendingIssueSortLabel(sortingLabel);
-        string normalizedGrouping = NormalizePendingIssueGroupingLabel(groupingLabel, null);
-        return string.Format(CultureInfo.InvariantCulture, "Issue List (Sorted {0} {1} Wise)", normalizedSort, normalizedGrouping);
-    }
-
     private static void ParsePendingSummaryModalArgument(
         string rawArgument,
         out string ingredient,
@@ -14782,11 +14767,13 @@ ORDER BY Total_CMF_Approved DESC";
         string rawArgument,
         out string metricLabel,
         out string groupName,
-        out string cpIdsCsv)
+        out string cpIdsCsv,
+        out string sourceType)
     {
         metricLabel = "Summary Metric";
         groupName = "Unassigned";
         cpIdsCsv = string.Empty;
+        sourceType = string.Empty;
 
         string token = (rawArgument ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(token))
@@ -14800,6 +14787,10 @@ ORDER BY Total_CMF_Approved DESC";
             metricLabel = HttpUtility.UrlDecode(parts[0] ?? string.Empty);
             groupName = HttpUtility.UrlDecode(parts[1] ?? string.Empty);
             cpIdsCsv = HttpUtility.UrlDecode(parts[2] ?? string.Empty);
+            if (parts.Length >= 4)
+            {
+                sourceType = (HttpUtility.UrlDecode(parts[3] ?? string.Empty) ?? string.Empty).Trim();
+            }
         }
         else
         {
@@ -14818,7 +14809,7 @@ ORDER BY Total_CMF_Approved DESC";
         return string.Format(CultureInfo.InvariantCulture, "Issue List - {0} ({1})", safeMetric, safeGroup);
     }
 
-    private DataTable GetSummaryMetricIssueDetailsData(string cpIdsCsv)
+    private DataTable GetSummaryMetricIssueDetailsData(string cpIdsCsv, bool preferCmfStatus = false, bool preserveBlankIdst = false)
     {
         DataTable dt = new DataTable();
         if (string.IsNullOrWhiteSpace(cpIdsCsv))
@@ -14888,6 +14879,12 @@ ORDER BY Total_CMF_Approved DESC";
             string imageFreezeSelect = includeDesignTable
                 ? "ISNULL(NULLIF(LTRIM(RTRIM(design_src.sw_image_freeze)), ''), 'Unknown') AS ImageFreeze"
                 : "CAST('Unknown' AS NVARCHAR(64)) AS ImageFreeze";
+            string statusFieldSql = preferCmfStatus
+                ? "ISNULL(NULLIF(LTRIM(RTRIM(issue_src.cmf_status)), ''), ISNULL(NULLIF(LTRIM(RTRIM(issue_src.status)), ''), 'N/A'))"
+                : "ISNULL(NULLIF(LTRIM(RTRIM(issue_src.status)), ''), ISNULL(NULLIF(LTRIM(RTRIM(issue_src.cmf_status)), ''), 'N/A'))";
+            string idstFieldSql = preserveBlankIdst
+                ? "ISNULL(LTRIM(RTRIM(issue_src.idst)), '')"
+                : "ISNULL(NULLIF(LTRIM(RTRIM(issue_src.idst)), ''), 'N/A')";
 
             string sql = @"
 SELECT
@@ -14909,9 +14906,9 @@ SELECT
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.customer_owner)), ''), 'N/A') AS Owner,
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.owners_name)), ''), 'N/A') AS PromotedOwner,
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.repro_on_rvp)), ''), 'N/A') AS RvpRepro,
-    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.status)), ''), ISNULL(NULLIF(LTRIM(RTRIM(issue_src.cmf_status)), ''), 'N/A')) AS Status,
+    " + statusFieldSql + @" AS Status,
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.cmf_request)), ''), 'N/A') AS CmfRequest,
-    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.idst)), ''), 'N/A') AS Idst,
+    " + idstFieldSql + @" AS Idst,
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.los)), ''), 'N/A') AS Los,
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.processor)), ''), 'N/A') AS Processor,
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.impact)), ''), 'N/A') AS Impact,
@@ -14968,11 +14965,16 @@ ORDER BY
         string metricLabel;
         string groupName;
         string cpIdsCsv;
-        ParseSummaryMetricModalArgument(rawArgument, out metricLabel, out groupName, out cpIdsCsv);
+        string sourceType;
+        ParseSummaryMetricModalArgument(rawArgument, out metricLabel, out groupName, out cpIdsCsv, out sourceType);
 
         lblSummaryMetricIssuesTitle.Text = Server.HtmlEncode(BuildSummaryMetricModalTitle(metricLabel, groupName));
 
-        DataTable dt = GetSummaryMetricIssueDetailsData(cpIdsCsv);
+        bool isOpenMetric = string.Equals(metricLabel, "Open", StringComparison.OrdinalIgnoreCase);
+        bool isChartDetails = string.Equals(sourceType, "trend-week", StringComparison.OrdinalIgnoreCase);
+        DataTable dt = GetSummaryMetricIssueDetailsData(cpIdsCsv,
+            isChartDetails || isOpenMetric || string.Equals(metricLabel, "Implemented", StringComparison.OrdinalIgnoreCase),
+            isOpenMetric);
         GridView_summaryMetricIssues.DataSource = dt;
         GridView_summaryMetricIssues.DataBind();
     }
@@ -15125,7 +15127,7 @@ ORDER BY cp_id";
             btnExportDriverIssues1.Visible = true;
         }
 
-        lblDriverName1.Text = Server.HtmlEncode("Issue List - " + ingredient + " (Pending)");
+        lblDriverName1.Text = Server.HtmlEncode("Issue List - " + ingredient);
 
         DataTable dt = new DataTable();
         if (!string.IsNullOrWhiteSpace(cpIdsCsv))
@@ -15148,22 +15150,16 @@ SELECT
     pending_src.component,
     ISNULL(NULLIF(LTRIM(RTRIM(pending_src.component_group)), ''), 'Unassigned') AS component_group,
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.idst)), ''), 'Unassigned') AS idst,
-    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.owners_name)), ''), ISNULL(NULLIF(LTRIM(RTRIM(pending_src.customer_owner)), ''), 'N/A')) AS customer_owner,
+    ISNULL(NULLIF(LTRIM(RTRIM(pending_src.customer_owner)), ''), 'N/A') AS customer_owner,
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.repro_on_rvp)), ''), 'N/A') AS repro_on_rvp,
     ISNULL(NULLIF(LTRIM(RTRIM(pending_src.reproducibility)), ''), 'N/A') AS reproducibility,
     ISNULL(FORMAT(TRY_CONVERT(DATETIME, pending_src.date_cmf_ask), 'M/d/yyyy h:mm:ss tt'), 'N/A') AS date_cmf_ask,
     pending_src.cmf_request,
-    CASE
-        WHEN pending_src.cmf_request = 'cmf_incomplete' THEN ISNULL(NULLIF(LTRIM(RTRIM(pending_src.why_cmf_change)), ''), 'NA')
-        ELSE 'NA'
-    END AS why_cmf_change,
-    CASE
-        WHEN pending_src.cmf_request = 'cmf_ask' THEN 'iDST'
-        WHEN pending_src.cmf_request = 'cmf_incomplete' THEN 'CE'
-        WHEN pending_src.cmf_request = 'cmf_ok' AND ISNULL(issue_src.sysdebug, '') NOT LIKE '%customer_must_fix%' THEN 'CMF CHAIR'
-        ELSE 'NA'
-    END AS pending_reason,
-    ISNULL(NULLIF(LTRIM(RTRIM(pending_src.impact)), ''), 'N/A') AS justification
+    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.impact)), ''), 'N/A') AS impact,
+    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.cmf_status)), ''), ISNULL(NULLIF(LTRIM(RTRIM(issue_src.status)), ''), 'N/A')) AS cmf_status,
+    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.customer_affected)), ''), 'N/A') AS customer_affected,
+    ISNULL(NULLIF(LTRIM(RTRIM(pending_src.why_cmf_change)), ''), 'N/A') AS why_cmf_change,
+    ISNULL(NULLIF(LTRIM(RTRIM(pending_src.reason)), ''), 'N/A') AS pending_reason
 FROM " + pendingSourceSql + @"
 LEFT JOIN " + issueSourceSql + @" ON CAST(issue_src.cp_id AS VARCHAR(64)) = CAST(pending_src.cp_id AS VARCHAR(64))
 INNER JOIN (
@@ -15210,6 +15206,7 @@ ORDER BY TRY_CONVERT(DATETIME, pending_src.date_cmf_ask) DESC,
                 }
             }
 
+            ConfigureCmfIssuesGridColumns(false);
             NormalizeCmfIssuesGridSchema(dt);
 
         GridView_cmf_issues.DataSource = dt;
@@ -15224,8 +15221,13 @@ ORDER BY TRY_CONVERT(DATETIME, pending_src.date_cmf_ask) DESC,
         }
 
         bool includeAllMilestones = string.Equals(driver, AllMilestonesDriverToken, StringComparison.OrdinalIgnoreCase);
+        bool isImplementedPopup = issueType == "Implemented" || issueType == "ImplementedUnique"
+            || issueType == "ImplementedDuplicate" || issueType == "ImplementedCombined";
+        bool isOpenPopup = issueType == "Open" || issueType == "OpenUnique"
+            || issueType == "OpenDuplicate" || issueType == "OpenCombined";
+        bool preserveSourceFields = isImplementedPopup || isOpenPopup;
         string driverLabel = includeAllMilestones ? "All Milestones" : driver;
-        string modalTitle = BuildIssueListModalTitle("by Count", "Milestone") + " - " + component + " - " + driverLabel + " (" + issueType + ")";
+        string modalTitle = "Issue List - " + component + " - " + driverLabel;
         lblDriverName1.Text = Server.HtmlEncode(modalTitle);
 
         string connectionString = ConnectionString;
@@ -15239,7 +15241,7 @@ ORDER BY TRY_CONVERT(DATETIME, pending_src.date_cmf_ask) DESC,
                         if (component == "Total")
                         {
                                 sql = @"
-SELECT cp_id, title, cmf_request, ISNULL(los, 'No') as los, component_group as component
+            SELECT cp_id, title, cmf_request, ISNULL(los, 'No') as los, component
 FROM " + issueSourceSql + @"
 WHERE ISNULL(LTRIM(RTRIM(drivers)), '') <> ''
     AND drivers = @Driver
@@ -15251,7 +15253,7 @@ ORDER BY cmf_request desc";
                         else
                         {
                                 sql = @"
-SELECT A.cp_id, A.title, A.cmf_request, ISNULL(A.los, 'No') as los, A.component_group as component
+            SELECT A.cp_id, A.title, A.cmf_request, ISNULL(A.los, 'No') as los, A.component
 FROM " + issueSourceSql + @"
 WHERE ISNULL(LTRIM(RTRIM(A.drivers)), '') <> ''
     AND A.drivers = @Driver
@@ -15267,7 +15269,7 @@ ORDER BY A.cmf_request desc";
                         if (component == "Total")
                         {
                                 sql = @"
-SELECT cp_id, title, cmf_request, ISNULL(los, 'No') as los, component_group as component
+            SELECT cp_id, title, cmf_request, ISNULL(los, 'No') as los, component
 FROM " + issueSourceSql + @"
 WHERE ISNULL(LTRIM(RTRIM(drivers)), '') <> ''
     AND drivers = @Driver
@@ -15279,7 +15281,7 @@ ORDER BY cmf_request desc";
                         else
                         {
                                 sql = @"
-SELECT A.cp_id, A.title, A.cmf_request, ISNULL(A.los, 'No') as los, A.component_group as component
+            SELECT A.cp_id, A.title, A.cmf_request, ISNULL(A.los, 'No') as los, A.component
 FROM " + issueSourceSql + @"
 WHERE ISNULL(LTRIM(RTRIM(A.drivers)), '') <> ''
     AND A.drivers = @Driver
@@ -15295,7 +15297,7 @@ ORDER BY A.cmf_request desc";
             if (component == "Total")
             {
                 sql = @"
-SELECT cp_id, title, cmf_request, ISNULL(los, 'No') as los, component_group as component
+SELECT cp_id, title, cmf_request, ISNULL(los, 'No') as los, component
 FROM " + issueSourceSql + @"
 WHERE ISNULL(LTRIM(RTRIM(drivers)), '') <> ''
   AND drivers = @Driver
@@ -15308,7 +15310,7 @@ ORDER BY cmf_request desc";
             else
             {
                 sql = @"
-SELECT A.cp_id, A.title, A.cmf_request, ISNULL(A.los, 'No') as los, A.component_group as component
+SELECT A.cp_id, A.title, A.cmf_request, ISNULL(A.los, 'No') as los, A.component
 FROM " + issueSourceSql + @"
 WHERE ISNULL(LTRIM(RTRIM(A.drivers)), '') <> ''
   AND A.drivers = @Driver
@@ -15325,7 +15327,7 @@ ORDER BY A.cmf_request desc";
                         if (component == "Total")
                         {
                                 sql = @"
-SELECT cp_id, title, cmf_request, ISNULL(los, 'No') as los, component_group as component
+SELECT cp_id, title, cmf_request, ISNULL(los, 'No') as los, component
 FROM " + issueSourceSql + @"
 WHERE ISNULL(LTRIM(RTRIM(drivers)), '') <> ''
     AND drivers = @Driver
@@ -15337,7 +15339,7 @@ ORDER BY cmf_request desc";
                         else
                         {
                                 sql = @"
-SELECT A.cp_id, A.title, A.cmf_request, ISNULL(A.los, 'No') as los, A.component_group as component
+SELECT A.cp_id, A.title, A.cmf_request, ISNULL(A.los, 'No') as los, A.component
 FROM " + issueSourceSql + @"
 WHERE ISNULL(LTRIM(RTRIM(A.drivers)), '') <> ''
     AND A.drivers = @Driver
@@ -15353,7 +15355,7 @@ ORDER BY A.cmf_request desc";
                         if (component == "Total")
                         {
                                 sql = @"
-SELECT cp_id, title, cmf_request, ISNULL(los, 'No') as los, component_group as component
+SELECT cp_id, title, cmf_request, ISNULL(los, 'No') as los, component
 FROM " + issueSourceSql + @"
 WHERE ISNULL(LTRIM(RTRIM(drivers)), '') <> ''
     AND drivers = @Driver
@@ -15365,7 +15367,7 @@ ORDER BY cmf_request desc";
                         else
                         {
                                 sql = @"
-SELECT A.cp_id, A.title, A.cmf_request, ISNULL(A.los, 'No') as los, A.component_group as component
+SELECT A.cp_id, A.title, A.cmf_request, ISNULL(A.los, 'No') as los, A.component
 FROM " + issueSourceSql + @"
 WHERE ISNULL(LTRIM(RTRIM(A.drivers)), '') <> ''
     AND A.drivers = @Driver
@@ -15381,7 +15383,7 @@ ORDER BY A.cmf_request desc";
             if (component == "Total")
             {
                 sql = @"
-SELECT cp_id, title, cmf_request, ISNULL(los, 'No') as los, component_group as component
+SELECT cp_id, title, cmf_request, ISNULL(los, 'No') as los, component
 FROM " + issueSourceSql + @"
 WHERE ISNULL(LTRIM(RTRIM(drivers)), '') <> ''
   AND drivers = @Driver
@@ -15393,7 +15395,7 @@ ORDER BY cmf_request desc";
             else
             {
                 sql = @"
-SELECT A.cp_id, A.title, A.cmf_request, ISNULL(A.los, 'No') as los, A.component_group as component
+SELECT A.cp_id, A.title, A.cmf_request, ISNULL(A.los, 'No') as los, A.component
 FROM " + issueSourceSql + @"
 WHERE ISNULL(LTRIM(RTRIM(A.drivers)), '') <> ''
   AND A.drivers = @Driver
@@ -15426,8 +15428,10 @@ ORDER BY A.cmf_request desc";
             {
                 DataTable dt = new DataTable();
                 da.Fill(dt);
-                EnrichCmfIssuesGridData(dt, issueSourceSqlForEnrichment);
-                NormalizeCmfIssuesGridSchema(dt);
+                EnrichCmfIssuesGridData(dt, issueSourceSqlForEnrichment, preserveSourceFields,
+                    isOpenPopup || isImplementedPopup, isImplementedPopup);
+                ConfigureCmfIssuesGridColumns(isImplementedPopup);
+                NormalizeCmfIssuesGridSchema(dt, preserveSourceFields);
                 GridView_cmf_issues.DataSource = dt;
                 GridView_cmf_issues.DataBind();
             }
@@ -15439,7 +15443,20 @@ ORDER BY A.cmf_request desc";
             "$('#detailsModalDrivers1').modal('show');", true);
     }
 
-    private void EnrichCmfIssuesGridData(DataTable table, string issueSourceSql)
+    private void ConfigureCmfIssuesGridColumns(bool isImplementedPopup)
+    {
+        foreach (DataControlField field in GridView_cmf_issues.Columns)
+        {
+            BoundField boundField = field as BoundField;
+            if (boundField != null && (boundField.DataField == "why_cmf_change" || boundField.DataField == "fixed_in_version"))
+            {
+                boundField.DataField = isImplementedPopup ? "fixed_in_version" : "why_cmf_change";
+                boundField.HeaderText = isImplementedPopup ? "Fixed in Version" : "Why CMF Change";
+            }
+        }
+    }
+
+    private void EnrichCmfIssuesGridData(DataTable table, string issueSourceSql, bool preserveSourceFields = false, bool useIssueCustomerOwner = false, bool includeFixedInVersion = false)
     {
         if (table == null || table.Rows.Count == 0 || string.IsNullOrWhiteSpace(issueSourceSql))
         {
@@ -15474,32 +15491,66 @@ ORDER BY A.cmf_request desc";
         }
 
         DataTable detailTable = new DataTable();
-        string detailSql = @"
+        using (SqlConnection con = new SqlConnection(ConnectionString))
+        {
+            con.Open();
+            string pendingSourceSql = BuildPendingAskSourceSql(con, selectedPlatform, "pending_src");
+            string customerOwnerFieldSql = useIssueCustomerOwner
+                ? "ISNULL(NULLIF(LTRIM(RTRIM(issue_src.customer_owner)), ''), 'N/A') AS customer_owner"
+                : "'N/A' AS customer_owner";
+            string pendingFieldsSql = "'N/A' AS why_cmf_change, 'N/A' AS pending_reason";
+            string pendingJoinSql = string.Empty;
+            if (!string.IsNullOrWhiteSpace(pendingSourceSql))
+            {
+                if (!useIssueCustomerOwner)
+                {
+                    customerOwnerFieldSql = "ISNULL(NULLIF(LTRIM(RTRIM(pending_src.customer_owner)), ''), 'N/A') AS customer_owner";
+                }
+                pendingFieldsSql = @"
+    ISNULL(NULLIF(LTRIM(RTRIM(pending_src.why_cmf_change)), ''), 'N/A') AS why_cmf_change,
+    ISNULL(NULLIF(LTRIM(RTRIM(pending_src.reason)), ''), 'N/A') AS pending_reason";
+                pendingJoinSql = " LEFT JOIN " + pendingSourceSql
+                    + " ON CAST(pending_src.cp_id AS VARCHAR(64)) = CAST(issue_src.cp_id AS VARCHAR(64))"
+                    + (IsOverallDashboardPlatform(ResolveIssuePendingPlatformSelection(selectedPlatform))
+                        ? " AND pending_src.source_platform = issue_src.source_platform" : string.Empty);
+            }
+            string idstFieldSql = preserveSourceFields
+                ? "ISNULL(LTRIM(RTRIM(issue_src.idst)), '')"
+                : "ISNULL(NULLIF(LTRIM(RTRIM(issue_src.idst)), ''), 'Unassigned')";
+            string cmfAskDateFieldSql = preserveSourceFields
+                ? "ISNULL(CONVERT(NVARCHAR(MAX), issue_src.date_cmf_ask, 121), 'N/A')"
+                : "ISNULL(CONVERT(VARCHAR(10), TRY_CONVERT(DATE, issue_src.date_cmf_ask), 120), 'N/A')";
+            string fixedInVersionFieldSql = includeFixedInVersion
+                ? "ISNULL(NULLIF(LTRIM(RTRIM(issue_src.fixed_in_version)), ''), 'N/A') AS fixed_in_version"
+                : "'N/A' AS fixed_in_version";
+            string detailSql = @"
 SELECT
     CAST(issue_src.cp_id AS VARCHAR(64)) AS cp_id,
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.customer_detail)), ''), 'N/A') AS customer_detail,
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.component_group)), ''), 'Unassigned') AS component_group,
-    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.idst)), ''), 'Unassigned') AS idst,
-    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.customer_owner)), ''), 'N/A') AS customer_owner,
+    " + idstFieldSql + @" AS idst,
+    " + customerOwnerFieldSql + @",
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.repro_on_rvp)), ''), 'N/A') AS repro_on_rvp,
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.reproducibility)), ''), 'N/A') AS reproducibility,
-    ISNULL(CONVERT(VARCHAR(10), TRY_CONVERT(DATE, issue_src.date_cmf_ask), 120), 'N/A') AS date_cmf_ask,
-    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.impact)), ''), 'N/A') AS why_cmf_change,
-    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.cmf_status)), ''), ISNULL(NULLIF(LTRIM(RTRIM(issue_src.status)), ''), 'N/A')) AS pending_reason,
-    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.customer_affected)), ''), 'N/A') AS justification
-FROM " + issueSourceSql + @" AS issue_src
+    " + cmfAskDateFieldSql + @" AS date_cmf_ask,
+    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.impact)), ''), 'N/A') AS impact,
+    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.cmf_status)), ''), ISNULL(NULLIF(LTRIM(RTRIM(issue_src.status)), ''), 'N/A')) AS cmf_status,
+    ISNULL(NULLIF(LTRIM(RTRIM(issue_src.customer_affected)), ''), 'N/A') AS customer_affected,
+    " + fixedInVersionFieldSql + @",
+    " + pendingFieldsSql + @"
+FROM " + issueSourceSql + @" AS issue_src" + pendingJoinSql + @"
 INNER JOIN (
     SELECT DISTINCT LTRIM(RTRIM(value)) AS cp_id
     FROM STRING_SPLIT(@cpIds, ',')
     WHERE LTRIM(RTRIM(value)) <> ''
 ) ids ON CAST(issue_src.cp_id AS VARCHAR(64)) = ids.cp_id";
 
-        using (SqlConnection con = new SqlConnection(ConnectionString))
-        using (SqlCommand cmd = CmfPlatformCatalog.CreateReadCommand(detailSql, con))
-        using (SqlDataAdapter da = new SqlDataAdapter(cmd))
-        {
-            cmd.Parameters.AddWithValue("@cpIds", string.Join(",", cpIds.ToArray()));
-            da.Fill(detailTable);
+            using (SqlCommand cmd = CmfPlatformCatalog.CreateReadCommand(detailSql, con))
+            using (SqlDataAdapter da = new SqlDataAdapter(cmd))
+            {
+                cmd.Parameters.AddWithValue("@cpIds", string.Join(",", cpIds.ToArray()));
+                da.Fill(detailTable);
+            }
         }
 
         Dictionary<string, DataRow> detailsByCpId = new Dictionary<string, DataRow>(StringComparer.OrdinalIgnoreCase);
@@ -15528,9 +15579,12 @@ INNER JOIN (
             "repro_on_rvp",
             "reproducibility",
             "date_cmf_ask",
+            "impact",
+            "cmf_status",
+            "customer_affected",
+            "fixed_in_version",
             "why_cmf_change",
-            "pending_reason",
-            "justification"
+            "pending_reason"
         };
 
         for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
@@ -15560,7 +15614,8 @@ INNER JOIN (
                 string currentValue = Convert.ToString(row[columnName], CultureInfo.InvariantCulture);
                 if (string.IsNullOrWhiteSpace(currentValue) || string.Equals(currentValue, "N/A", StringComparison.OrdinalIgnoreCase))
                 {
-                    row[columnName] = string.IsNullOrWhiteSpace(enrichedValue) ? "N/A" : enrichedValue;
+                    string emptyValue = preserveSourceFields && columnName == "idst" ? string.Empty : "N/A";
+                    row[columnName] = string.IsNullOrWhiteSpace(enrichedValue) ? emptyValue : enrichedValue;
                 }
             }
         }
@@ -15603,7 +15658,7 @@ INNER JOIN (
         }
     }
 
-    private static void NormalizeCmfIssuesGridSchema(DataTable table)
+    private static void NormalizeCmfIssuesGridSchema(DataTable table, bool preserveBlankIdst = false)
     {
         if (table == null)
         {
@@ -15615,15 +15670,18 @@ INNER JOIN (
         EnsureGridColumn(table, "customer_detail", "N/A");
         EnsureGridColumn(table, "component", "N/A");
         EnsureGridColumn(table, "component_group", "N/A");
-        EnsureGridColumn(table, "idst", "N/A");
+        EnsureGridColumn(table, "idst", preserveBlankIdst ? string.Empty : "N/A");
         EnsureGridColumn(table, "customer_owner", "N/A");
         EnsureGridColumn(table, "repro_on_rvp", "N/A");
         EnsureGridColumn(table, "reproducibility", "N/A");
         EnsureGridColumn(table, "date_cmf_ask", "N/A");
         EnsureGridColumn(table, "cmf_request", "N/A");
+        EnsureGridColumn(table, "impact", "N/A");
+        EnsureGridColumn(table, "cmf_status", "N/A");
+        EnsureGridColumn(table, "customer_affected", "N/A");
+        EnsureGridColumn(table, "fixed_in_version", "N/A");
         EnsureGridColumn(table, "why_cmf_change", "N/A");
         EnsureGridColumn(table, "pending_reason", "N/A");
-        EnsureGridColumn(table, "justification", "N/A");
     }
 
     private void ShowCMFIssues()
