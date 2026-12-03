@@ -4,50 +4,38 @@ This repository contains an ASP.NET Web Forms CMF portal demo that runs locally 
 
 ## What's New in `updated_recommendation`
 
-1. **Modular JSON Configuration (`App_Data/cmf-assistant-config.json` & `App_Code/CmfAssistantConfigService.cs`):**
-   - Keeps SQL and portal-wide GNAI API key/proxy/timeout settings in `Web.config`. GNAI endpoints, unified primary/fast model (`claude-sonnet-5-5`, no silent fallback downgrade), HSD enrichment, Reports Python path, scoring rules, guardrails, feedback, and jargon mappings live in the hot-reloading `App_Data/cmf-assistant-config.json`.
-   - **Why Dashboard AI Insights uses a separate `App_Data/dashboard-ai-config.json`:** Dashboard AI Insights runs multi-batch generation and independent semantic verification with its own provider-bound cache signature (`BuildDashboardAiProviderSignature`), allowing independent model upgrades and cache invalidation.
-   - **Required Files to Run:** Ensure **`App_Data/cmf-assistant-config.json`**, **`App_Data/dashboard-ai-config.json`**, and **`Web.config`** are present. Legacy `cmf-recommendation-rules.txt` and empty seed feedback files have been removed.
+1. **Redesigned AI Debug Summary (`docs/ai-skills/Dbg_sum_Skill.md`):**
+   - Replaced the old multi-bullet/chat drawer implementation with a crisp **1–2 sentence plain-text executive Debug Summary** (≤ 360 chars, no bullets, no `[Suggestion]` lines, no attribution prefixes like `"Per WW49.2:"`).
+   - Extracts **both** `sysdebug_forum` (latest 5–6 WW entries, capped at 1,500 chars) and the **latest 10 comments** each from the current sighting and linked promoted ticket (skipping image OCR); falls back cleanly to comments when `sysdebug_forum` is empty.
+   - Deterministically computes a **5-day staleness note** in C# when the latest comment or `sysdebug_forum` WW entry is older than 5 days.
+   - Moved the button to the **Status** column (paired with **AI Issue Details** in the **Title** column) as compact `26×26` top-right icon buttons with native tooltips and zero hover reflow/overlap.
+   - Opens in a **compact centered modal card** (`#aiDebugSummaryModal`) with Sighting ID + HSD link, Status pill, CMF Ask Date, **Refresh** (`forceRefresh: true`), and **Copy** icon buttons (follow-up chat removed).
 
-2. **5-Category / 4-Point Scoring Mechanism, 6 Priority Guardrails & `Low Confidence` Calibration (`App_Code/CmfRecommendationService.cs`):**
-   - **4-Point Scale (`1` to `4`):** `Overall Score = (S * 0.30) + (O * 0.15) + (D * 0.10) + (B * 0.30) + (RVP * 0.15)` (`Severity`, `Occurrence`, `Detection / Trigger Scope`, `Business Impact`, `RVP Repro Status`).
-   - **5-Tag Disposition Model:**
-     - `CMF_OK` (`Approve`): Priority 1 (`S >= 3` AND (`B >= 3` OR `RVP = Yes`)) OR Priority 2 (`Score >= 3.50`).
-     - `CMF_REVIEW` (`Review`): Priority 3 (`S >= 3`), Priority 4 (`B >= 3`), Priority 5 (`Score >= 2.75`), or when a decision-critical metric (`S` or `B`) is flagged as **`Low Confidence`** (internal `Borderline` — unlisted scenario in active scoring guidelines).
-     - `CMF_REJECT` (`Reject`): Priority 6 (otherwise; `RVP = Yes` alone does not qualify).
-     - `CMF_INCOMPLETE` (`Incomplete`): Missing core metric / SQA evidence (hybrid SQA: 7 deterministic fields + LLM check of HSD description for `Steps to Reproduce` when `to_reproduce` is blank).
-     - `CMF_DUPLICATE` (`Duplicate`): Merge ID points to a target sighting under the `client_platf` tenant with `customer_must_fix` / CMF status. Non-`client_platf` merge IDs display a clear `Duplicate check` note in AI Recommendation instead of falsely marking `CMF_DUPLICATE`.
-   - **`Low Confidence` Badge & Styled Tooltip (`CMF_Web_portal.aspx`):** Displays a **`Low Confidence`** pill on any metric where the LLM could not find a direct match in the active scoring guidelines, with a styled dark popover tooltip showing the exact LLM-generated reason.
+2. **HSD Live API Hardening & Auth Resilience (`App_Code/HsdPortalService.cs`, `CMF_Web_portal.aspx.cs`):**
+   - Configured `hsd.providerOrder = ["rest"]`, `timeoutSeconds = 25`, `skipCommentEndpointsWhenHistoryPresent = false` in `App_Data/cmf-assistant-config.json`, and removed the hardcoded 6s timeout clamp.
+   - Added automatic Kerberos ticket refresh (`klist.exe get`) on `HTTP 401` for local IIS Express, optional `HSD:ApiToken` support (`Web.config.example`) for central IIS hosting, proper `HttpWebResponse` cleanup, normalized 250-char prefix comment deduplication, and actionable 401/403/timeout error messages across all AI CMF Assistant endpoints (with 8s negative cache evicted on Refresh).
 
-3. **3-Tab Admin "CMF Qualification Rules" Workspace (`Config/CMF Rules` Tab):**
-   - Replaced the raw single-textbox rules editor with a structured 3-tab Admin UI backed directly by `App_Data/cmf-assistant-config.json` (with automatic cache invalidation on save):
-     - **Tab 1 — Scoring Rubrics & Symptoms:** Quick-Add bar (`Dimension` + `Score 4–1` + `Symptom/Condition`), dimension selector pills (`S`, `O`, `D`, `B`, `RVP`), and per-score cards (`Score 4`–`1`) for editing definitions, adding/editing/removing individual symptom items, and saving live to JSON.
-     - **Tab 2 — Guardrails & Thresholds:** Editable `CMF_OK Min Score`, `CMF_REVIEW Min Score`, mandatory requirement checkboxes, and editable/addable/deletable `gatingGuardrails` table saved live to JSON.
-     - **Tab 3 — Excel Import & Jargon Manager:** One-click `.xlsx` Scoring Guidelines bulk importer (replaces `scoringRules` in JSON via `EPPlus.dll`, preserving `jargonMappings`) plus Platform/SKU/Component Jargon Synonym manager.
+3. **CMF Analysis & Config Calibration (`App_Code/CmfRecommendationService.cs`, `App_Code/CmfAssistantConfigService.cs`):**
+   - Fixed `IsVagueMetricFactor` so `"customer impact"` / `"issue impact"` are only flagged as vague on exact match rather than substring match, preserving specific factors (e.g., `"P1-showstopper with 1-critical customer impact"`).
+   - Fixed `CmfAssistantConfigService.LoadConfigFromFile` so an explicit empty `fallbackModels: []` in `App_Data/cmf-assistant-config.json` is respected without falling back to `claude-4-5-haiku`.
+   - Full scoring rubrics, 5-category / 4-point weights, guardrails, and 5-tag disposition rules are documented in **`docs/ai-skills/CMF_Analysis_Skill.md`** and driven by **`App_Data/cmf-assistant-config.json`** (editable via the 3-tab **Config/CMF Rules** admin tab).
 
-4. **Cohesive Single-Call 3-Chapter Sighting Story Brief & HSD Enrichment (`App_Code/AiSummaryService.cs` & `App_Code/HsdPortalService.cs`):**
-   - Generates **Problem Description** (Chapter 1), **Current Status** (Chapter 2), and **Impact Summary** (Chapter 3) in a single Sonnet call (`sighting-story-brief-v8`) with zero cross-chapter duplication and no hard word-count caps on Chapters 2 & 3 (guided by a strict 2-bullet structure).
-   - Scopes Chapters 1 & 3 strictly to the Primary Sighting fields (preventing promoted/merged ticket leakage), while Chapter 2 incorporates promoted bug fix/validation updates without contradicting the primary sighting's `RVP repro` status.
-   - Displays `Sighting ID`, `Promoted ID`, and `Merge ID` links in the AI CMF Assistant header, and uses lightweight reference fetches for promoted/merged tickets to speed up HSD enrichment.
+4. **Dedicated AI Feature Skill Docs (`docs/ai-skills/`):**
+   - `docs/ai-skills/Dbg_sum_Skill.md` — AI Debug Summary specification.
+   - `docs/ai-skills/CMF_Analysis_Skill.md` — CMF Analysis (AI CMF Assistant) specification.
+   - `docs/ai-skills/Issue_Details_Skill.md` — AI Issue Details specification.
 
-5. **Portal-Wide `"Intel Clear"` Typography, Security Hardening & One-Click Launcher:**
-   - Updated `--portal-font-ui` in `Content/cmf-portal-theme.css` to `"Intel Clear", sans-serif;` across all tabs, modals, and drawers while keeping all existing sizes, weights, and layout unchanged.
-   - Hardened popup snapshot sanitization in `Scripts/cmf-portal-main.js` (DOM template stripping of unsafe tags/event handlers) and switched async popup dispatch arguments to JSON serialization.
-   - Added `Start_CMF_Portal.bat` for one-click local launch on IIS Express (`http://localhost:8080/CMF_Web_portal.aspx`).
+5. **Portal-Wide `"Intel Clear"` Typography, Global `Ask CMF Pulse` & One-Click Launcher:**
+   - Global `--portal-font-ui: "Intel Clear", sans-serif;` across all tabs, modals, and drawers (`Content/cmf-portal-theme.css`).
+   - Global **`Ask CMF Pulse`** cross-tab assistant with native 16:9 `.pptx` export (`App_Code/CmfGlobalAssistantService.cs`, `App_Code/CmfExecutivePptxService.cs`).
+   - One-click local IIS Express launcher (`Start_CMF_Portal.bat` on port `8080`).
 
-6. **Global `Ask CMF Pulse` Assistant & Native Executive PowerPoint (`.pptx`) Generator (`App_Code/CmfGlobalAssistantService.cs` & `App_Code/CmfExecutivePptxService.cs`):**
-   - Accessible across all portal tabs via the bottom-right **`Ask CMF Pulse`** button (`Analyze. Generate. Assist.`).
-   - Supports multi-tab Q&A, Family/SKU rollups, 3-layer hybrid jargon scaling, custom PPT slide templates (`App_Data/reports-assistant/pulse-templates.json`), and native 16:9 `.pptx` generation via `DocumentFormat.OpenXml`.
+### Configuration vs. Code Ownership
 
-### What Is Hardcoded in Code (Not Driven by `cmf-assistant-config.json`)
-
-Everything related to scoring rubrics, symptoms, dimension weights, `cmfOkMinScore` / `cmfReviewMinScore`, mandatory requirement flags, `gatingGuardrails` prompt text, `permutationAnalysis`, GNAI endpoints/models, HSD settings, and jargon synonyms is read dynamically from `App_Data/cmf-assistant-config.json`. Only the following behaviors are hardcoded in C#/CSS/JS:
-
-- **Priority 1–6 Post-Scoring Disposition Gate (`App_Code/CmfRecommendationService.cs`):** The deterministic C# fallback enforces `Priority 1` (`S >= 3 && (B >= 3 || RVP == 4) -> CMF_OK`), `Priority 2` (`Weighted Score >= cmfOkMinScore -> CMF_OK`), `Priority 3` (`S >= 3 -> CMF_REVIEW`), `Priority 4` (`B >= 3 -> CMF_REVIEW`), `Priority 5` (`Weighted Score >= cmfReviewMinScore -> CMF_REVIEW`), and `Priority 6` (`Otherwise -> CMF_REJECT`), plus auto-routing `Borderline` (`Low Confidence`) on `S` or `B` to `CMF_REVIEW`. *(Numeric thresholds `cmfOkMinScore`/`cmfReviewMinScore` and `permutationAnalysis` overrides are still read from JSON.)*
-- **Duplicate Tenant Qualification Rule (`App_Code/HsdPortalService.cs` & `App_Code/CmfRecommendationService.cs`):** `CMF_DUPLICATE` only applies when the merged target sighting belongs to the `client_platf` / `client_plat` / `client_platform` tenant and carries `customer_must_fix` / CMF status.
-- **3-Chapter Sighting Story Brief Template & Cache Version (`App_Code/AiSummaryService.cs`):** The 3-chapter layout (`===PROBLEM_DESCRIPTION===`, `===CURRENT_STATUS===`, `===IMPACT_SUMMARY===`), 2-bullet cap per chapter, primary-sighting context scoping, and cache version key (`sighting-story-brief-v8`) are defined in code.
-- **Hybrid SQA Field Rules (`App_Code/CmfRecommendationService.cs`):** The 7 deterministic SQA fields and the LLM fallback check for `Steps to Reproduce` when `to_reproduce` is blank are defined in code.
-- **UI Font, Badge Label & Local Launcher Port:** `--portal-font-ui: "Intel Clear", sans-serif;` (`Content/cmf-portal-theme.css`), the `Low Confidence` UI pill label (`CMF_Web_portal.aspx`), and local IIS Express port `8080` (`Start_CMF_Portal.bat`).
+- **Driven by `App_Data/cmf-assistant-config.json`:** GNAI endpoints & models, HSD REST settings, Reports Python path, scoring rubrics/symptoms, dimension weights, `cmfOkMinScore` / `cmfReviewMinScore`, mandatory requirement flags, `gatingGuardrails`, `permutationAnalysis`, feedback memory, and jargon synonyms.
+- **Driven by `Web.config`:** SQL connection string (`gfxitt`), shared `GNAI:ApiKey`, `GNAI:Proxy`, `GNAI:RequestTimeoutSeconds`, and optional `HSD:ApiToken`.
+- **Driven by `App_Data/dashboard-ai-config.json`:** Dashboard AI Insights model override and cache signature.
+- **Fixed in C#/CSS/JS:** Priority 1–6 post-scoring disposition gate and hybrid 7-point SQA rules (`CmfRecommendationService.cs`), duplicate `client_platf` tenant qualification (`HsdPortalService.cs`), 3-chapter Story Brief layout and 1–2 line Debug Summary validator/5-day staleness rule (`AiSummaryService.cs`), and UI theme (`cmf-portal-theme.css`).
 
 ## Prerequisites
 
@@ -78,8 +66,9 @@ Web.config                           SQL, shared GNAI token/proxy/timeout plus A
 Web.config.example                   Deployment template for infrastructure and runtime settings
 App_Code/                            Server-side services for AI, CMF recommendations, Ask CMF Pulse, HSD, reports
 App_Data/                            Configuration JSONs, feedback memory logs, and generated report artifacts
+docs/ai-skills/                      Feature specifications for AI Debug Summary, CMF Analysis, and AI Issue Details
 Content/                             CSS and generated report content
-Scripts/                             JavaScript and Python analytics scripts
+Scripts/                             JavaScript, unit tests (`Scripts/tests/`), and Python analytics scripts
 bin/                                 Runtime assemblies required by the Web Forms app
 ```
 
@@ -882,50 +871,20 @@ Pending-card popups omit these controls: active pending requests use pending
 request states such as `cmf_ask` and `cmf_incomplete`, rather than the approved
 Unique/Duplicates classification. Their counts remain unfiltered by record type.
 These popup filters do not change dashboard cards or chart counts.
+ & AI Issue Details
 
-### Issue List: AI Debug Summary
-
-AI Debug Summary drafts a brief update that a reviewer, owner, or iDST can review
-and copy into the sighting's HSD `sysdebug_forum` field. It does not write to HSD.
-The existing `sysdebug_forum` value is excluded from summary evidence and debug
-follow-up chat; Issue Details and other features retain their existing sources.
-The draft uses the most recent retrieved discussion/engineering activity,
-test results, and fix/validation notes, including clearly attributed linked
-promoted articles. It targets 2-5 simple bullets, at most 20 words per bullet and
-100 words overall, rather than a full investigation history. Relevant next checks are labeled `[Suggestion]`,
-not presented as completed debugging. Planned tests and suspected causes stay distinct
-from completed tests and confirmed results. The draft is written in simple,
-grammatically sound English understandable to a layman or general reviewer,
-explaining technical parameters and firmware settings in plain words while
-remaining technically accurate. It contains only debugging activity, results,
-and supported technical uncertainty; it does not append source-coverage
-disclaimers or commentary about retrieval or the feature.
-
-If the model returns an invalid bullet list or exceeds the validated length limit,
-the server allows one fresh generation with explicit format feedback and the same
-original evidence and the specific format/length failure. Only drafts that pass
-the existing plain-bullet validator are shown or cached. Provider failures receive no extra
-format-correction attempt, and no fabricated fallback summary is used.
-
-The summary uses retrieved HSD text, not attachment contents, and discussion
-history may be partial. Debug retrieval keeps the newest five dated comments
-among the returned entries without the shared 600-character comment truncation.
-REST discussion retrieval examines up to 100 returned entries; plugin retrieval
-requests the newest five entries and their own timestamps. Article modification
-dates do not establish when tests occurred, and undated/omitted history cannot
-guarantee the latest overall activity. These limits constrain factual claims
-internally and must not be filled with assumptions. If the AI provider
-fails or returns an invalid output format, the feature shows a retryable error
-instead of a heuristic summary. The existing summary window is unchanged.
+- **AI Debug Summary** (top-right sparkle icon in the **Status** column): Opens a compact floating modal showing a crisp **1–2 sentence** executive debug summary (with **Refresh**, **Copy**, Sighting ID/HSD link, Status, CMF Ask Date, and a deterministic **5-day staleness note** when latest activity is older than 5 days). Full retrieval, prompt, and validation rules are documented in **`docs/ai-skills/Dbg_sum_Skill.md`**.
+- **AI Issue Details** (top-right document icon in the **Title** column): Opens the slide-over drawer with a structured plain-language issue brief and sighting-scoped follow-up chat. Full specification is in **`docs/ai-skills/Issue_Details_Skill.md`**.
 
 ### Issue List: columns and export
 
 The Issue List follows the reference portal's column order. Progress displays the
 issue status against the database progress color, with black or white text chosen
 for contrast. Title and Status show their full wrapped text in a horizontally
-scrollable table. Debug Summary, Issue Details, and Edit appear as icons beneath
-each title, with clickable labels on hover or keyboard focus (always labelled on
-touch devices). Save/Cancel appear there while editing. There is no separate
+scrollable table. Inline **Edit** lives in the **S.No** column (with Save/Cancel while editing),
+**AI Issue Details** appears as a compact `26×26` top-right icon button in the **Title** column,
+and **AI Debug Summary** appears as a compact `26×26` top-right icon button in the **Status** column
+(both with native hover tooltips). There is no separate Actions column; exports contain dataere while editing. There is no separate
 Actions column; exports contain title text only, not action labels.
 Short-value columns use compact widths; the filter row wraps
 on smaller screens, keeping the Platform selector accessible.
@@ -1105,139 +1064,31 @@ The local-only test page also provides fixed synthetic end-to-end cases. The har
 (Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:8080/others/test_scripts/cmf_recommendation_contract.aspx?scenario=oem' -Method POST).Content
 ```
 
-These fixtures test policy behavior, not real-world accuracy. The earlier six historical examples must be re-evaluated with reviewer-confirmed ownership findings and decision-time evidence before claiming historical agreement or expanding reliance on recommendations. The earlier four-sighting comparison report describes the previous score-led implementation and is not an accuracy result for this policy. A broader, adjudicated, unseen evaluation set is needed to compare GPT, Gemini and Claude reliably. Provider/model configuration, SQA logic, database decisions and normal decision workflows are not changed by this recommendation policy.
+TheCMF Analysis & AI Feature Specifications
+
+Detailed retrieval rules, prompts, scoring mechanics, and UI specifications are maintained in dedicated skill documents under `docs/ai-skills/` (and active scoring rubrics/thresholds/models are read dynamically from `App_Data/cmf-assistant-config.json`):
+
+- **`docs/ai-skills/CMF_Analysis_Skill.md`** — CMF Pending List 3-chapter Story Brief, 7-point SQA completeness gate, 5-category / 4-point weighted scoring, borderline `Low Confidence` calibration, and feedback memory.
+- **`docs/ai-skills/Dbg_sum_Skill.md`** — Issue List 1–2 sentence AI Debug Summary, `sysdebug_forum` + latest 10 current/promoted comments retrieval (no OCR), and 5-day staleness note.
+- **`docs/ai-skills/Issue_Details_Skill.md`** — Issue List structured AI Issue Details brief and sighting-scoped follow-up chat.
 
 ## Configuration Notes
 
-> **Required Configuration Files:** Keep **`Web.config`** for SQL, the portal-wide GNAI API key/proxy/timeout and ASP.NET/IIS configuration. Keep **`App_Data/cmf-assistant-config.json`** for GNAI endpoints, primary/fast/fallback models, HSD settings, Reports Python, UI integration settings, scoring rules, guardrails, feedback and jargon.
+> **Required Configuration Files:** Keep **`Web.config`** (see `Web.config.example` for template) for SQL, portal-wide GNAI credentials/proxy/timeout, optional `HSD:ApiToken`, and ASP.NET/IIS runtime settings. Keep **`App_Data/cmf-assistant-config.json`** for GNAI endpoints/models, HSD REST settings, Reports Python path, scoring rules, guardrails, feedback, and jargon. Keep **`App_Data/dashboard-ai-config.json`** for Dashboard AI Insights model overrides.
 
 ### Database (`Web.config`)
 
-The app reads the named SQL connection from `connectionStrings` via `CmfAssistantConfigService.ResolveDatabaseConnectionString()`. `Database:ConnectionName` selects the entry (default `gfxitt`); its `providerName` remains `System.Data.SqlClient`.
+The app reads the named SQL connection from `connectionStrings` via `CmfAssistantConfigService.ResolveDatabaseConnectionString()`. `Database:ConnectionName` selects the entry (default `gfxitt`; provider `System.Data.SqlClient`). Platform tables are resolved dynamically via `App_Code/CmfPlatformCatalog.cs`.
 
-The dashboard and issue views resolve platform tables from the single source in `App_Code/CmfPlatformCatalog.cs`, and runtime UI lists are generated from that source.
+### AI & HSD Enrichment (`App_Data/cmf-assistant-config.json` & `Web.config`)
 
-### AI (`App_Data/cmf-assistant-config.json` and `Web.config`)
-
-AI features use `CmfAssistantConfigService` to read GNAI endpoints and model settings from the JSON `gnai` object:
-
-```json
-"gnai": {
-  "endpoint": "https://gnai.intel.com/api/providers/anthropic/v1/messages",
-  "anthropicEndpoint": "https://gnai.intel.com/api/providers/anthropic/v1/messages",
-  "primaryModel": "claude-4-5-sonnet",
-  "fastSummaryModel": "claude-4-5-haiku",
-  "fallbackModels": ["claude-4-5-haiku"]
-}
-```
-
-The shared GNAI token, proxy and request timeout remain in XML `appSettings`. Dashboard AI, issue summaries, CMF recommendations, Ask CMF Pulse, HSD AI enrichment and Reports all resolve the same token through `CmfAssistantConfigService.ResolveGnaiToken()`:
-
-```xml
-<add key="GNAI:ApiKey" value="REPLACE_WITH_GNAI_TOKEN" />
-<add key="GNAI:Proxy" value="" />
-<add key="GNAI:RequestTimeoutSeconds" value="30" />
-```
-
-The sighting-only fast model is configured separately as `gnai.fastSummaryModel` in `App_Data/cmf-assistant-config.json`; Dashboard model overrides remain in `App_Data/dashboard-ai-config.json`.
-
-AI-powered features include:
-
-```text
-Dashboard AI Executive Summary
-Dashboard AI Program Health / blocker context
-Issue List AI Summary
-Issue List Issue Details
-CMF Pending AI Recommendation
-AI CMF Assessment / Decision Details
-Ask CMF Pulse (Global Cross-Tab Assistant & 4-Slide PPTX Generator)
-
-The CMF Assistant checks HSD context on access, with a configurable source cache
-(`hsd.cacheRefreshSeconds` in `App_Data/cmf-assistant-config.json`, bounded to 15-300 seconds). Reopen
-the assistant after that window to pick up changes; an already-open drawer is
-not automatically pushed updates. The combined recommendation context no
-longer adds another ten-minute cache window.
-
-Successful model-generated recommendation, description, impact, and quality
-assessment responses are saved as JSON under `App_Data/cmf-assistant-cache`.
-Their keys include the HSD source fingerprint, database/request context, model
-configuration, and the section's prompt version. Unchanged inputs reuse the
-saved response across application restarts. Changed source data or a supplied
-HSD last-modified timestamp/revision produces a new key and a fresh response.
-The fingerprint covers the full article data returned by the provider, before
-prompt-display truncation; it cannot detect data the provider does not return.
-HSD extraction requests verbatim fields and newest-first comments. Direct
-REST/MCP source data is preferable to model-mediated extraction when available.
-
-Fallback/error results are not persisted and are retried after a short memory
-cache. HSD failures do not replace a verified saved result, but the assistant
-may show a temporary database-only fallback rather than claim HSD is current.
-The application identity needs write permission on this App_Data subfolder;
-disk-cache failures are traced and do not prevent ordinary generation. Files
-contain internal sighting content: apply the same access controls, backup, and
-retention policy as other App_Data content. There is no automatic file expiry;
-delete this subfolder to purge saved responses (and restart the app to clear
-memory caches). Follow-up chat and dashboard caches are unchanged.
-Reports Assistant
-```
-
-### HSD Enrichment (`App_Data/cmf-assistant-config.json`)
-
-Assistant enrichment settings live in the JSON `hsd` object. The active Dashboard Insights path does not retrieve HSD articles:
-
-```json
-"hsd": {
-  "enabled": true,
-  "providerOrder": ["rest", "gnai"],
-  "articleApiBaseUrl": "https://hsdes-api.intel.com/rest/article",
-  "timeoutSeconds": 12,
-  "cacheRefreshSeconds": 120,
-  "skipCommentEndpointsWhenHistoryPresent": true
-}
-```
-
-If HSD access is unavailable, AI features may still work but with less context.
+- **GNAI Endpoints & Models:** Configured under `gnai` in `App_Data/cmf-assistant-config.json` (currently unified on `claude-sonnet-5-5` with `fallbackModels: []`). Shared `GNAI:ApiKey`, `GNAI:Proxy`, and `GNAI:RequestTimeoutSeconds` live in `Web.config` and are resolved via `CmfAssistantConfigService.ResolveGnaiToken()`.
+- **HSD Live REST Enrichment:** Configured under `hsd` in `App_Data/cmf-assistant-config.json` (`providerOrder: ["rest"]`, `articleApiBaseUrl`, `timeoutSeconds`, `cacheRefreshSeconds`, `skipCommentEndpointsWhenHistoryPresent`). Authentication uses Windows Kerberos SSPI (with automatic local `klist` refresh on 401) or optional `HSD:ApiToken` in `Web.config` (documented in `Web.config.example`).
+- **Response Caching:** Successful CMF Analysis responses are cached as JSON under `App_Data/cmf-assistant-cache` keyed by HSD source fingerprint, model config, and prompt version. Failed/error responses are not persisted; click **Refresh** in the modal/drawer to bypass cache and re-fetch live HSD data.
 
 ### Python Reports Assistant
 
-If Reports Assistant needs Python analytics, verify `reports.pythonExecutable` in `App_Data/cmf-assistant-config.json`:
-
-```json
-"reports": {
-  "pythonExecutable": "C:\\Program Files\\Python314\\python.exe"
-}
-```
-
-Update this path if Python is installed elsewhere. `ui.syncfusionLicenseKey` preserves the unused Syncfusion license placeholder; the portal currently has no reader that registers it with Syncfusion.
-
-## Common Development Workflow In VS Code
-
-1. Open the project folder in VS Code.
-2. Edit `.aspx`, `.aspx.cs`, `App_Code`, `Content`, or `Scripts` files as needed.
-3. Keep IIS Express running in a terminal.
-4. Refresh `http://localhost:8080/CMF_Web_portal.aspx` after changes.
-5. Run the curl health check after code-behind or markup changes.
-6. Use the ASP.NET 500 capture command to diagnose compile/runtime errors.
-
-ASP.NET Web Forms compiles dynamically at runtime, so a browser or curl check is often more reliable than editor-only diagnostics for `.aspx` pages.
-
-## Troubleshooting
-
-### IIS Express Is Not Found
-
-Confirm IIS Express is installed and check this path:
-
-```powershell
-Test-Path "C:\Program Files\IIS Express\iisexpress.exe"
-```
-
-If it returns `False`, install IIS Express or adjust the command to the installed location.
-
-### Port Already In Use
-
-Use another port or stop the existing IIS Express process:
-
-```powershell
+Configured via `reports.pythonExecutable` in `App_Data/cmf-assistant-config.json`. Update that path if Python is installed in a different location on your machine
 taskkill /F /IM iisexpress.exe
 ```
 
