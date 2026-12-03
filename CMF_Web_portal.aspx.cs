@@ -112,6 +112,10 @@ public class HomeDashboardTrendPoint
     public int ImplementedIssues { get; set; }
     public int WeekEndOpenIssues { get; set; }
     public int WeekEndImplementedIssues { get; set; }
+    public int NewDuplicateIssues { get; set; }
+    public int ResolvedDuplicateIssues { get; set; }
+    public int WeekEndOpenDuplicateIssues { get; set; }
+    public int WeekEndImplementedDuplicateIssues { get; set; }
     public int NeedsAttention { get; set; }
 }
 
@@ -3938,9 +3942,13 @@ FROM " + dashboardSourceSql, con))
 
             string weekEndSourceSql = "(SELECT * FROM " + BuildDashboardComponentSourceSql(dashboardPlatform, true)
                 + " WHERE cmf_request = 'cmf_ok' AND sysdebug LIKE '%customer_must_fix%') AS platform_cmf_issues";
+            string weekEndDuplicateSourceSql = "(SELECT * FROM " + BuildDashboardComponentSourceSql(dashboardPlatform, true)
+                + " WHERE cmf_request = 'cmf_duplicate' AND sysdebug LIKE '%customer_must_fix%') AS platform_cmf_issues";
             string weekEndCutoffSql = BuildTrendWeekEndExclusiveSql("w.week_offset");
             string weeklyFlowSourceSql = "(" + BuildSummaryIssueComponentSourceSql(dashboardPlatform) + ") AS src";
-            string weeklyFlowPredicate = BuildSummaryIssueRecordTypePredicate("src", true, false)
+            string weeklyUniquePredicate = BuildSummaryIssueRecordTypePredicate("src", true, false);
+            string weeklyDuplicatePredicate = BuildSummaryIssueRecordTypePredicate("src", false, true);
+            string weeklyFlowPredicate = BuildSummaryIssueRecordTypePredicate("src", true, true)
                 + " AND LOWER(LTRIM(RTRIM(ISNULL(src.sysdebug, '')))) LIKE '%customer_must_fix%'";
             using (SqlCommand trendCommand = CmfPlatformCatalog.CreateReadCommand(@"
 WITH weeks AS (
@@ -3951,14 +3959,18 @@ WITH weeks AS (
     WHERE week_offset < 103
 ),
 new_issues AS (
-    SELECT w.week_offset, COUNT(*) AS count_value
+    SELECT w.week_offset,
+        COUNT(CASE WHEN " + weeklyUniquePredicate + @" THEN 1 END) AS count_value,
+        COUNT(CASE WHEN " + weeklyDuplicatePredicate + @" THEN 1 END) AS duplicate_count_value
     FROM weeks w
     INNER JOIN " + weeklyFlowSourceSql + @" ON " + CmfSummaryTrendService.BuildWeeklyOpenPredicate("src", "w.week_offset") + @"
     WHERE " + weeklyFlowPredicate + @"
     GROUP BY w.week_offset
 ),
 resolved_issues AS (
-    SELECT w.week_offset, COUNT(*) AS count_value
+    SELECT w.week_offset,
+        COUNT(CASE WHEN " + weeklyUniquePredicate + @" THEN 1 END) AS count_value,
+        COUNT(CASE WHEN " + weeklyDuplicatePredicate + @" THEN 1 END) AS duplicate_count_value
     FROM weeks w
     INNER JOIN " + weeklyFlowSourceSql + @" ON " + CmfSummaryTrendService.BuildWeeklyClosedPredicate("src", "w.week_offset") + @"
     WHERE " + weeklyFlowPredicate + @"
@@ -3979,7 +3991,11 @@ SELECT
         0 AS needs_attention,
         ISNULL(i.count_value, 0) AS implemented_issues,
         ISNULL(e.open_count, 0) AS week_end_open,
-        ISNULL(e.implemented_count, 0) AS week_end_implemented
+        ISNULL(e.implemented_count, 0) AS week_end_implemented,
+        ISNULL(n.duplicate_count_value, 0) AS new_duplicate_issues,
+        ISNULL(r.duplicate_count_value, 0) AS resolved_duplicate_issues,
+        ISNULL(e.open_duplicate_count, 0) AS week_end_open_duplicates,
+        ISNULL(e.implemented_duplicate_count, 0) AS week_end_implemented_duplicates
 FROM weeks w
 LEFT JOIN new_issues n ON n.week_offset = w.week_offset
 LEFT JOIN resolved_issues r ON r.week_offset = w.week_offset
@@ -3987,7 +4003,9 @@ LEFT JOIN resolved_issues r ON r.week_offset = w.week_offset
 OUTER APPLY (
     SELECT
         (SELECT COUNT(*) FROM " + weekEndSourceSql + @" WHERE " + BuildTrendWeekEndStatusPredicate("platform_cmf_issues", weekEndCutoffSql, false, "w.week_offset") + @") AS open_count,
-        (SELECT COUNT(*) FROM " + weekEndSourceSql + @" WHERE " + BuildTrendWeekEndStatusPredicate("platform_cmf_issues", weekEndCutoffSql, true, "w.week_offset") + @") AS implemented_count
+        (SELECT COUNT(*) FROM " + weekEndSourceSql + @" WHERE " + BuildTrendWeekEndStatusPredicate("platform_cmf_issues", weekEndCutoffSql, true, "w.week_offset") + @") AS implemented_count,
+        (SELECT COUNT(*) FROM " + weekEndDuplicateSourceSql + @" WHERE " + BuildTrendWeekEndStatusPredicate("platform_cmf_issues", weekEndCutoffSql, false, "w.week_offset") + @") AS open_duplicate_count,
+        (SELECT COUNT(*) FROM " + weekEndDuplicateSourceSql + @" WHERE " + BuildTrendWeekEndStatusPredicate("platform_cmf_issues", weekEndCutoffSql, true, "w.week_offset") + @") AS implemented_duplicate_count
 ) e
 ORDER BY week_date
 OPTION (MAXRECURSION 0)", con))
@@ -4005,6 +4023,10 @@ OPTION (MAXRECURSION 0)", con))
                     point.ImplementedIssues = reader.IsDBNull(4) ? 0 : reader.GetInt32(4);
                     point.WeekEndOpenIssues = reader.IsDBNull(5) ? 0 : reader.GetInt32(5);
                     point.WeekEndImplementedIssues = reader.IsDBNull(6) ? 0 : reader.GetInt32(6);
+                    point.NewDuplicateIssues = reader.IsDBNull(7) ? 0 : reader.GetInt32(7);
+                    point.ResolvedDuplicateIssues = reader.IsDBNull(8) ? 0 : reader.GetInt32(8);
+                    point.WeekEndOpenDuplicateIssues = reader.IsDBNull(9) ? 0 : reader.GetInt32(9);
+                    point.WeekEndImplementedDuplicateIssues = reader.IsDBNull(10) ? 0 : reader.GetInt32(10);
                     snapshot.Trend.Add(point);
                 }
             }
@@ -11002,13 +11024,13 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
         }
     }
 
-    [WebMethod]
-    public static CmfGlobalAssistantResponse AskGlobalPortalAssistant(string prompt, string platform, string activeTab, List<CmfGlobalAssistantTurn> history, string dashboardContext, string templateId)
+    [WebMethod(EnableSession = true)]
+    public static CmfGlobalAssistantResponse AskGlobalPortalAssistant(string prompt, string platform, string activeTab, List<CmfGlobalAssistantTurn> history, string dashboardContext, List<string> contentSections)
     {
         try
         {
             string resolvedPlatform = NormalizePlatformForLookup(platform);
-            return CmfGlobalAssistantService.ProcessQuery(prompt, resolvedPlatform, activeTab, history, dashboardContext, templateId);
+            return CmfGlobalAssistantService.ProcessQuery(prompt, resolvedPlatform, activeTab, history, dashboardContext, null, contentSections, BuildPulsePortalTableSections);
         }
         catch (Exception ex)
         {
@@ -11019,6 +11041,95 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
             };
         }
     }
+
+        private static List<CmfExecutiveDataSection> BuildPulsePortalTableSections(List<string> tables, List<string> keys, CmfPptxContent content)
+        {
+            var sections = new List<CmfExecutiveDataSection>();
+            var available = CmfGlobalAssistantService.GetAvailablePlatformTables();
+            var portal = new CMF_Web_portal();
+            foreach (string table in tables)
+            {
+                if (!available.ContainsKey(table)) throw new ArgumentException("Unsupported report platform.");
+                HomeDashboardSnapshot snapshot = keys.Contains("component_summary") || keys.Contains("design_summary")
+                    ? portal.BuildHomeDashboardSnapshot(table) : null;
+                foreach (string key in CmfExecutivePptxService.NormalizeContentSelection(keys))
+                {
+                    var section = new CmfExecutiveDataSection {
+                        PlatformKey = table, ContentKey = key, Title = content.Format("section." + key, available[table]),
+                        Rows = new List<string[]>(), RowsPerSlide = 50, MaxColumnsPerSlide = 7, RepeatedColumnCount = 1
+                    };
+                    if (key == "component_summary" || key == "design_summary")
+                    {
+                        HomeDashboardTable source = key == "component_summary" ? snapshot.ComponentSummary : snapshot.DesignSummary;
+                        section.Headers = source.Columns.Select(column => {
+                            string[] parts = column.Split(new[] { ":::" }, StringSplitOptions.None);
+                            return parts.Length == 2 ? content.Format("headers.portal_component." + (parts[1] == "Open" ? "open" : "implemented"), parts[0]) : column;
+                        }).ToList();
+                        section.Rows = source.Rows.Select(row => row.ToArray()).ToList();
+                        section.MaxColumnsPerSlide = key == "component_summary" ? 5 : 6;
+                        section.RepeatedColumnCount = key == "component_summary" ? 1 : 3;
+                    }
+                    else if (key == "pending_cmf_review")
+                    {
+                        section.Headers = content.Lines("headers.portal_pending").Take(14).ToList();
+                        section.RowsPerSlide = 50;
+                        string pendingTable = table.Replace("_ALL_COMPONENTS_TABLE", "_CMF_ASK");
+                        using (var connection = new SqlConnection(CmfAssistantConfigService.ResolveDatabaseConnectionString()))
+                        {
+                            connection.Open();
+                            if (SqlTableExists(connection, pendingTable))
+                            {
+                                string sql = "SELECT CAST(d.cp_id AS VARCHAR(64)), d.title, d.customer_detail, d.component, d.component_group, "
+                                    + "a.idst, d.customer_owner, a.repro_on_rvp, d.reproducibility, d.date_cmf_ask, "
+                                    + "d.cmf_request, d.why_cmf_change, "
+                                    + "CASE WHEN d.cmf_request = 'cmf_ask' THEN 'iDST' "
+                                    + "WHEN d.cmf_request = 'cmf_incomplete' THEN 'CE' "
+                                    + "WHEN d.cmf_request = 'cmf_ok' AND ISNULL(a.sysdebug, '') NOT LIKE '%customer_must_fix%' THEN 'CMF CHAIR' "
+                                    + "ELSE 'NA' END AS pending_reason, d.impact FROM " + pendingTable + " AS d"
+                                    + " LEFT JOIN " + table + " AS a ON a.cp_id = d.cp_id"
+                                    + " WHERE LOWER(LTRIM(RTRIM(ISNULL(d.status, '')))) NOT IN ('complete', 'rejected') AND "
+                                    + GetDashboardDateFilter().BuildPendingPredicate("d") + " ORDER BY d.date_cmf_ask, d.cp_id";
+                                using (SqlCommand command = CmfPlatformCatalog.CreateReadCommand(sql, connection))
+                                using (SqlDataReader reader = command.ExecuteReader())
+                                    while (reader.Read()) section.Rows.Add(Enumerable.Range(0, 14).Select(index => ReadString(reader, index)).ToArray());
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var issueIds = new List<string>();
+                        var implementedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (string metric in new[] { "open", "implemented" })
+                        {
+                            SummaryIssueLinksResponse links = GetSummaryCardIssueLinks(metric, "ingredient", table, true, false);
+                            if (!links.Success) throw new InvalidOperationException(links.Message);
+                            var metricIds = links.Groups.SelectMany(group => group.HsdIds).ToList();
+                            issueIds.AddRange(metricIds);
+                            if (metric == "implemented") implementedIds.UnionWith(metricIds);
+                        }
+                        string ids = string.Join(",", issueIds.Distinct(StringComparer.OrdinalIgnoreCase));
+                        DataTable details = portal.GetSummaryMetricIssueDetailsData(ids, true, false, table, cmfStatusOnly: true);
+                        section.Headers = content.Lines("headers.portal_issues");
+                        section.RowsPerSlide = 50;
+                        section.MaxColumnsPerSlide = 10;
+                        section.RepeatedColumnCount = 1;
+                        section.IssueColors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        string[] fields = { "SightingID", "PromotedID", "DaysOpen", "CustomerDetail", "ImageFreeze", "DuplicateDetails", "Title", "Component", "RvpRepro", "Status" };
+                        foreach (DataRow row in details.Rows)
+                        {
+                            string[] values = fields.Select(field => Convert.ToString(row[field], CultureInfo.InvariantCulture)).ToArray();
+                            values[5] = HttpUtility.HtmlDecode(values[5]);
+                            section.Rows.Add(values);
+                            string sightingId = Convert.ToString(row["SightingID"], CultureInfo.InvariantCulture);
+                            bool hasLos = string.Equals(Convert.ToString(row["Los"], CultureInfo.InvariantCulture).Trim(), "yes", StringComparison.OrdinalIgnoreCase);
+                            section.IssueColors[sightingId] = implementedIds.Contains(sightingId) ? "FFFF00" : hasLos ? "FFC000" : "FF0000";
+                        }
+                    }
+                    sections.Add(section);
+                }
+            }
+            return sections;
+        }
 
     [WebMethod]
     public static CmfFeedbackSubmitResponse SubmitPulseAssistantFeedback(string userPrompt, string scopeLabel, string activeTab, bool helpful, string feedbackNote)
@@ -11054,6 +11165,38 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
     public static CmfPulseReportTemplate SaveCustomPulseTemplate(string name, string blueprint, string focusMode)
     {
         return CmfGlobalAssistantService.SaveCustomPulseReportTemplate(name, blueprint, focusMode);
+    }
+
+    [WebMethod(EnableSession = true)]
+    public static object GetPulsePptxTemplateUploadInfo()
+    {
+        HttpContext context = HttpContext.Current;
+        if (context == null || context.Session == null) return new { Success = false, Message = "Upload access is unavailable. Reload the portal and try again." };
+        string token = context.Session["CmfPulsePptxUploadToken"] as string;
+        if (string.IsNullOrEmpty(token)) {
+            token = Guid.NewGuid().ToString("N");
+            context.Session["CmfPulsePptxUploadToken"] = token;
+        }
+        string active;
+        try {
+            string path = CmfExecutivePptxService.ResolveTemplatePath();
+            active = Path.GetFileName(path) + " | Updated " + File.GetLastWriteTimeUtc(path).ToString("dd MMM yyyy HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
+        } catch (FileNotFoundException) {
+            active = "No active template installed";
+        } catch (InvalidDataException) {
+            active = "Multiple templates found; keep one .pptx in the template folder";
+        }
+        return new { Success = true, UploadToken = token, ActiveTemplate = active };
+    }
+
+    [WebMethod(EnableSession = true)]
+    public static CmfPulseTemplateUploadResult UploadPulsePptxTemplate(string filePath, string uploadToken)
+    {
+        HttpContext context = HttpContext.Current;
+        string expected = context == null || context.Session == null ? null : context.Session["CmfPulsePptxUploadToken"] as string;
+        if (string.IsNullOrEmpty(expected) || !string.Equals(expected, uploadToken, StringComparison.Ordinal))
+            return new CmfPulseTemplateUploadResult { Success = false, Message = "Upload failed. Reopen the template guide and try again. The active template was not changed.", Errors = new List<string> { "Upload access expired or could not be verified." } };
+        return CmfExecutivePptxService.InstallTemplateFromPath(filePath);
     }
 
     [WebMethod]
@@ -14809,7 +14952,7 @@ ORDER BY Total_CMF_Approved DESC";
         return string.Format(CultureInfo.InvariantCulture, "Issue List - {0} ({1})", safeMetric, safeGroup);
     }
 
-    private DataTable GetSummaryMetricIssueDetailsData(string cpIdsCsv, bool preferCmfStatus = false, bool preserveBlankIdst = false)
+    private DataTable GetSummaryMetricIssueDetailsData(string cpIdsCsv, bool preferCmfStatus = false, bool preserveBlankIdst = false, string dashboardPlatformOverride = null, bool cmfStatusOnly = false)
     {
         DataTable dt = new DataTable();
         if (string.IsNullOrWhiteSpace(cpIdsCsv))
@@ -14817,7 +14960,7 @@ ORDER BY Total_CMF_Approved DESC";
             return dt;
         }
 
-        string dashboardPlatform = ResolveDashboardPlatformSelection();
+        string dashboardPlatform = string.IsNullOrWhiteSpace(dashboardPlatformOverride) ? ResolveDashboardPlatformSelection() : dashboardPlatformOverride;
         bool isOverallSelection = IsOverallDashboardPlatform(dashboardPlatform);
         string issueSourceSql = BuildIssueDataSourceSql(dashboardPlatform);
 
@@ -14879,7 +15022,9 @@ ORDER BY Total_CMF_Approved DESC";
             string imageFreezeSelect = includeDesignTable
                 ? "ISNULL(NULLIF(LTRIM(RTRIM(design_src.sw_image_freeze)), ''), 'Unknown') AS ImageFreeze"
                 : "CAST('Unknown' AS NVARCHAR(64)) AS ImageFreeze";
-            string statusFieldSql = preferCmfStatus
+            string statusFieldSql = cmfStatusOnly
+                ? "issue_src.cmf_status"
+                : preferCmfStatus
                 ? "ISNULL(NULLIF(LTRIM(RTRIM(issue_src.cmf_status)), ''), ISNULL(NULLIF(LTRIM(RTRIM(issue_src.status)), ''), 'N/A'))"
                 : "ISNULL(NULLIF(LTRIM(RTRIM(issue_src.status)), ''), ISNULL(NULLIF(LTRIM(RTRIM(issue_src.cmf_status)), ''), 'N/A'))";
             string idstFieldSql = preserveBlankIdst

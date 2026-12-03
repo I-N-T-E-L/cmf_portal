@@ -37,7 +37,90 @@ This repository contains an ASP.NET Web Forms CMF portal demo that runs locally 
 
 6. **Global `Ask CMF Pulse` Assistant & Native Executive PowerPoint (`.pptx`) Generator (`App_Code/CmfGlobalAssistantService.cs` & `App_Code/CmfExecutivePptxService.cs`):**
    - Accessible across all portal tabs via the bottom-right **`Ask CMF Pulse`** button (`Analyze. Generate. Assist.`).
-   - Supports multi-tab Q&A, Family/SKU rollups, 3-layer hybrid jargon scaling, custom PPT slide templates (`App_Data/reports-assistant/pulse-templates.json`), and native 16:9 `.pptx` generation via `DocumentFormat.OpenXml`.
+  - Supports multi-tab Q&A, Family/SKU rollups, 3-layer hybrid jargon scaling, individual report-content checkboxes, and native `.pptx` generation via `DocumentFormat.OpenXml`.
+  - All generated decks use the active Ask CMF Pulse cover/content template, including its master artwork, embedded logos, slide dimensions, and theme font. The supplied Intel template is installed by default and can be replaced without code changes.
+
+Ask CMF Pulse has three feature tabs using the AI Summary page-tab styling: **General Query**, **PPT Generation**, and **Trend Graph**. Each preserves its own draft, messages, history, and in-flight request state. Switching tabs does not send a request. Content checkboxes and visual-template upload appear only in PPT Generation; chart views resize when revisited. Arrow keys, Home, and End navigate the tabs.
+
+### PowerPoint Template
+
+The dedicated [App_Data/ask-cmf-pulse/ppt-template/README.md](App_Data/ask-cmf-pulse/ppt-template/README.md) folder contains the active visual template, initially [App_Data/ask-cmf-pulse/ppt-template/template.pptx](App_Data/ask-cmf-pulse/ppt-template/template.pptx). Deploy this folder with the portal. It is separate from Reports Assistant content templates. The original source presentation is not required at runtime.
+
+To swap designs, open **Ask CMF Pulse > PPT Generation > Upload PPT template**. The guide opens above a **Template file path** field and **Upload template** button. Enter a full local path on the portal server, not a path on a remote browser's computer. The portal account needs read access to that file and write access to the template folder. Network paths and URLs are not accepted.
+
+The upload requires a standard `.pptx` of at most 20 MB with **exactly two slides**, including hidden slides. Both source slides **must be blank except for an optional footer**. Title, Subtitle, and Body/Content placeholders, token text boxes, sample text, pictures, charts, and tables are not allowed on either source slide; even empty report placeholders must be removed. The generator adds report titles and content automatically. Optional footer text, formatting, and position are carried forward from the slide, layout, or master; use a Footer placeholder or bottom-left text. If absent, no footer is added. Backgrounds and themes are retained. Both slides need valid layouts, masters, and a theme. Non-footer slide content, extra slides, invalid packages, and unusable footer geometry fail with a visible explanation. Validation and a report-generation preflight complete before atomic replacement; rejected uploads leave the active template unchanged.
+
+Keep exactly one active `.pptx` in the folder; its filename can vary and Office lock files are ignored. Each export reads the current file, so no restart or extraction step is needed. Missing or ambiguous templates produce an export error instead of silently choosing another design.
+
+The PPT content checkboxes mirror the portal tables represented in the sample [NVL CMFs_WW45.pptx](NVL%20CMFs_WW45.pptx):
+
+| Checkbox | Existing Portal Source |
+| --- | --- |
+| CMF Summary by Component & Milestone | Dashboard Component Summary matrix, with Open/LOS, duplicates, implemented counts and dynamic milestone columns |
+| Design Summary & SW Image Freeze | Dashboard Design Summary, including Support Model, milestone counts and Impl/Verified |
+| Open CMF Issues (incl. Implemented / Future) | Combined Open and Implemented/Future summary-card drill-downs, unique issues only; linked duplicates appear in each unique issue's duplicate-details cell |
+| CMF Pending List - Under Review | Platform CMF_ASK pending records: ID, Title, Customer Detail, Component |
+
+PPT Generation shows clickable platform suggestion pills inside its empty request field: the active panel's platform, the first available platform button, and the first versus second platform buttons. Selecting a pill immediately starts generation using the checked tables. The full-width request field shows an inset Generate button only when it contains text. Pills support keyboard activation, are disabled while the PPT request is busy, wrap on narrow screens, and omit duplicate examples. Suggestions follow the current platform-button order and disappear while the field has focus or contains text without resizing it. General Query and Trend Graph keep their suggestion menus.
+
+The four-table export accepts platform selection, not arbitrary report-editing instructions. Unsupported row filters (including graphics-only matching), custom columns, recalculated totals, sorting/grouping, formatting, charts/narrative slides, date filters in text, and existing-deck edits are rejected before export data/model/report work. Unrecognized instructions or platform names are also rejected rather than silently ignored. On rejection, the request field restores the draft and the conversation displays a red warning reply with a caution icon explaining the limitation and confirming that no report was generated. No warning appears below the request field. Generate stays disabled for that exact rejected request until it is edited; the warning is isolated to PPT Generation. Choose tables with the checkboxes and date scope with the portal date controls. Legacy non-table export paths are unchanged.
+
+All four tables are initially checked. Choices persist across feature tabs and are captured when submitted. Reports contain a cover plus the checked tables for each resolved platform. The issue table lists unique issues only and keeps these ten columns together: Sighting ID, Promoted ID, Days Open, Customer Detail, Image Freeze, Duplicate ID | Customer Detail | ImageFreezeDate, Title, Component, RVP Repro, Status. Customer Company is not exported. The duplicate-details column follows Image Freeze and contains comma-separated entries for linked duplicates in `ID | Customer Detail | ImageFreezeDate` format, blank when there are none. It uses 8-point body text, repeats all ten headings on continuation slides, and preserves full field text. Sighting ID cells are red for no LOS, orange for LOS (`yes`), and yellow for the portal's Implemented/Future population, which takes precedence over LOS. Numeric Sighting, Promoted and Duplicate IDs link to HSD; missing IDs are not given fabricated links. Web URLs in table text and existing template web links remain clickable. The legacy `implemented_cmf_issues` selection maps to this combined table, so selecting both old issue keys cannot duplicate it. This change is PPT-only; portal issue populations and summary counts are unchanged.
+
+CMF Summary numeric cells use the component table's compact display rules: `0(0)+0(0)`, `0(0)+0`, and `0+0` display as `0`; zero LOS parentheses and trailing zero duplicates are hidden. Nonzero LOS and duplicate-only counts such as `0+3` remain visible. This formatting applies before table sizing, does not alter source counts or component labels, and does not change other exported tables.
+
+PPT CMF Issues `Status` uses only the matching sighting's `cmf_status`, with no substitution from workflow `status`. SQL null/empty values display blank. For all four exported tables, an entire cell equal to `N/A`, `NA`, `Unknown`, or `Unassigned` also displays blank, ignoring case and surrounding whitespace. This is a PPT-only display rule applied before sizing and rendering; it does not change database values, portal tables, or source snapshots. Numeric zeros, real text, and narrative phrases containing those words remain intact. Other portal drill-downs retain their existing status-source behavior. Workflow `status` still controls the issue populations and summary counts; it no longer supplies the exported Status cell.
+
+PPT column-source audit (the four selectable portal tables):
+
+| Table / column | Value source and missing-value behavior |
+| --- | --- |
+| CMF Issues / Sighting ID | `cp_id`; no alternate field |
+| CMF Issues / Promoted ID | For `cmf_duplicate`, `merge_id`; otherwise `promoted_id`. This is a conditional mapping, not a fallback from one ID to the other. Missing selected ID displays blank. |
+| CMF Issues / Days Open | `days_active`, immediately after Promoted ID; null/missing values display blank and numeric zero is preserved. |
+| CMF Issues / Customer Detail, Title, Component, RVP Repro | Respectively `customer_detail`, `title`, `component`, `repro_on_rvp`; missing values display blank. |
+| CMF Issues / Image Freeze | Matching design table's `sw_image_freeze`, joined by `customer_detail`; missing metadata displays blank. |
+| CMF Issues / Status | Only `cmf_status`; null/empty or an exact missing-value label displays blank; other text is preserved verbatim. |
+| CMF Summary / Ingredient | `component_group`; missing values display blank. Counts are computed from workflow status, CMF request, LOS, and driver fields; absent metric cells are zero. |
+| Design Summary / Design Name | `customer_detail`; missing-name label displays blank. |
+| Design Summary / SW Image Freeze | Design table's `sw_image_freeze`; missing metadata displays blank. |
+| Design Summary / Support Model | Design table's `support_model`; missing metadata stays blank. |
+| Design Summary / milestone and Impl/Verified counts | Computed from issue `drivers` and workflow `status`; absent counts are zero, not values borrowed from other fields. |
+| Pending / ID, Title, Customer Detail, Component | Direct `cp_id`, `title`, `customer_detail`, `component`; SQL null or an exact missing-value label becomes blank. No alternate source fields. |
+| Pending / Component Group, Customer Owner, Reproducibility, Date CMF Ask, CMF Request | Direct pending-record `component_group`, `customer_owner`, `reproducibility`, `date_cmf_ask`, `cmf_request`, respectively. |
+| Pending / iDST, RVP Repro | Matching platform issue's `idst` and `repro_on_rvp`, left-joined by `cp_id`; missing issue metadata stays blank without removing the pending request. |
+| Pending / Why CMF Change, Pending Reason | Direct pending-record `why_cmf_change` and `reason`; no request-type-derived labels or alternate-field fallback. |
+| Pending / Justification | Pending-record `impact`, labeled Justification to match the supplied screenshot; no separate justification database field is assumed. |
+
+Design metadata deduplication groups by trimmed `customer_detail` and selects `MAX` of nonblank/non-`NA`/non-`N/A` Image Freeze and Support Model values separately. One metadata row per design prevents an issue-to-design join from multiplying issue rows and inflating counts: for example, three issues joined to two matching metadata rows would otherwise yield six rows. Deduplication is needed for that join; `MAX` is the existing selection policy, not the only possible policy. Each column's selected value can come from a different source row, so the resulting pair need not have existed together. For text columns, `MAX` uses SQL collation order, not update time, and does not guarantee the latest metadata. This aggregation remains unchanged. No other column in these four exports has a sequential alternate-field fallback; source mappings, populations, and filters remain unchanged.
+
+Each populated selected table/platform has a dedicated 34-point section-title slide followed by table-only pages. Empty sections are skipped entirely, including their titles, legends, and no-data pages. Valid zero-count summary rows remain visible. The issue section's red/orange/yellow legend appears only at the bottom right of its title slide. Data pages have no section heading or legend, giving the table the full usable vertical area above the template footer. Column headings repeat and are centered. Pending-list IDs also link to HSD.
+
+CMF Summary and Design Summary cells are vertically centered throughout, including their leftmost columns, headers, and totals. Body cells after the leftmost column are horizontally centered as well. Leftmost body-column text remains left-aligned, and the already-centered header row keeps its existing alignment. Issue and pending table body alignment is unchanged.
+
+Platforms form contiguous blocks, each ordered CMF Summary, Design Summary, CMF Issues, then Pending Review, omitting unchecked or empty sections. Every table keeps all of its columns together; wide summary tables are never split into repeated-row column groups. Widths are fitted across the slide and remain fixed across row continuation pages; very wide tables use a shared measured/rendered font adjustment. Rows continue only when needed for height or the 50-row safety cap, retaining every field exactly once.
+
+Pending Review exports all fourteen screenshot columns in order: ID, Title, Customer Detail, Component, Component Group, iDST, Customer Owner, RVP Repro, Reproducibility, Date CMF Ask, CMF Request, Why CMF Change, Pending Reason, Justification. Pending Reason matches the CMF Pending tab: `cmf_ask` gives `iDST`, `cmf_incomplete` gives `CE`, and `cmf_ok` without `customer_must_fix` in sysdebug gives `CMF CHAIR`; other cases remain blank. It is calculated from request state rather than the stored reason field. All columns repeat on row continuation pages; complete text, issue links, and blank missing values are retained. The pending status/date filters and other exported table schemas are unchanged.
+
+Table headers use the sample's blue `#3659AE` with white text, body rows use light blues `#E6F1FA` and `#CDE0F5`, and applicable total rows use gold `#E7A737` with bold black text. Issue-ID cells retain their red/orange/yellow risk colors.
+
+Issue rows are ordered red, then orange, then yellow, with case-insensitive alphabetical Component grouping within each color and Sighting ID as a tie-breaker. All tables preserve row order across pages. Pagination first minimizes the number of pages using measured wrapped row heights, then minimizes height imbalance among those pages. Component/Milestone Summary and Design Summary tables always expand proportionally to fill the usable page height, including when they fit on a single data page. Single-page Issues and Pending tables retain only the measured height needed by their headers and row contents, leaving unused space below. For tables spanning multiple data pages, remaining height is still distributed proportionally to row heights so every continuation page fills its usable area without clipping. There is never more than one table per slide. Full field text is retained. The download count includes only retained section-title and table pages plus the cover. At least one table must be selected; if every selected table is empty, the report contains only the cover. Values, date scope, duplicates, and status populations come from the current portal, not the historical sample. Pending export filters still use workflow status and ask date; Date CMF Ask is now displayed. Generated tables remain editable. Callers without an explicit selection retain the original five-slide layout; older section keys remain supported.
+
+PowerPoint requests return the download result only: no extra AI chat summary or standalone trend-chart preview is generated or displayed. PPT results do not create feedback controls, correction editors, submission handlers, or feedback prompt/scope metadata, including when a PPT is requested from another feature tab. Saved Pulse feedback is not injected into PPT generation. The four table exports do not call AI. Legacy Highlights selections/presets retain their in-deck AI findings and charts. General Query and Trend Graph retain their own responses, charts, and feedback controls. Their shared feedback endpoints and storage remain in use. Export failures remain visible in the originating conversation.
+
+Generated PPTs are stored privately in `App_Data/ask-cmf-pulse/generated-reports/`, not under the public Content folder. The initial transfer uses `CmfPptxDownload.ashx` and belongs to the portal session that generated it. Each chat download card immediately retrieves a browser-memory copy and uses that copy for repeated downloads while the card remains in the current page's chat history, including when switching features or closing and reopening the drawer. Removing the card releases its browser-memory URL; reloading or leaving the page also discards the in-page chat and its downloads. After the server sends and flushes the complete file while the client remains connected, it deletes the server copy and consumes the initial transfer token. Direct reuse of that server token returns HTTP 410, but the chat link uses its retained browser copy. HEAD requests do not consume reports, and detected interrupted transfers retain them for retry. The server cannot verify whether the browser saves or cancels the file after receiving it. Reports not transferred within 24 hours are expired and removed during subsequent PPT registration/download requests; this is request-triggered cleanup, not a background timer. The active visual template is never part of report cleanup.
+
+The first slide supplies the cover background and the second supplies the report content background. Supply no visible source content other than an optional footer. Cover formats, the name placeholder, headings, legends, column labels, no-data messages, and metric-summary formats are stored in an embedded Custom XML part inside the template PPTX. This metadata does not add visible placeholders to the two source slides. A plain blank-template upload inherits this wording part from the active template into its staged copy; an uploaded template with its own wording part keeps it. The original upload file is never edited. Missing entries remain empty instead of invoking hardcoded English fallbacks; missing AI findings are not replaced with canned analysis. Each export uses one template snapshot for both wording and design. Footer text is preserved literally without code-based branding replacements. Existing installed/manual templates retain legacy field and design compatibility, but populated templates cannot be newly uploaded. See the template folder's README for the metadata format and manual-replacement requirements.
+
+Alternatively, validate and install a template already inside the workspace with the legacy-named installer:
+
+```powershell
+.\Scripts\Extract-CmfPulsePptxTemplate.ps1 -SourcePath '.\my-template.pptx'
+```
+
+This legacy installer checks the first two slide layouts and atomically replaces the active file; it does not apply the button's strict two-slide/blank-source/package acceptance policy. Direct manual file replacement also bypasses that policy. For backward compatibility, the exporter ignores extra manually installed source slides. Missing text fields are generated for both portal-uploaded and manually installed templates. Prefer the portal upload for full validation. Back up the current template outside the active folder before manual replacement.
+
+The focused `DebugSummaryServiceTests.CheckSamplePptxTableSelection()`, `CheckPortalPptxTablePagination(workspaceRoot)`, `CheckExecutivePptxTemplateContent(workspaceRoot)`, `CheckExecutivePptxCover(workspaceRoot)`, `CheckExecutivePptxContentSelection(workspaceRoot)`, `CheckPulseContentSectionMapping()`, `CheckExecutivePptxTemplate(workspaceRoot)`, `CheckExecutivePptxTemplateSwap(workspaceRoot)`, and `CheckExecutivePptxTemplateUpload(workspaceRoot)` regressions run without database or AI calls. They cover table-key validation, multi-platform row/column pagination, full status text, proportional widths, actual slide counts, template-controlled wording, legacy source mappings, cover/footer fidelity, strict/atomic upload, and unchanged source assets. The `Pulse feature tabs`, `Pulse PPT content`, and `Pulse PPT template upload` tests in `Scripts/tests/portal-integration.test.js` cover exact table choices, provider wiring, selection payloads/counts, empty-selection rejection, tab isolation, guide access, validation feedback, safe rendering, duplicate submissions, and uncertain network outcomes.
 
 ### What Is Hardcoded in Code (Not Driven by `cmf-assistant-config.json`)
 
@@ -815,7 +898,7 @@ their combined total; there is no separate line between the two areas.
 The line tooltip lists Open above Implemented and shows their combined
 total to the right of the work-week heading.
 Each historical point is a balance at the end of a Monday-Sunday work week, not
-the number of changes during that week. The current point uses the summary
+the number of changes during that week. With **Unique only** selected, the current point uses the summary
 cards' current-status counts minus their duplicate counts. Open follows the
 card's broad definition: statuses other than complete, rejected, or implemented;
 Implemented uses status implemented only. Dashboard charts and their weekly
@@ -827,19 +910,24 @@ Historical Open includes CMFs accepted before the cutoff and not yet implemented
 cutoff, with other active statuses retained in the Open bucket. Historical
 Implemented includes implementations before the cutoff that were not yet closed.
 Weekly drilldowns use the same cutoff and lifecycle predicates as the line chart.
+The **Unique only** checkbox sits immediately before the 6/12-week selector and
+is checked by default. Unchecking it includes duplicate CMFs in both the backlog
+and weekly-flow charts. Its checked state is retained when switching the range
+or chart view. Chart drilldowns inherit that population selection; summary cards
+and other dashboard tables are unchanged.
 Each dashboard's title dropdown selects **OPEN BACKLOG TREND BY WORK WEEK**
 (line) or **WEEKLY ISSUE FLOW** (clustered bars). Both support 6- and 12-week
 ranges. Clustered bars retain their weekly activity counts.
 Weekly Closed bars and their click-through details group complete/rejected CMFs
-by `closed_date`, not `implemented_date`. Both bar series count unique accepted
-CMFs only (`cmf_ok`), excluding duplicate CMFs. Accepted is grouped by acceptance
+by `closed_date`, not `implemented_date`. With **Unique only** selected, both bar series count unique accepted
+CMFs only (`cmf_ok`), excluding duplicate CMFs; when unchecked they also count `cmf_duplicate` records. Accepted is grouped by acceptance
 week using `date_cmf_decided` and counts all acceptances in that week, including those implemented or closed
 within the same week or later. It is an intake count, not the current Open status
 or the entire week-end backlog. Missing, invalid and future acceptance dates are
 excluded; request dates do not control this count. A same-week accepted/closed CMF contributes to both bars but is listed
 only once in combined details. The chart and details share these date rules;
-details default to unique CMFs only,
-with duplicate records available only through the explicit popup filter.
+details inherit the chart's **Unique only** state,
+and the popup record-type filters can further adjust that selection.
 Missing or invalid implementation/closure dates do not suppress a valid Accepted
 intake entry. Missing or invalid closure dates are
 excluded from Closed rather than assigned to an implementation week. Summary seven-day
@@ -1150,7 +1238,7 @@ Issue List AI Summary
 Issue List Issue Details
 CMF Pending AI Recommendation
 AI CMF Assessment / Decision Details
-Ask CMF Pulse (Global Cross-Tab Assistant & 4-Slide PPTX Generator)
+Ask CMF Pulse (Global Cross-Tab Assistant & Selectable-Content PPTX Generator)
 
 The CMF Assistant checks HSD context on access, with a configurable source cache
 (`hsd.cacheRefreshSeconds` in `App_Data/cmf-assistant-config.json`, bounded to 15-300 seconds). Reopen
