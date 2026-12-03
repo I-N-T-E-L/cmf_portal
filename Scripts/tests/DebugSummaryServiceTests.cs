@@ -2,10 +2,1252 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Configuration;
+using System.IO;
+using System.Linq;
 using System.Reflection;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Validation;
+using A = DocumentFormat.OpenXml.Drawing;
+using P = DocumentFormat.OpenXml.Presentation;
 
 public static class DebugSummaryServiceTests
 {
+    private sealed class PulseDownloadWorkerRequest : System.Web.Hosting.SimpleWorkerRequest
+    {
+        private readonly string method;
+        public readonly MemoryStream Body = new MemoryStream();
+
+        public PulseDownloadWorkerRequest(string directory, string verb, string query)
+            : base("/", directory, "CmfPptxDownload.ashx", query, new StringWriter()) { method = verb; }
+        public override string GetHttpVerbName() { return method; }
+        public override bool IsClientConnected() { return true; }
+        public override void SendResponseFromMemory(byte[] data, int length) { Body.Write(data, 0, length); }
+    }
+
+    private static System.Web.HttpContext CreatePulseDownloadContext(string directory, string method, string query, System.Web.SessionState.SessionStateItemCollection items, out PulseDownloadWorkerRequest worker)
+    {
+        worker = new PulseDownloadWorkerRequest(directory, method, query);
+        var context = new System.Web.HttpContext(worker);
+        var session = new System.Web.SessionState.HttpSessionStateContainer("fixture-session", items, new System.Web.HttpStaticObjectsCollection(), 20, true, System.Web.HttpCookieMode.UseCookies, System.Web.SessionState.SessionStateMode.InProc, false);
+        System.Web.SessionState.SessionStateUtility.AddHttpSessionStateToContext(context, session);
+        return context;
+    }
+
+    public static void CheckPulsePptxDownloadLifecycle(string workspaceRoot)
+    {
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-download-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "CMF_Pulse_fixture.pptx");
+        byte[] contents = new byte[] { 80, 75, 3, 4, 17, 29 };
+        try {
+            File.WriteAllBytes(path, contents);
+            var items = new System.Web.SessionState.SessionStateItemCollection();
+            PulseDownloadWorkerRequest worker;
+            var owner = CreatePulseDownloadContext(directory, "GET", "", items, out worker);
+            string url = CmfPptxDownloadHandler.RegisterDownload(owner, path, directory);
+            Check(url.StartsWith("CmfPptxDownload.ashx?token="), "PowerPoint download bypasses the cleanup handler.");
+            string query = url.Substring(url.IndexOf('?') + 1);
+            var otherSession = CreatePulseDownloadContext(directory, "GET", query, new System.Web.SessionState.SessionStateItemCollection(), out worker);
+            CmfPptxDownloadHandler.ProcessDownload(otherSession, directory);
+            Check(otherSession.Response.StatusCode == 410 && File.Exists(path), "A different session accessed or consumed the report.");
+            var post = CreatePulseDownloadContext(directory, "POST", query, items, out worker);
+            CmfPptxDownloadHandler.ProcessDownload(post, directory);
+            Check(post.Response.StatusCode == 405 && File.Exists(path), "A non-download method consumed the report.");
+            var head = CreatePulseDownloadContext(directory, "HEAD", query, items, out worker);
+            CmfPptxDownloadHandler.ProcessDownload(head, directory);
+            Check(head.Response.StatusCode == 200 && File.Exists(path) && worker.Body.Length == 0, "A HEAD request consumed the report or returned file bytes.");
+            var download = CreatePulseDownloadContext(directory, "GET", query, items, out worker);
+            CmfPptxDownloadHandler.ProcessDownload(download, directory);
+            Check(download.Response.StatusCode == 200 && worker.Body.ToArray().SequenceEqual(contents) && !File.Exists(path), "A successful transfer lost bytes or left its generated file behind.");
+            var replay = CreatePulseDownloadContext(directory, "GET", query, items, out worker);
+            CmfPptxDownloadHandler.ProcessDownload(replay, directory);
+            Check(replay.Response.StatusCode == 410, "A consumed report could be downloaded again.");
+            var invalid = CreatePulseDownloadContext(directory, "GET", "token=../../template.pptx", items, out worker);
+            CmfPptxDownloadHandler.ProcessDownload(invalid, directory);
+            Check(invalid.Response.StatusCode == 410, "An invalid token was accepted.");
+
+            File.WriteAllBytes(path, contents);
+            using (var output = new MemoryStream()) {
+                bool interrupted = false;
+                try { CmfPptxDownloadHandler.TransferAndDelete(path, output, () => { throw new IOException("Fixture transmission failure"); }, () => true); }
+                catch (IOException) { interrupted = true; }
+                Check(interrupted && File.Exists(path), "An interrupted transfer deleted the report before a retry.");
+            }
+            using (var output = new MemoryStream())
+                Check(!CmfPptxDownloadHandler.TransferAndDelete(path, output, () => { }, () => false) && File.Exists(path), "A disconnected client consumed the report.");
+            using (var output = new MemoryStream())
+                Check(CmfPptxDownloadHandler.TransferAndDelete(path, output, () => { }, () => true) && output.ToArray().SequenceEqual(contents) && !File.Exists(path), "A retried transfer did not delete the completed report.");
+
+            File.WriteAllBytes(path, contents);
+            string current = Path.Combine(directory, "CMF_Pulse_current.pptx");
+            string other = Path.Combine(directory, "template.pptx");
+            File.WriteAllBytes(current, contents);
+            File.WriteAllBytes(other, contents);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(-25));
+            File.SetLastWriteTimeUtc(other, DateTime.UtcNow.AddHours(-25));
+            CmfPptxDownloadHandler.DeleteExpiredReports(directory);
+            Check(!File.Exists(path) && File.Exists(current) && File.Exists(other), "Expiry cleanup removed a current report or a non-report file.");
+            bool outsideRejected = false;
+            try { CmfPptxDownloadHandler.RegisterDownload(owner, Path.Combine(workspaceRoot, "App_Data", "CMF_Pulse_outside.pptx"), directory); }
+            catch (ArgumentException) { outsideRejected = true; }
+            Check(outsideRejected, "A download outside private report storage was accepted.");
+        } finally { Directory.Delete(directory, true); }
+    }
+
+    public static void CheckSamplePptxTableSelection()
+    {
+        var keys = new List<string> { "component_summary", "design_summary", "open_cmf_issues", "implemented_cmf_issues", "pending_cmf_review" };
+        var mergedKeys = keys.Where(key => key != "implemented_cmf_issues").ToList();
+        Check(CmfExecutivePptxService.NormalizeContentSelection(keys).SequenceEqual(mergedKeys), "Legacy implemented selections must merge into the issue table without duplicate sections.");
+        Check(CmfExecutivePptxService.NormalizeContentSelection(keys.Concat(keys)).SequenceEqual(mergedKeys), "Repeated table selections would produce duplicate report sections.");
+        Check(CmfExecutivePptxService.NormalizeContentSelection(new[] { "implemented_cmf_issues" }).Single() == "open_cmf_issues", "An implemented-only legacy selection must use the combined issue table.");
+        bool rejected = false;
+        try { CmfExecutivePptxService.NormalizeContentSelection(new[] { "sample_screenshot" }); }
+        catch (ArgumentException) { rejected = true; }
+        Check(rejected, "Unmapped sample content must not be accepted as a portal table.");
+    }
+
+    public static void CheckPortalPptxSummaryNumberDisplay(string workspaceRoot)
+    {
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-summary-numbers-test-" + Guid.NewGuid().ToString("N"));
+        string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        string[][] examples = {
+            new[] { "0(0)+0(0)", "0" }, new[] { "0(0)+0", "0" }, new[] { "0+0", "0" },
+            new[] { "5(0)+0(0)", "5" }, new[] { "5(2)+0(0)", "5(2)" },
+            new[] { "5(0)+3(0)", "5+3" }, new[] { "5(2)+3(0)", "5(2)+3" },
+            new[] { "0(0)+3(2)", "0+3(2)" }, new[] { "0(1)+3(0)", "0(1)+3" },
+            new[] { "2(0)+3(1)", "2+3(1)" }, new[] { "0+3", "0+3" },
+            new[] { "3+0", "3" }, new[] { "1(2)+3(4)", "1(2)+3(4)" },
+            new[] { "0(0)+0(2)", "0+0(2)" }, new[] { "0", "0" }, new[] { "N/A", "" }
+        };
+        var summary = new CmfExecutiveDataSection {
+            ContentKey = "component_summary", Title = "CMF Summary", RowsPerSlide = 50,
+            Headers = new List<string> { "Ingredient", "Count" },
+            Rows = examples.Select((example, index) => new[] { index == 0 ? "0(0)+0" : "Metric_" + index, example[0] }).ToList()
+        };
+        var design = new CmfExecutiveDataSection {
+            ContentKey = "design_summary", Title = "Design Summary", RowsPerSlide = 50,
+            Headers = new List<string> { "Design", "Count" }, Rows = new List<string[]> { new[] { "0(0)+0", "0(0)+0" } }
+        };
+        var spec = new CmfExecutiveDeckSpec { SelectedContent = new List<string> { summary.ContentKey, design.ContentKey }, DataSections = new List<CmfExecutiveDataSection> { summary, design } };
+        try {
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "summary-numbers", template), false)) {
+                var tables = deck.PresentationPart.SlideParts.SelectMany(part => part.Slide.Descendants<A.Table>()).ToList();
+                var rows = tables.Single(table => table.Elements<A.TableRow>().First().InnerText == "IngredientCount").Elements<A.TableRow>().Skip(1).ToList();
+                Check(rows.Count == examples.Length, "Number display formatting lost a CMF Summary row.");
+                for (int index = 0; index < examples.Length; index++) {
+                    var cells = rows[index].Elements<A.TableCell>().ToList();
+                    Check(cells[0].InnerText == summary.Rows[index][0], "Number display formatting changed a component label.");
+                    Check(cells[1].InnerText == examples[index][1], "CMF Summary number display differs from the component table rule: " + examples[index][0]);
+                    Check(summary.Rows[index][1] == examples[index][0], "Display formatting mutated the source summary counts.");
+                }
+                Check(tables.Single(table => table.Elements<A.TableRow>().First().InnerText == "DesignCount").Elements<A.TableRow>().Last().Elements<A.TableCell>().All(cell => cell.InnerText == "0(0)+0"), "CMF Summary display rules leaked into Design Summary.");
+                Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "Summary number display has invalid Open XML.");
+            }
+        } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    public static void CheckPortalPptxMissingValueLabels(string workspaceRoot)
+    {
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-missing-values-test-" + Guid.NewGuid().ToString("N"));
+        string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        var sections = new List<CmfExecutiveDataSection> {
+            new CmfExecutiveDataSection {
+                ContentKey = "component_summary", Title = "CMF Summary", RowsPerSlide = 50,
+                Headers = new List<string> { "Ingredient", "Open", "Impl/Verified" },
+                Rows = new List<string[]> { new[] { " unassigned ", "0(0)+0(0)", "0+0" }, new[] { "Unknown source preserved", "1(0)+0", "0+3" } }
+            },
+            new CmfExecutiveDataSection {
+                ContentKey = "design_summary", Title = "Design Summary", RowsPerSlide = 50,
+                Headers = new List<string> { "Design", "SW Image Freeze", "Support Model" },
+                Rows = new List<string[]> { new[] { "DESIGN_A", "Unknown", " N/A " }, new[] { "DESIGN_B", " NA ", "Unassigned" }, new[] { "DESIGN_C", "Unknown freeze date", "Support model unassigned pending" } }
+            },
+            new CmfExecutiveDataSection {
+                ContentKey = "open_cmf_issues", Title = "CMF Issues", RowsPerSlide = 50,
+                Headers = new List<string> { "Sighting ID", "Promoted ID", "Customer Detail", "Image Freeze", "Customer Company", "Title", "Component", "RVP Repro", "Status" },
+                Rows = new List<string[]> {
+                    new[] { "14000000001", "N/A", "Unknown", "NA", "unassigned", "Full title mentions N/A and Unknown", "Unassigned", "N/A", "Unknown status; N/A is part of this update." },
+                    new[] { "14000000002", null, "", "Unknown", "Customer", "Actual title", "NA", "no", " N/A " }
+                },
+                IssueColors = new Dictionary<string, string> { { "14000000001", "FF0000" }, { "14000000002", "FFFF00" } }
+            },
+            new CmfExecutiveDataSection {
+                ContentKey = "pending_cmf_review", Title = "Pending Review", RowsPerSlide = 50,
+                Headers = new List<string> { "ID", "Title", "Customer Detail", "Component" },
+                Rows = new List<string[]> { new[] { "14000000003", "N/A check remains", "unknown", "NA" }, new[] { "14000000004", "Actual pending title", "Unassigned", "N/A" } }
+            }
+        };
+        var expected = new List<List<string[]>> {
+            new List<string[]> { new[] { "", "0", "0" }, new[] { "Unknown source preserved", "1", "0+3" } },
+            new List<string[]> { new[] { "DESIGN_A", "", "" }, new[] { "DESIGN_B", "", "" }, new[] { "DESIGN_C", "Unknown freeze date", "Support model unassigned pending" } },
+            new List<string[]> {
+                new[] { "14000000001", "", "", "", "", "Full title mentions N/A and Unknown", "", "", "Unknown status; N/A is part of this update." },
+                new[] { "14000000002", "", "", "", "Customer", "Actual title", "", "no", "" }
+            },
+            new List<string[]> { new[] { "14000000003", "N/A check remains", "", "" }, new[] { "14000000004", "Actual pending title", "", "" } }
+        };
+        var originalRows = sections.SelectMany(section => section.Rows).Select(row => row.ToArray()).ToList();
+        var spec = new CmfExecutiveDeckSpec { SelectedContent = sections.Select(section => section.ContentKey).ToList(), DataSections = sections };
+        try {
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "missing-values", template), false)) {
+                var tables = deck.PresentationPart.SlideParts.SelectMany(part => part.Slide.Descendants<A.Table>()).ToList();
+                for (int sectionIndex = 0; sectionIndex < sections.Count; sectionIndex++) {
+                    var section = sections[sectionIndex];
+                    var rows = tables.Where(table => table.Elements<A.TableRow>().First().Elements<A.TableCell>().Select(cell => cell.InnerText).SequenceEqual(section.Headers))
+                        .SelectMany(table => table.Elements<A.TableRow>().Skip(1)).ToList();
+                    Check(rows.Count == expected[sectionIndex].Count, "Missing-label formatting lost or duplicated rows for " + section.ContentKey);
+                    for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++) {
+                        var cells = rows[rowIndex].Elements<A.TableCell>().ToList();
+                        Check(cells.Select(cell => cell.InnerText).SequenceEqual(expected[sectionIndex][rowIndex]), "Missing-label formatting changed a non-placeholder value or left a label in " + section.ContentKey);
+                        if (section.ContentKey == "open_cmf_issues" || section.ContentKey == "pending_cmf_review")
+                            Check(cells[0].Descendants<A.HyperlinkOnClick>().Count() == 1, "Missing-label formatting removed an existing issue/pending ID link.");
+                        if (section.ContentKey == "open_cmf_issues") {
+                            Check(!cells[1].Descendants<A.HyperlinkOnClick>().Any(), "A blank Promoted ID has a fabricated link.");
+                            Check(cells[0].GetFirstChild<A.TableCellProperties>().GetFirstChild<A.SolidFill>().RgbColorModelHex.Val.Value == section.IssueColors[cells[0].InnerText], "Missing-label formatting changed issue colors.");
+                        }
+                    }
+                }
+                Check(CmfExecutivePptxService.GetSlideCount(spec) == deck.PresentationPart.Presentation.SlideIdList.ChildElements.Count, "Missing-label formatting made the reported and actual slide counts disagree.");
+                Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "Missing-label formatting has invalid Open XML.");
+            }
+            Check(sections.SelectMany(section => section.Rows).Select((row, index) => row.SequenceEqual(originalRows[index])).All(unchanged => unchanged), "Missing-label formatting mutated portal source rows.");
+        } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    public static void CheckPortalPptxUnifiedIssues(string workspaceRoot)
+    {
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-unified-issues-test-" + Guid.NewGuid().ToString("N"));
+        string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        string[] duplicateDetails = {
+            "14028861066 | dell_nvl_slate2_cslp | 02.1 '27",
+            "14028895144 | lenovo_nvl_yogabook_9i | 06.2 '27, 14028632264 | hp_nvl_mancala_cslp | Unknown, 14028823768 | lenovo_nvl_bordeaux | 05.1 '27",
+            string.Empty
+        };
+        string[] daysOpen = { "0", "37", null };
+        var section = new CmfExecutiveDataSection {
+            ContentKey = "open_cmf_issues", Title = "NVL-H", RowsPerSlide = 1, MaxColumnsPerSlide = 10, RepeatedColumnCount = 1,
+            Headers = new List<string> { "Sighting ID", "Promoted ID", "Days Open", "Customer Detail", "Image Freeze", "Duplicate ID | Customer Detail | ImageFreezeDate", "Title", "Component", "RVP Repro", "Status" },
+            Rows = Enumerable.Range(1, 3).Select(index => new[] { "1400000000" + index, "1600000000" + index,
+                daysOpen[index - 1], "customer_design_" + index, "05.1 '27", duplicateDetails[index - 1], "Full issue title " + index,
+                "platform.Common.sw.firmware.Pcode", "yes", "Engineering update https://example.com/status/" + index + ". Review continues." }).ToList(),
+            IssueColors = new Dictionary<string, string> { { "14000000001", "FF0000" }, { "14000000002", "FFC000" }, { "14000000003", "FFFF00" } }
+        };
+        var spec = new CmfExecutiveDeckSpec { SelectedContent = new List<string> { section.ContentKey }, DataSections = new List<CmfExecutiveDataSection> { section } };
+        Check(CmfExecutivePptxService.ReadTemplateContent(template).Lines("headers.portal_issues").SequenceEqual(section.Headers), "The installed template does not have the requested ten issue headings.");
+        try {
+            Directory.CreateDirectory(directory);
+            string linkedTemplate = Path.Combine(directory, "linked-template.pptx");
+            File.Copy(template, linkedTemplate);
+            using (PresentationDocument source = PresentationDocument.Open(linkedTemplate, true)) {
+                foreach (SlidePart part in source.PresentationPart.SlideParts) {
+                    foreach (P.Shape footer in part.Slide.Descendants<P.Shape>().Where(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "CmfPulseFooter").ToList()) footer.Remove();
+                    string relationshipId = part.AddHyperlinkRelationship(new Uri("https://example.com/footer"), true).Id;
+                    uint shapeId = part.Slide.Descendants<P.NonVisualDrawingProperties>().Select(properties => properties.Id.Value).DefaultIfEmpty(0U).Max() + 1U;
+                    part.Slide.CommonSlideData.ShapeTree.Append(new P.Shape(
+                        new P.NonVisualShapeProperties(new P.NonVisualDrawingProperties { Id = shapeId, Name = "LinkedTemplateFooter" }, new P.NonVisualShapeDrawingProperties(), new P.ApplicationNonVisualDrawingProperties()),
+                        new P.ShapeProperties(new A.Transform2D(new A.Offset { X = 100000L, Y = source.PresentationPart.Presentation.SlideSize.Cy.Value - 140000L }, new A.Extents { Cx = 2000000L, Cy = 100000L })),
+                        new P.TextBody(new A.BodyProperties(), new A.ListStyle(), new A.Paragraph(new A.Run(new A.RunProperties(new A.HyperlinkOnClick { Id = relationshipId }) { FontSize = 800 }, new A.Text("Linked footer"))))));
+                    part.Slide.Save();
+                }
+            }
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "unified", linkedTemplate), false)) {
+                int issueCount = 0;
+                foreach (SlidePart part in deck.PresentationPart.SlideParts) {
+                    Check(part.Slide.Descendants<A.HyperlinkOnClick>().Any(link => part.HyperlinkRelationships.Any(relationship => relationship.Id == link.Id.Value && relationship.Uri.AbsoluteUri == "https://example.com/footer")), "An existing template web link was removed or broken on a continuation slide.");
+                    foreach (A.Table table in part.Slide.Descendants<A.Table>()) {
+                        Check(table.GetFirstChild<A.TableGrid>().Elements<A.GridColumn>().Count() == 10, "Issue fields were split into different column-group tables.");
+                        Check(table.Elements<A.TableRow>().First().Elements<A.TableCell>().Select(cell => cell.InnerText).SequenceEqual(section.Headers), "A continuation page lost or reordered the duplicate-detail heading.");
+                        foreach (A.TableRow row in table.Elements<A.TableRow>().Skip(1)) {
+                            var cells = row.Elements<A.TableCell>().ToList();
+                            string sightingId = cells[0].InnerText;
+                            Check(cells[0].GetFirstChild<A.TableCellProperties>().GetFirstChild<A.SolidFill>().RgbColorModelHex.Val.Value == section.IssueColors[sightingId], "The sighting ID did not retain its LOS/implemented color.");
+                            for (int column = 0; column < 2; column++) {
+                                var link = cells[column].Descendants<A.HyperlinkOnClick>().Single();
+                                var relationship = part.HyperlinkRelationships.Single(item => item.Id == link.Id.Value);
+                                Check(relationship.Uri.AbsoluteUri == "https://hsdes.intel.com/appstore/article/#/" + cells[column].InnerText, "An issue ID does not have its HSD web link.");
+                            }
+                            Check(cells.All(cell => cell.Descendants<A.RunProperties>().All(properties => properties.FontSize.Value == 800)), "The ten-column issue layout did not use its compact font.");
+                            string[] sourceRow = section.Rows.Single(source => source[0] == sightingId);
+                            Check(cells[2].InnerText == (sourceRow[2] ?? string.Empty), "Days Open lost a zero, changed a source value or failed to preserve a blank.");
+                            Check(!cells[2].Descendants<A.HyperlinkOnClick>().Any(), "Days Open received an issue-ID hyperlink.");
+                            Check(cells[5].InnerText == sourceRow[5], "A duplicate ID, customer detail or image-freeze value was changed or lost.");
+                            var expectedDuplicateLinks = System.Text.RegularExpressions.Regex.Matches(sourceRow[5], @"\b\d{11}\b").Cast<System.Text.RegularExpressions.Match>()
+                                .Select(match => "https://hsdes.intel.com/appstore/article/#/" + match.Value).ToList();
+                            var actualDuplicateLinks = cells[5].Descendants<A.HyperlinkOnClick>()
+                                .Select(link => part.HyperlinkRelationships.Single(item => item.Id == link.Id.Value).Uri.AbsoluteUri).ToList();
+                            Check(actualDuplicateLinks.SequenceEqual(expectedDuplicateLinks), "Duplicate IDs lost their individual HSD links or an empty cell acquired a fabricated link.");
+                            Check(cells[9].InnerText == sourceRow[9], "Status text was changed while preserving its link.");
+                            var statusLink = cells[9].Descendants<A.HyperlinkOnClick>().Single();
+                            Check(part.HyperlinkRelationships.Single(item => item.Id == statusLink.Id.Value).Uri.AbsoluteUri == "https://example.com/status/" + sightingId.Last(), "A link in status text was lost or included trailing punctuation.");
+                            issueCount++;
+                        }
+                    }
+                }
+                Check(issueCount == 3 && CmfExecutivePptxService.GetSlideCount(spec) == 5, "Unified issue continuation pages or their dedicated title were lost or duplicated.");
+                Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "Unified issue links or table formatting have invalid Open XML.");
+            }
+        } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    public static void CheckPortalPptxIssueGrouping(string workspaceRoot)
+    {
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-issue-grouping-test-" + Guid.NewGuid().ToString("N"));
+        string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        var colors = new[] { "FFC000", "FF0000", "FFFF00", "FFC000", "FF0000", "FFFF00" };
+        var section = new CmfExecutiveDataSection {
+            ContentKey = "open_cmf_issues", Title = "Grouped issues", RowsPerSlide = 50, MaxColumnsPerSlide = 10,
+            Headers = CmfExecutivePptxService.ReadTemplateContent(template).Lines("headers.portal_issues"),
+            Rows = Enumerable.Range(1, 6).Select(index => new[] { "1400000000" + index, "1600000000" + index,
+                "12", "Customer design", "05.1 '27", string.Empty, "Full issue title " + index,
+                index == 2 || index == 4 || index == 6 ? "component.Alpha" : "component.Zulu", "yes",
+                index == 2 || index == 5 || index == 6 ? string.Join("\n", Enumerable.Repeat("Engineering update remains complete.", 16)) : "Short update" }).ToList(),
+            IssueColors = Enumerable.Range(1, 6).ToDictionary(index => "1400000000" + index, index => colors[index - 1])
+        };
+        var spec = new CmfExecutiveDeckSpec { SelectedContent = new List<string> { section.ContentKey }, DataSections = new List<CmfExecutiveDataSection> { section } };
+        try {
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "grouped", template), false)) {
+                var ids = new List<string>();
+                foreach (P.SlideId slideId in deck.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>()) {
+                    SlidePart part = (SlidePart)deck.PresentationPart.GetPartById(slideId.RelationshipId);
+                    var tables = part.Slide.Descendants<A.Table>().ToList();
+                    if (tables.Count == 0) continue;
+                    Check(tables.Count == 1, "Ordered issue continuation pages must contain a single table.");
+                    ids.AddRange(tables[0].Elements<A.TableRow>().Skip(1).Select(row => row.Elements<A.TableCell>().First().InnerText));
+                }
+                Check(ids.SequenceEqual(new[] { "14000000002", "14000000005", "14000000004", "14000000001", "14000000006", "14000000003" }), "Color/component grouping was lost through sorting or row backfilling.");
+                foreach (SlidePart part in deck.PresentationPart.SlideParts.Where(part => part.Slide.Descendants<P.Shape>().Any(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "SelectedSectionTitle"))) {
+                    var labels = part.Slide.Descendants<P.Shape>().Where(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name.Value.StartsWith("IssueLegendLabel_", StringComparison.Ordinal)).ToList();
+                    Check(labels.Select(shape => shape.InnerText).SequenceEqual(new[] { "No LOS", "LOS", "Implemented / Future" }), "The issue section title is missing its complete color legend.");
+                    var swatches = part.Slide.Descendants<P.Shape>().Where(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name.Value.StartsWith("IssueLegendColor_", StringComparison.Ordinal)).ToList();
+                    Check(swatches.Select(shape => shape.ShapeProperties.GetFirstChild<A.SolidFill>().RgbColorModelHex.Val.Value).SequenceEqual(new[] { "FF0000", "FFC000", "FFFF00" }), "The issue legend does not match the row colors.");
+                    for (int legendIndex = 0; legendIndex < labels.Count; legendIndex++) {
+                        A.Transform2D labelBounds = labels[legendIndex].ShapeProperties.Transform2D;
+                        A.Transform2D swatchBounds = swatches[legendIndex].ShapeProperties.Transform2D;
+                        Check(labelBounds.Offset.Y.Value * 2 + labelBounds.Extents.Cy.Value == swatchBounds.Offset.Y.Value * 2 + swatchBounds.Extents.Cy.Value, "An issue legend swatch is not vertically centered with its label.");
+                        A.BodyProperties labelBody = labels[legendIndex].TextBody.BodyProperties;
+                        Check(labelBody.Anchor != null && labelBody.Anchor.Value == A.TextAnchoringTypeValues.Center && labelBody.TopInset.Value == labelBody.BottomInset.Value, "Issue legend text is not vertically centered within its row.");
+                    }
+                    Check(part.Slide.Descendants<P.Shape>().Single(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "SelectedSectionTitle").TextBody.BodyProperties.Anchor == null, "Legend alignment changed the section title's text anchoring.");
+                    Check(!part.Slide.Descendants<A.Table>().Any() && labels.All(shape => shape.ShapeProperties.Transform2D.Offset.X.Value >= 6096000L && shape.ShapeProperties.Transform2D.Offset.Y.Value >= 4500000L), "The issue legend is not isolated at the bottom right of its title page.");
+                }
+                Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "Grouped issues or legends have invalid Open XML.");
+            }
+            section.Rows.Clear();
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "empty", template), false))
+                Check(deck.PresentationPart.Presentation.SlideIdList.ChildElements.Count == 1 && CmfExecutivePptxService.GetSlideCount(spec) == 1,
+                    "An empty issue section should not generate a title, legend, or no-data page.");
+        } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    public static void CheckPortalPptxEmptySections(string workspaceRoot)
+    {
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-empty-sections-test-" + Guid.NewGuid().ToString("N"));
+        string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        var sections = new List<CmfExecutiveDataSection> {
+            new CmfExecutiveDataSection { ContentKey = "component_summary", Title = "Empty component table", Headers = new List<string> { "Ingredient", "Count" }, Rows = null },
+            new CmfExecutiveDataSection { ContentKey = "component_summary", Title = "Zero-count summary retained", Headers = new List<string> { "Ingredient", "Count" }, Rows = new List<string[]> { new[] { "HW", "0(0)+0(0)" } } },
+            new CmfExecutiveDataSection { ContentKey = "design_summary", Title = "Empty design table", Headers = new List<string> { "Design", "Count" }, Rows = new List<string[]> { null, new string[0], new[] { " ", "\t" } } },
+            new CmfExecutiveDataSection { ContentKey = "open_cmf_issues", Title = "Empty issue table", Headers = new List<string> { "Sighting ID", "Status" }, Rows = new List<string[]>(), IssueColors = new Dictionary<string, string>() },
+            new CmfExecutiveDataSection { ContentKey = "pending_cmf_review", Title = "Pending review retained", Headers = new List<string> { "ID", "Status" }, Rows = new List<string[]> { null, new string[0], new[] { "14010000001", "Under review" } } }
+        };
+        var spec = new CmfExecutiveDeckSpec { SelectedContent = new List<string> { "component_summary", "design_summary", "open_cmf_issues", "pending_cmf_review" }, DataSections = sections };
+        try {
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "mixed", template), false)) {
+                Check(deck.PresentationPart.Presentation.SlideIdList.ChildElements.Count == 5 && CmfExecutivePptxService.GetSlideCount(spec) == 5, "Empty sections still contribute to the generated or reported slide count.");
+                var titles = deck.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>()
+                    .Select(slideId => ((SlidePart)deck.PresentationPart.GetPartById(slideId.RelationshipId)).Slide)
+                    .SelectMany(slide => slide.Descendants<P.Shape>().Where(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "SelectedSectionTitle"))
+                    .Select(shape => shape.InnerText).ToList();
+                Check(titles.SequenceEqual(new[] { "Zero-count summary retained", "Pending review retained" }), "The planner retained an empty title or changed the order of populated sections.");
+                var tables = deck.PresentationPart.SlideParts.SelectMany(part => part.Slide.Descendants<A.Table>()).ToList();
+                Check(tables.Count == 2 && tables.All(table => table.Elements<A.TableRow>().Count() == 2), "Blank rows became table pages or a populated row was lost.");
+                Check(tables.Single(table => table.Elements<A.TableRow>().First().InnerText == "IngredientCount").Elements<A.TableRow>().Last().InnerText == "HW0", "A valid zero-count summary was hidden or changed.");
+                Check(!deck.PresentationPart.SlideParts.SelectMany(part => part.Slide.Descendants<P.Shape>()).Any(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "SelectedSectionEmpty"), "An omitted section still renders a no-data message.");
+                Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "Skipping empty sections produced invalid Open XML.");
+            }
+            foreach (var section in sections) if (section.Rows != null) section.Rows.Clear();
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "all-empty", template), false)) {
+                Check(deck.PresentationPart.Presentation.SlideIdList.ChildElements.Count == 1 && CmfExecutivePptxService.GetSlideCount(spec) == 1, "An entirely empty selection should omit every table title and data page.");
+                Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "An all-empty selection produced an invalid cover-only presentation.");
+            }
+            spec.DataSections.Clear();
+            Check(CmfExecutivePptxService.GetSlideCount(spec) == 1, "Missing portal table sections were replaced with placeholder slides.");
+        } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    public static void CheckPortalPptxPlatformFullWidthTables(string workspaceRoot)
+    {
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-platform-width-test-" + Guid.NewGuid().ToString("N"));
+        string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        var platformProperty = typeof(CmfExecutiveDataSection).GetProperty("PlatformKey");
+        Check(platformProperty != null, "Table sections need an explicit platform key to keep platform blocks together.");
+        var pendingHeaders = new List<string> { "ID", "Title", "Customer Detail", "Component", "Component Group", "iDST", "Customer Owner", "RVP Repro", "Reproducibility", "Date CMF Ask", "CMF Request", "Why CMF Change", "Pending Reason", "Justification" };
+        Check(CmfExecutivePptxService.ReadTemplateContent(template).Lines("headers.portal_pending").SequenceEqual(pendingHeaders), "Pending template headings do not match the fourteen screenshot fields.");
+        var keys = new List<string> { "component_summary", "design_summary", "open_cmf_issues", "pending_cmf_review" };
+        var sections = new List<CmfExecutiveDataSection>();
+        foreach (string platform in new[] { "NVL-S", "NVL-H" }) {
+            foreach (string key in keys) {
+                if (platform == "NVL-S" && key == "pending_cmf_review") continue;
+                var section = new CmfExecutiveDataSection {
+                    ContentKey = key, Title = platform + " " + key, RowsPerSlide = 2, MaxColumnsPerSlide = 3, RepeatedColumnCount = 1,
+                    Headers = Enumerable.Range(0, 9).Select(index => index == 0 ? "Component" : "Milestone " + index).ToList(),
+                    Rows = new List<string[]> { new[] { "HW", "1", "0", "1", "0", "1", "0", "1", "0" }, new[] { "memory", "0", "0", "0", "0", "0", "0", "0", "0" }, new[] { "Total", "1", "0", "1", "0", "1", "0", "1", "0" } }
+                };
+                if (key == "pending_cmf_review") {
+                    section.Headers = pendingHeaders;
+                    section.Rows = new List<string[]> {
+                        new[] { "14029151180", "[SIPLE/NVL] SOL drops and display lost on EMA server after entering BIOS Setup.", "dell_nvl_siple_sff_high", "platform.Common.sw.firmware.CSME", "CSME", "Kevin, Manalo", "Hu, Elay", "", "frequently_50%-90%", "12/1/2026 11:39:44 AM", "cmf_ask", "", "iDST", "SOL function lost, does not meet Dell's shipment criteria" },
+                        new[] { "14010000002", "Full pending title with additional reproduction context", "Customer design", "HW", "Graphics", "Review owner", "Customer owner", "yes", "always", "12/2/2026 9:15:00 AM", "cmf_incomplete", "Additional reproduction details requested", "CE", "Blocks customer qualification and shipment" },
+                        new[] { "14010000003", "Pending request without matching issue metadata", "Customer design", "HW", "", "", "", "", "", "", "cmf_ask", "", "", "" }
+                    };
+                }
+                if (key == "component_summary" || key == "design_summary") {
+                    section.Headers.AddRange(Enumerable.Range(9, 4).Select(index => "Milestone " + index));
+                    section.Rows = section.Rows.Select(row => row.Concat(new[] { "1", "0", "1", "0" }).ToArray()).ToList();
+                    if (platform == "NVL-S") section.RowsPerSlide = 50;
+                }
+                platformProperty.SetValue(section, platform, null);
+                sections.Add(section);
+            }
+        }
+        var spec = new CmfExecutiveDeckSpec { SelectedContent = keys.AsEnumerable().Reverse().ToList(), DataSections = sections };
+        try {
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "platform-width", template), false)) {
+                var titles = new List<string>();
+                CmfExecutiveDataSection current = null;
+                var exported = new Dictionary<string, List<string>>();
+                int pendingPages = 0;
+                int singlePageSummaries = 0;
+                foreach (P.SlideId slideId in deck.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>()) {
+                    SlidePart part = (SlidePart)deck.PresentationPart.GetPartById(slideId.RelationshipId);
+                    var title = part.Slide.Descendants<P.Shape>().SingleOrDefault(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "SelectedSectionTitle");
+                    if (title != null) { titles.Add(title.InnerText); current = sections.Single(section => section.Title == title.InnerText); exported[current.Title] = new List<string>(); }
+                    foreach (var table in part.Slide.Descendants<A.Table>()) {
+                        var rows = table.Elements<A.TableRow>().ToList();
+                        Check(rows[0].Elements<A.TableCell>().Select(cell => cell.InnerText).SequenceEqual(current.Headers), "A section still splits its columns across different tables.");
+                        if (current.ContentKey == "pending_cmf_review") {
+                            pendingPages++;
+                            var columns = table.GetFirstChild<A.TableGrid>().Elements<A.GridColumn>().ToList();
+                            Check(columns[0].Width.Value * 14 >= columns.Sum(column => column.Width.Value) - 14, "Pending issue IDs need at least an average column width to avoid wrapping.");
+                        }
+                        if (current.Headers.Count > 9) Check(rows.Skip(1).SelectMany(row => row.Descendants<A.RunProperties>()).All(properties => properties.FontSize != null && properties.FontSize.Value < 900), "Wide tables did not use the measured adaptive font size.");
+                        Check(rows[0].Elements<A.TableCell>().All(cell => cell.TableCellProperties.GetFirstChild<A.SolidFill>().RgbColorModelHex.Val == "3659AE"), "Header rows do not match the sample blue.");
+                        Check(rows[0].Descendants<A.RunProperties>().All(properties => properties.GetFirstChild<A.SolidFill>().RgbColorModelHex.Val == "FFFFFF"), "Header text is not white.");
+                        Check(rows[0].Elements<A.TableCell>().All(cell => cell.TableCellProperties.Anchor != null && cell.TableCellProperties.Anchor.Value == A.TextAnchoringTypeValues.Center)
+                            && rows[0].Descendants<A.ParagraphProperties>().All(properties => properties.Alignment != null && properties.Alignment.Value == A.TextAlignmentTypeValues.Center), "Existing centered header alignment changed.");
+                        bool summaryTable = current.ContentKey == "component_summary" || current.ContentKey == "design_summary";
+                        if (summaryTable) {
+                            long availableHeight = table.Ancestors<P.GroupShape>().Single().GroupShapeProperties.GetFirstChild<A.TransformGroup>().Extents.Cy.Value;
+                            Check(Math.Abs(rows.Sum(row => row.Height.Value) - availableHeight) <= rows.Count + 1, "A summary table no longer fills the available slide height.");
+                            if (current.RowsPerSlide >= current.Rows.Count) {
+                                singlePageSummaries++;
+                                Check(rows.Count == current.Rows.Count + 1, "A single-page summary was unexpectedly split.");
+                            }
+                        }
+                        foreach (var row in rows.Skip(1)) {
+                            var cells = row.Elements<A.TableCell>().ToList();
+                            exported[current.Title].Add(string.Join("|", cells.Select(cell => cell.InnerText)));
+                            if (current.ContentKey == "pending_cmf_review") {
+                                var link = cells[0].Descendants<A.HyperlinkOnClick>().SingleOrDefault();
+                                Check(link != null && part.HyperlinkRelationships.Any(relationship => relationship.Id == link.Id.Value && relationship.Uri.AbsoluteUri == "https://hsdes.intel.com/appstore/article/#/" + cells[0].InnerText), "Expanded pending tables lost their issue ID hyperlinks.");
+                            }
+                            for (int column = 0; column < cells.Count; column++) {
+                                A.TextAlignmentTypeValues expectedAlignment = summaryTable && column > 0 ? A.TextAlignmentTypeValues.Center : A.TextAlignmentTypeValues.Left;
+                                A.TextAnchoringTypeValues expectedAnchor = summaryTable ? A.TextAnchoringTypeValues.Center : A.TextAnchoringTypeValues.Top;
+                                Check(cells[column].TableCellProperties.Anchor != null && cells[column].TableCellProperties.Anchor.Value == expectedAnchor, "Summary cells are not vertically centered or another table's vertical alignment changed.");
+                                Check(cells[column].Descendants<A.ParagraphProperties>().All(properties => properties.Alignment != null && properties.Alignment.Value == expectedAlignment), "Summary body cells are not horizontally centered or a leftmost/other-table cell changed alignment.");
+                            }
+                            bool total = cells[0].InnerText == "Total";
+                            Check(cells.All(cell => total ? cell.TableCellProperties.GetFirstChild<A.SolidFill>().RgbColorModelHex.Val == "E7A737"
+                                : new[] { "E6F1FA", "CDE0F5" }.Contains(cell.TableCellProperties.GetFirstChild<A.SolidFill>().RgbColorModelHex.Val.Value)), "Body or total rows do not use the sample colors.");
+                            if (total) Check(row.Descendants<A.RunProperties>().All(properties => properties.Bold != null && properties.Bold.Value), "Total rows must be bold across all fields.");
+                        }
+                    }
+                }
+                Check(pendingPages > 1, "Expanded pending fields were not checked across row continuations.");
+                Check(singlePageSummaries == 2, "Both single-page summary types must be checked for full-height sizing.");
+                Check(titles.SequenceEqual(sections.Select(section => section.Title)), "Platforms are interleaved or their section order differs from Summary, Design, Issues, Pending.");
+                foreach (var section in sections) Check(exported[section.Title].SequenceEqual(section.Rows.Select(row => string.Join("|", row))), "A full-width table lost or duplicated rows or fields.");
+                Check(CmfExecutivePptxService.GetSlideCount(spec) == deck.PresentationPart.Presentation.SlideIdList.ChildElements.Count, "The full-width platform report has an incorrect download count.");
+                Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "Platform grouping or full-width styling produced invalid Open XML.");
+            }
+        } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    public static void CheckPortalPptxTableOnlyPages(string workspaceRoot)
+    {
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-table-only-test-" + Guid.NewGuid().ToString("N"));
+        string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        var issues = new CmfExecutiveDataSection {
+            ContentKey = "open_cmf_issues", Title = "Issue section title", RowsPerSlide = 50,
+            Headers = CmfExecutivePptxService.ReadTemplateContent(template).Lines("headers.portal_issues"),
+            Rows = Enumerable.Range(1, 3).Select(index => new[] { "1402000000" + index, "1602000000" + index, "12", "Design", "Freeze", string.Empty, "Title", "Component", "yes", "Status" }).ToList(),
+            IssueColors = new Dictionary<string, string> { { "14020000001", "FF0000" }, { "14020000002", "FFC000" }, { "14020000003", "FFFF00" } }
+        };
+        var pending = new CmfExecutiveDataSection {
+            ContentKey = "pending_cmf_review", Title = "Pending section title", RowsPerSlide = 3,
+            Headers = new List<string> { "ID", "Status" },
+            Rows = Enumerable.Range(1, 5).Select(index => new[] { "1401000000" + index, index == 1 ? string.Join("\n", Enumerable.Repeat("Engineering update", 8)) : "Under review" }).ToList()
+        };
+        var spec = new CmfExecutiveDeckSpec { SelectedContent = new List<string> { issues.ContentKey, pending.ContentKey }, DataSections = new List<CmfExecutiveDataSection> { issues, pending } };
+        try {
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "table-only", template), false)) {
+                int titles = 0;
+                int tables = 0;
+                var pendingCounts = new List<int>();
+                foreach (P.SlideId slideId in deck.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>()) {
+                    SlidePart part = (SlidePart)deck.PresentationPart.GetPartById(slideId.RelationshipId);
+                    var title = part.Slide.Descendants<P.Shape>().SingleOrDefault(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "SelectedSectionTitle");
+                    var slideTables = part.Slide.Descendants<A.Table>().ToList();
+                    Check(slideTables.Count <= 1, "A slide contains two separate tables.");
+                    var labels = part.Slide.Descendants<P.Shape>().Where(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name.Value.StartsWith("IssueLegendLabel_", StringComparison.Ordinal)).ToList();
+                    if (title != null) {
+                        titles++;
+                        Check(slideTables.Count == 0, "A section-title slide also contains a table.");
+                        Check(title.Descendants<A.RunProperties>().Any(properties => properties.FontSize != null && properties.FontSize.Value == 3400), "A table section title does not use the increased 34-point font.");
+                        if (title.InnerText == issues.Title)
+                            Check(labels.Count == 3 && labels.All(shape => shape.ShapeProperties.Transform2D.Offset.X.Value >= 6096000L && shape.ShapeProperties.Transform2D.Offset.Y.Value >= 4500000L), "The issue legend is not at the bottom right of its title page.");
+                    }
+                    if (slideTables.Count == 0) continue;
+                    tables++;
+                    Check(labels.Count == 0 && !part.Slide.Descendants<P.Shape>().Any(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "CmfPulseTitle"), "A table-only page still contains a heading or issue legend.");
+                    var rows = slideTables[0].Elements<A.TableRow>().ToList();
+                    Check(rows[0].Descendants<A.ParagraphProperties>().All(properties => properties.Alignment != null && properties.Alignment.Value == A.TextAlignmentTypeValues.Center), "Table column headings are not centered.");
+                    var group = part.Slide.Descendants<P.GroupShape>().Single();
+                    var groupTransform = group.GroupShapeProperties.GetFirstChild<A.TransformGroup>();
+                    long availableHeight = groupTransform.Extents.Cy.Value;
+                    bool pendingTable = rows[0].Elements<A.TableCell>().First().InnerText == "ID";
+                    if (pendingTable)
+                        Check(Math.Abs(rows.Sum(row => row.Height.Value) - availableHeight) <= rows.Count + 1, "A multi-page table no longer fills the available slide height.");
+                    else
+                        Check(rows.Sum(row => row.Height.Value) < availableHeight, "A single-page issue table still stretches to fill the slide.");
+                    long slideHeight = deck.PresentationPart.Presentation.SlideSize.Cy.Value;
+                    long footerTop = part.SlideLayoutPart.SlideMasterPart.SlideMaster.Descendants<A.Transform2D>()
+                        .Where(transform => transform.Offset != null && transform.Extents != null && transform.Extents.Cy.Value > 0 && transform.Offset.Y.Value >= slideHeight * 4 / 5)
+                        .Select(transform => transform.Offset.Y.Value).DefaultIfEmpty(slideHeight).Min();
+                    Check(groupTransform.Offset.Y.Value == slideHeight / 30 && groupTransform.Offset.Y.Value + availableHeight == footerTop - slideHeight / 30, "A removed legacy footer boundary still leaves unused table space.");
+                    if (pendingTable) {
+                        pendingCounts.Add(rows.Count - 1);
+                        foreach (var row in rows.Skip(1)) {
+                            var cell = row.Elements<A.TableCell>().First();
+                            var link = cell.Descendants<A.HyperlinkOnClick>().Single();
+                            Check(part.HyperlinkRelationships.Single(relationship => relationship.Id == link.Id.Value).Uri.AbsoluteUri == "https://hsdes.intel.com/appstore/article/#/" + cell.InnerText, "A pending ID is missing its HSD web link.");
+                        }
+                    }
+                }
+                Check(titles == 2 && tables == 3 && CmfExecutivePptxService.GetSlideCount(spec) == 6, "Dedicated titles or minimum table-page counts are incorrect.");
+                Check(pendingCounts.SequenceEqual(new[] { 2, 3 }), "Rows were balanced by count rather than their measured heights.");
+                Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "Table-only pages have invalid Open XML.");
+            }
+        } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    public static void CheckPortalPptxCompactRows(string workspaceRoot)
+    {
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-compact-table-test-" + Guid.NewGuid().ToString("N"));
+        string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        var section = new CmfExecutiveDataSection {
+            ContentKey = "pending_cmf_review", Title = "Compact rows", RowsPerSlide = 20,
+            Headers = new List<string> { "ID", "Status" },
+            Rows = Enumerable.Range(0, 12).Select(index => new[] { "ISSUE_" + index, "Open" }).ToList()
+        };
+        var spec = new CmfExecutiveDeckSpec {
+            SelectedContent = new List<string> { section.ContentKey }, DataSections = new List<CmfExecutiveDataSection> { section }
+        };
+        try {
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "compact", template), false)) {
+                Check(deck.PresentationPart.Presentation.SlideIdList.ChildElements.Count == 3, "Short rows did not produce exactly one title and one table page.");
+                var table = deck.PresentationPart.SlideParts.SelectMany(part => part.Slide.Descendants<DocumentFormat.OpenXml.Drawing.Table>()).Single();
+                var rows = table.Elements<DocumentFormat.OpenXml.Drawing.TableRow>().ToList();
+                Check(rows.Count == 13, "Compact table lost a record or header.");
+                Check(rows.Skip(1).Max(row => row.Height.Value) - rows.Skip(1).Min(row => row.Height.Value) <= 1, "Equal short rows received inconsistent content heights.");
+                var tablePart = deck.PresentationPart.SlideParts.Single(part => part.Slide.Descendants<A.Table>().Any());
+                var groupTransform = tablePart.Slide.Descendants<P.GroupShape>().Single().GroupShapeProperties.GetFirstChild<A.TransformGroup>();
+                Check(rows.Sum(row => row.Height.Value) < groupTransform.Extents.Cy.Value, "A single-page table still stretches to fill the slide.");
+                object measured = typeof(CmfExecutivePptxService).GetMethod("MeasureSelectedTable", BindingFlags.NonPublic | BindingFlags.Static)
+                    .Invoke(null, new object[] { section.Headers, section.Rows, 11092000L, spec, section });
+                long headerHeight = (long)measured.GetType().GetProperty("HeaderHeight").GetValue(measured, null);
+                var naturalHeights = (List<long>)measured.GetType().GetProperty("RowHeights").GetValue(measured, null);
+                Check(rows.Select(row => row.Height.Value).SequenceEqual(new[] { headerHeight }.Concat(naturalHeights).Select(height => (long)(height * spec.TableHeightScale))), "Single-page rows differ from their measured content heights.");
+                Check(Math.Abs((long)(table.Ancestors<P.GraphicFrame>().Single().Transform.Extents.Cy.Value * spec.TableHeightScale) - rows.Sum(row => row.Height.Value)) <= rows.Count, "The single-page table frame does not match its natural row heights.");
+                Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "Compact table report has invalid Open XML.");
+            }
+            section.Rows = new List<string[]> {
+                new[] { "SHORT_BEFORE", "Open" },
+                new[] { "LONG", string.Join(" ", Enumerable.Repeat("Detailed engineering status remains visible.", 12)) },
+                new[] { "SHORT_AFTER", "Open" }
+            };
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "mixed", template), false)) {
+                var table = deck.PresentationPart.SlideParts.SelectMany(part => part.Slide.Descendants<DocumentFormat.OpenXml.Drawing.Table>()).Single();
+                var rows = table.Elements<DocumentFormat.OpenXml.Drawing.TableRow>().ToList();
+                Check(rows[2].Height.Value > rows[1].Height.Value * 2, "Long status text did not receive enough row height.");
+                Check(Math.Abs(rows[1].Height.Value - rows[3].Height.Value) <= 1, "Equal short rows received inconsistent height.");
+                Check(table.InnerText.Contains(section.Rows[1][1]), "Compact layout shortened the full status text.");
+                Check(rows.Sum(row => row.Height.Value) < table.Ancestors<P.GroupShape>().Single().GroupShapeProperties.GetFirstChild<A.TransformGroup>().Extents.Cy.Value, "A single-page table with wrapped text still fills the slide.");
+                Check(CmfExecutivePptxService.GetSlideCount(spec) == 3, "Mixed short/long rows were split despite fitting on one table page after the title.");
+            }
+        } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    public static void CheckPortalPptxSparsePages(string workspaceRoot)
+    {
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-sparse-table-test-" + Guid.NewGuid().ToString("N"));
+        string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        string narrative = string.Join(" ", Enumerable.Repeat("Engineering status remains available for review.", 12));
+        var spec = new CmfExecutiveDeckSpec {
+            SelectedContent = new List<string> { "open_cmf_issues" },
+            DataSections = new List<CmfExecutiveDataSection> {
+                new CmfExecutiveDataSection {
+                    ContentKey = "open_cmf_issues", Title = "NVL-H", RowsPerSlide = 20, MaxColumnsPerSlide = 4, RepeatedColumnCount = 1,
+                    Headers = new List<string> { "ID", "METADATA", "Design", "OEM", "Title", "Component", "Status" },
+                    Rows = Enumerable.Range(0, 12).Select(index => new[] { "ISSUE_" + index, "Short", "Board", "OEM", "Issue title", "HW", narrative }).ToList()
+                }
+            }
+        };
+        try {
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "sparse", template), false)) {
+                var tables = deck.PresentationPart.SlideParts.SelectMany(part => part.Slide.Descendants<A.Table>()).ToList();
+                Check(tables.All(table => table.Elements<A.TableRow>().First().Elements<A.TableCell>().Select(cell => cell.InnerText).SequenceEqual(spec.DataSections[0].Headers)), "A wide table split its columns instead of continuing complete rows.");
+                Check(tables.Sum(table => table.Elements<A.TableRow>().Count() - 1) == 12, "Full-width pagination lost or duplicated rows.");
+                Check(string.Join(" ", tables.Select(table => table.InnerText)).Contains("ISSUE_11"), "Independent table pagination dropped the final issue.");
+                Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "Independently paginated tables have invalid Open XML.");
+            }
+            spec.DataSections[0].Rows = Enumerable.Range(0, 3).Select(index => new[] { "ISSUE_" + index, "Short", "Board", "OEM", "Title", "HW", "Open" }).ToList();
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "packed", template), false)) {
+                Check(deck.PresentationPart.Presentation.SlideIdList.ChildElements.Count == 3, "A short full-width table should need only its cover, title and one data page.");
+                var tables = deck.PresentationPart.SlideParts.SelectMany(part => part.Slide.Descendants<A.Table>()).ToList();
+                Check(tables.Count == 1 && tables[0].Elements<A.TableRow>().First().Elements<A.TableCell>().Count() == spec.DataSections[0].Headers.Count, "A short full-width table was split into multiple tables.");
+                Check(tables.All(table => table.Elements<A.TableRow>().Count() == 4), "Separate table pages lost rows or repeated headers.");
+                Check(CmfExecutivePptxService.GetSlideCount(spec) == 3, "The download count does not reflect the title and full-width data page.");
+                Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "Packed tables have invalid Open XML.");
+            }
+        } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    public static void CheckPortalPptxRowBackfill(string workspaceRoot)
+    {
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-backfill-test-" + Guid.NewGuid().ToString("N"));
+        string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        string large = string.Join("\n", Enumerable.Repeat("Engineering update.", 16));
+        string small = string.Join("\n", Enumerable.Repeat("Engineering update.", 9));
+        var section = new CmfExecutiveDataSection {
+            ContentKey = "open_cmf_issues", Title = "NVL-H", RowsPerSlide = 50,
+            Headers = new List<string> { "ID", "Status" },
+            Rows = new List<string[]> {
+                new[] { "LARGE_1", large }, new[] { "LARGE_2", large },
+                new[] { "SMALL_1", small }, new[] { "SMALL_2", small }
+            }
+        };
+        var spec = new CmfExecutiveDeckSpec {
+            SelectedContent = new List<string> { section.ContentKey }, DataSections = new List<CmfExecutiveDataSection> { section }
+        };
+        try {
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "backfill", template), false)) {
+                Check(CmfExecutivePptxService.GetSlideCount(spec) == 4, "Measured sequential pagination did not minimize table pages after the section title.");
+                var tables = deck.PresentationPart.SlideParts.SelectMany(part => part.Slide.Descendants<A.Table>()).ToList();
+                Check(tables.Count == 2 && tables.All(table => table.Elements<A.TableRow>().Count() == 3), "Balanced pages did not retain complete rows and repeated headers.");
+                var ids = deck.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>().Select(slideId => (SlidePart)deck.PresentationPart.GetPartById(slideId.RelationshipId))
+                    .SelectMany(part => part.Slide.Descendants<A.Table>()).SelectMany(table => table.Elements<A.TableRow>().Skip(1).Select(row => row.Elements<A.TableCell>().First().InnerText)).ToList();
+                Check(ids.SequenceEqual(section.Rows.Select(row => row[0])), "Balancing reordered, lost, or duplicated an issue.");
+                Check(section.Rows.All(source => tables.SelectMany(table => table.Elements<A.TableRow>().Skip(1)).Any(row => row.Elements<A.TableCell>().First().InnerText == source[0] && row.Elements<A.TableCell>().Last().InnerText == source[1])), "Balancing shortened issue text.");
+                Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "Backfilled tables have invalid Open XML.");
+            }
+        } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    public static void CheckPortalPptxTablePagination(string workspaceRoot)
+    {
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-portal-table-test-" + Guid.NewGuid().ToString("N"));
+        string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        string narrative = new string('x', 180) + " FULL_STATUS_END";
+        var spec = new CmfExecutiveDeckSpec {
+            SelectedContent = new List<string> { "open_cmf_issues" },
+            DataSections = new List<CmfExecutiveDataSection> {
+                new CmfExecutiveDataSection {
+                    ContentKey = "open_cmf_issues", Title = "NVL-S", RowsPerSlide = 3, MaxColumnsPerSlide = 4, RepeatedColumnCount = 1,
+                    Headers = Enumerable.Range(0, 7).Select(index => "COLUMN_" + index).ToList(),
+                    Rows = Enumerable.Range(0, 11).Select(index => new[] { "ISSUE_" + index, "DESIGN_" + index, "VALUE", "VALUE", "VALUE", "VALUE", narrative }).ToList()
+                },
+                new CmfExecutiveDataSection {
+                    ContentKey = "open_cmf_issues", Title = "NVL-H", Headers = new List<string> { "Sighting ID" }, Rows = new List<string[]> { new[] { "OTHER_PLATFORM" } }
+                }
+            }
+        };
+        try {
+            using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "tables", template), false)) {
+                Check(deck.PresentationPart.Presentation.SlideIdList.ChildElements.Count == 8, "Full-width row pagination lost a table page, platform title or second platform.");
+                Check(CmfExecutivePptxService.GetSlideCount(spec) == 8, "Reported slide count does not include titles and full-width row continuation pages.");
+                string text = string.Join(" ", deck.PresentationPart.SlideParts.Select(part => part.Slide.InnerText));
+                Check(text.Contains(narrative) && text.Contains("ISSUE_10") && text.Contains("OTHER_PLATFORM"), "Portal table text was clipped or omitted.");
+                foreach (var table in deck.PresentationPart.SlideParts.SelectMany(part => part.Slide.Descendants<DocumentFormat.OpenXml.Drawing.Table>()))
+                {
+                    Check(table.Elements<DocumentFormat.OpenXml.Drawing.TableRow>().First().InnerText.Contains("Sighting ID") || table.Elements<DocumentFormat.OpenXml.Drawing.TableRow>().First().InnerText.Contains("COLUMN_0"), "Continuation table omitted its identifying header.");
+                    var widths = table.GetFirstChild<DocumentFormat.OpenXml.Drawing.TableGrid>().Elements<DocumentFormat.OpenXml.Drawing.GridColumn>().ToList();
+                    if (table.InnerText.Contains(narrative)) Check(widths.Last().Width.Value > widths.First().Width.Value, "Long status text did not receive additional column width.");
+                }
+                Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "Paginated portal report has invalid Open XML.");
+            }
+            spec.DataSections.RemoveAt(1);
+            spec.DataSections[0].RowsPerSlide = 2;
+            spec.DataSections[0].Rows = new List<string[]> {
+                new[] { "SHORT_1", "value" }, new[] { "LONG", new string('x', 500) }, new[] { "SHORT_2", "value" }
+            };
+            Check(CmfExecutivePptxService.GetSlideCount(spec) == 4, "Full-width row continuations should not create extra column-group tail pages.");
+        } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
+    public static void CheckExecutivePptxTemplateContent(string workspaceRoot)
+    {
+        string active = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        byte[] activeBytes = File.ReadAllBytes(active);
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-wording-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string templatePath = Path.Combine(directory, "wording.pptx");
+        File.Copy(active, templatePath);
+        try {
+            using (PresentationDocument template = PresentationDocument.Open(templatePath, true)) {
+                foreach (CustomXmlPart part in template.PresentationPart.CustomXmlParts.ToList()) template.PresentationPart.DeletePart(part);
+                CustomXmlPart wording = template.PresentationPart.AddCustomXmlPart(CustomXmlPartType.CustomXml);
+                using (var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("<content xmlns=\"urn:cmf:pulse:ppt-content:v1\"><text key=\"cover.title\">{0} review\nCycle {1:D2}.{2}</text><text key=\"cover.name\">Presenter TBD</text><text key=\"section.kpis\">Metrics from template</text></content>"))) wording.FeedData(stream);
+                foreach (SlideMasterPart master in template.PresentationPart.SlideMasterParts) {
+                    foreach (A.Text text in master.SlideMaster.Descendants<A.Text>().Where(text => text.Text == "Ask CMF Pulse" || text.Text == "Department or Event Name")) text.Text = "Template footer only";
+                    master.SlideMaster.Save();
+                }
+            }
+            var spec = new CmfExecutiveDeckSpec { CoverPlatform = "NVL-H", GeneratedAt = new DateTime(2026, 12, 2), SelectedContent = new List<string> { "kpis" } };
+            byte[] snapshot = File.ReadAllBytes(templatePath);
+            Check(CmfExecutivePptxService.ReadTemplateContent(null, snapshot)["cover.name"] == "Presenter TBD", "Snapshot lost the template wording.");
+            string path = CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "wording", templatePath + ".not-used", snapshot);
+            using (PresentationDocument generated = PresentationDocument.Open(path, false)) {
+                SlidePart cover = (SlidePart)generated.PresentationPart.GetPartById(generated.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>().First().RelationshipId);
+                Check(cover.Slide.InnerText.Contains("NVL-H review") && cover.Slide.InnerText.Contains("Cycle 49.3") && cover.Slide.InnerText.Contains("Presenter TBD"), "Generated cover ignored wording embedded in the template.");
+                Check(!cover.Slide.InnerText.Contains("CMFs") && !cover.Slide.InnerText.Contains("[Your Name]"), "Hardcoded cover wording leaked into the generated report.");
+                Check(generated.PresentationPart.SlideParts.Any(slide => slide.Slide.InnerText.Contains("Metrics from template")), "Content-slide heading ignored template wording.");
+                Check(generated.PresentationPart.SlideMasterParts.SelectMany(master => master.SlideMaster.Descendants<A.Text>()).Any(text => text.Text == "Template footer only"), "Generation overwrote template footer content.");
+                Check(!new OpenXmlValidator().Validate(generated).Any(), "Template-driven wording produced invalid Open XML.");
+            }
+            CmfPptxContent content = CmfExecutivePptxService.ReadTemplateContent(templatePath);
+            content["kpi.total.label"] = "Template count";
+            content["kpi.total.detail"] = "Currently {0}";
+            var builder = typeof(CmfGlobalAssistantService).GetMethod("BuildExecutiveDeckSpec", BindingFlags.NonPublic | BindingFlags.Static);
+            var built = (CmfExecutiveDeckSpec)builder.Invoke(null, new object[] {
+                "Fixture query", "Fixture platform", string.Empty,
+                new List<CmfPlatformMetricsSnapshot> { new CmfPlatformMetricsSnapshot { PlatformLabel = "Fixture platform", TotalCount = 23, OpenCount = 12 } },
+                new List<CmfComponentMetricsSnapshot>(), new List<string[]>(), null, null, content
+            });
+            Check(built.Kpis[0].Label == "Template count" && built.Kpis[0].Value == "23" && built.Kpis[0].Subtext == "Currently 12", "Data builder ignored template wording or changed actual metric values.");
+            Check(string.IsNullOrEmpty(built.ExecutiveTakeaway), "Missing AI findings were replaced with canned executive commentary.");
+            Check(activeBytes.SequenceEqual(File.ReadAllBytes(active)), "Wording test modified the active template.");
+        } finally {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    public static void CheckExecutivePptxCover(string workspaceRoot)
+    {
+        string templatePath = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        byte[] sourceBytes = File.ReadAllBytes(templatePath);
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-cover-test-" + Guid.NewGuid().ToString("N"));
+        try {
+            foreach (string platform in new[] { "NVL-H", "NVL-H vs NVL-S" }) {
+                foreach (var sample in new[] {
+                    new { Date = new DateTime(2026, 12, 2), Workweek = "WW49.3" },
+                    new { Date = new DateTime(2026, 1, 1), Workweek = "WW01.4" },
+                    new { Date = new DateTime(2026, 1, 4), Workweek = "WW01.7" },
+                    new { Date = new DateTime(2026, 1, 5), Workweek = "WW02.1" }
+                }) {
+                    var spec = new CmfExecutiveDeckSpec {
+                        Title = "Legacy report title", Subtitle = "Legacy report subtitle", ScopeSummary = platform,
+                        CoverPlatform = platform, GeneratedAt = sample.Date, SelectedContent = new List<string> { "kpis" }
+                    };
+                    string path = CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "cover", templatePath);
+                    using (PresentationDocument template = PresentationDocument.Open(templatePath, false))
+                    using (PresentationDocument deck = PresentationDocument.Open(path, false)) {
+                        Check(!new OpenXmlValidator().Validate(deck).Any(), "Platform/workweek cover is not valid Open XML.");
+                        SlidePart cover = (SlidePart)deck.PresentationPart.GetPartById(deck.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>().First().RelationshipId);
+                        P.Shape title = cover.Slide.Descendants<P.Shape>().Single(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "CmfPulseTitle");
+                        List<A.Paragraph> lines = title.TextBody.Elements<A.Paragraph>().Where(paragraph => !string.IsNullOrWhiteSpace(paragraph.InnerText)).ToList();
+                        Check(lines.Count == 2 && lines[0].InnerText == platform + " CMFs" && lines[1].InnerText == sample.Workweek, "Cover must show the exact platform and WWweek.workday on separate lines.");
+                        Check(lines.All(paragraph => paragraph.ParagraphProperties.Alignment.Value == A.TextAlignmentTypeValues.Center), "Both cover title lines must be centered.");
+                        Check(lines[0].Descendants<A.RunProperties>().All(properties => properties.FontSize.Value == 7200), "Platform cover heading must use the increased 72-point font.");
+                        P.Shape name = cover.Slide.Descendants<P.Shape>().Single(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "CmfPulseSubtitle");
+                        Check(name.InnerText == "[Your Name]", "Cover name must remain an editable downloader-name placeholder.");
+                        Check(name.TextBody.Descendants<A.RunProperties>().Any(properties => properties.Descendants<A.SchemeColor>().Any(color => color.Val.Value == A.SchemeColorValues.Accent3)), "Downloader-name placeholder lost the template's orange accent.");
+                        SlidePart prototype = (SlidePart)template.PresentationPart.GetPartById(template.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>().First().RelationshipId);
+                        P.Shape originalTitle = prototype.Slide.Descendants<P.Shape>().Single(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "CmfPulseTitle");
+                        A.RunProperties originalTitleProperties = originalTitle.TextBody.Elements<A.Paragraph>().First(paragraph => paragraph.Descendants<A.Text>().Any()).Descendants<A.RunProperties>().FirstOrDefault();
+                        int weekFontSize = originalTitleProperties == null || originalTitleProperties.FontSize == null ? 5400 : Math.Min(5400, originalTitleProperties.FontSize.Value);
+                        Check(lines[1].Descendants<A.RunProperties>().All(properties => properties.FontSize.Value == weekFontSize), "Increasing the platform heading changed the workweek font size.");
+                        P.Shape originalName = prototype.Slide.Descendants<P.Shape>().Single(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "CmfPulseSubtitle");
+                        Check(name.ShapeProperties.OuterXml == originalName.ShapeProperties.OuterXml, "Downloader-name placeholder moved or changed its template styling.");
+                        Check(!cover.Slide.InnerText.Contains("Legacy report"), "Legacy title or subtitle leaked onto the platform cover.");
+                    }
+                }
+            }
+            Check(sourceBytes.SequenceEqual(File.ReadAllBytes(templatePath)), "Cover generation changed the reusable template.");
+        } finally {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    public static void CheckExecutivePptxTemplate(string workspaceRoot)
+    {
+        string templatePath = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        byte[] templateBytes = File.ReadAllBytes(templatePath);
+        string outputDirectory = Path.Combine(workspaceRoot, "App_Data", "pptx-test-" + Guid.NewGuid().ToString("N"));
+        var spec = new CmfExecutiveDeckSpec {
+            Title = "CMF template regression report", Subtitle = "Generated verification report", ScopeSummary = "NVL H vs NVL S",
+            ExecutiveTakeaway = "Current report content, not source presentation content.",
+            Kpis = new List<CmfExecutiveKpiItem>(), ExecutiveBullets = new List<string>(), HighlightBoxes = new List<string>(),
+            ChartItems = new List<CmfExecutiveChartSeriesItem>(), ComponentChartItems = new List<CmfExecutiveChartSeriesItem>(),
+            ComparisonTableHeaders = new List<string> { "Platform", "Total", "Pending", "CMF OK", "Incomplete", "Duplicates" },
+            ComparisonTableRows = new List<string[]>(),
+            TopIssuesTableHeaders = new List<string> { "Platform", "ID", "Component", "Request", "Status", "Title" },
+            TopIssuesTableRows = new List<string[]>()
+        };
+        for (int index = 0; index < 5; index++) {
+            spec.Kpis.Add(new CmfExecutiveKpiItem { Label = "Metric " + index, Value = (index + 10).ToString(), Subtext = "Selected scope" });
+            spec.ExecutiveBullets.Add("Finding " + index + ": a source-backed finding remains editable in the template.");
+            spec.ComponentChartItems.Add(new CmfExecutiveChartSeriesItem { Category = "Component " + index, PrimaryValue = 2, SecondaryValue = 10, TertiaryValue = 1 });
+        }
+        for (int index = 0; index < 6; index++) {
+            spec.ChartItems.Add(new CmfExecutiveChartSeriesItem { Category = "Group " + index, PrimaryValue = 3, SecondaryValue = 20, TertiaryValue = 2 });
+            spec.TopIssuesTableRows.Add(new[] { "NVL H", "14000000" + index, "Component", "CMF OK", "Open", "Current generated sighting " + index + ": a longer customer issue title that must wrap across lines" });
+        }
+        for (int index = 0; index < 10; index++) spec.ComparisonTableRows.Add(new[] { "Group " + index, "25", "3", "20", "0", "2" });
+        spec.HighlightBoxes.AddRange(new[] { "Platform highlight", "Component signal", "Recommended focus" });
+        try {
+            string path = CmfExecutivePptxService.GenerateExecutiveDeck(spec, outputDirectory, "template-regression", templatePath);
+            using (PresentationDocument template = PresentationDocument.Open(templatePath, false))
+            using (PresentationDocument deck = PresentationDocument.Open(path, false)) {
+                var validator = new OpenXmlValidator();
+                Check(!validator.Validate(template).Any(), "Extracted template is not valid Open XML.");
+                Check(!validator.Validate(deck).Any(), "Generated deck is not valid Open XML.");
+                var templateIds = template.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>().ToList();
+                var ids = deck.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>().ToList();
+                Check(templateIds.Count == 2 && ids.Count == CmfExecutivePptxService.SlideCount && ids.Count == 5, "Expected one branded cover and four report content slides.");
+                Check(deck.PresentationPart.Presentation.SlideSize.OuterXml == template.PresentationPart.Presentation.SlideSize.OuterXml, "Template slide dimensions changed.");
+                Check(deck.PresentationPart.SlideMasterParts.Count() == template.PresentationPart.SlideMasterParts.Count(), "Generated report duplicated or replaced the template master.");
+                int tableCount = 0;
+                for (int index = 0; index < ids.Count; index++) {
+                    SlidePart slide = (SlidePart)deck.PresentationPart.GetPartById(ids[index].RelationshipId);
+                    SlidePart prototype = (SlidePart)template.PresentationPart.GetPartById(templateIds[index == 0 ? 0 : 1].RelationshipId);
+                    P.SlideLayout expectedLayout = (P.SlideLayout)prototype.SlideLayoutPart.SlideLayout.CloneNode(true);
+                    Check(slide.SlideLayoutPart.SlideLayout.OuterXml == expectedLayout.OuterXml, "Original cover/content layout or footer text changed.");
+                    Check(slide.SlideLayoutPart.SlideMasterPart.SlideMaster.OuterXml == prototype.SlideLayoutPart.SlideMasterPart.SlideMaster.OuterXml, "Generation changed the source master or its literal footer content.");
+                    Check(slide.NotesSlidePart == null && !slide.ImageParts.Any(), "Source report notes or screenshot images leaked into the generated deck.");
+                    string text = string.Join(" ", slide.Slide.Descendants<A.Text>().Select(item => item.Text).ToArray());
+                    Check(!text.Contains("{{") && !text.Contains("WW45") && !text.Contains("Vaibhav") && !text.Contains("NVL-S CMF Summary"), "Source content or template tokens leaked into report.");
+                    var shapeIds = slide.Slide.Descendants<P.NonVisualDrawingProperties>().Select(item => item.Id.Value).ToList();
+                    Check(shapeIds.Count == shapeIds.Distinct().Count(), "Duplicate shape IDs can require PowerPoint repair.");
+                    if (index == 0) {
+                        Check(text.Contains(spec.Title) && text.Contains(spec.Subtitle), "Cover does not use requested report title and subtitle.");
+                        Check(!slide.Slide.Descendants<P.GroupShape>().Any(), "Report content was overlaid on the branded cover.");
+                        P.Shape subtitle = slide.Slide.Descendants<P.Shape>().Single(item => item.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "CmfPulseSubtitle");
+                        Check(subtitle.TextBody.Descendants<A.RunProperties>().Any(item => item.Descendants<A.SchemeColor>().Any(color => color.Val.Value == A.SchemeColorValues.Accent3)), "Cover subtitle lost the source template's accent color.");
+                    } else {
+                        P.GroupShape group = slide.Slide.Descendants<P.GroupShape>().Single();
+                        A.TransformGroup transform = group.GroupShapeProperties.GetFirstChild<A.TransformGroup>();
+                        Check(transform.Offset.Y.Value + transform.Extents.Cy.Value <= 6060000L, "Report content overlaps the template footer.");
+                        P.Shape footer = slide.Slide.Descendants<P.Shape>().Concat(slide.SlideLayoutPart.SlideLayout.Descendants<P.Shape>())
+                            .Concat(slide.SlideLayoutPart.SlideMasterPart.SlideMaster.Descendants<P.Shape>()).Single(shape => shape.TextBody != null && shape.TextBody.InnerText == "Department or Event Name");
+                        Check(footer.InnerText == "Department or Event Name", "Content slide footer must use the editable department/event placeholder instead of portal branding or scope.");
+                        List<P.Shape> inheritedFooters = prototype.SlideLayoutPart.SlideMasterPart.SlideMaster.Descendants<P.Shape>()
+                            .Concat(prototype.SlideLayoutPart.SlideLayout.Descendants<P.Shape>()).Where(shape => shape.TextBody != null &&
+                                (shape.TextBody.InnerText.Trim() == "Ask CMF Pulse" || shape.TextBody.InnerText.Trim() == "Department or Event Name")).ToList();
+                        P.Shape originalFooter = inheritedFooters.FirstOrDefault()
+                            ?? prototype.Slide.Descendants<P.Shape>().Single(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "CmfPulseFooter");
+                        Check(footer.ShapeProperties.OuterXml == originalFooter.ShapeProperties.OuterXml, "Department/event placeholder changed the footer position or shape styling.");
+                        Check(!slide.SlideLayoutPart.SlideMasterPart.SlideMaster.Descendants<A.Text>().Any(item => item.Text == "Ask CMF Pulse"), "Legacy portal branding remains in the master footer.");
+                        Check(!slide.Slide.Descendants<P.Shape>().Any(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "CmfPulseFooter"), "A duplicate slide footer was added above the inherited footer.");
+                        if (inheritedFooters.Count > 0) Check(footer.ShapeProperties.Transform2D.Offset.Y.Value > deck.PresentationPart.Presentation.SlideSize.Cy.Value * 9 / 10, "Department/event placeholder must stay in the bottom footer band.");
+                        foreach (P.Shape shape in group.Descendants<P.Shape>()) {
+                            A.Transform2D bounds = shape.ShapeProperties.Transform2D;
+                            Check(bounds.Offset.X.Value >= 0 && bounds.Offset.X.Value + bounds.Extents.Cx.Value <= 12192000L, "Report shape extends beyond slide width.");
+                            Check(bounds.Offset.Y.Value + bounds.Extents.Cy.Value <= 6370000L, "Report shape extends into footer area.");
+                        }
+                        foreach (P.GraphicFrame frame in group.Descendants<P.GraphicFrame>()) {
+                            A.Table table = frame.Descendants<A.Table>().Single();
+                            Check(table.TableGrid.Elements<A.GridColumn>().Sum(column => column.Width.Value) == frame.Transform.Extents.Cx.Value, "Table columns exceed their frame width.");
+                            Check(table.Elements<A.TableRow>().Sum(row => row.Height.Value) <= frame.Transform.Extents.Cy.Value * 4400000L / 5150000L, "Table rows exceed their rendered frame height.");
+                            if (frame.NonVisualGraphicFrameProperties.NonVisualDrawingProperties.Name == "TopSightingsTable")
+                                Check(frame.Transform.Offset.Y.Value <= 3400000L && frame.Transform.Extents.Cy.Value >= 2850000L, "Sightings table lacks space for wrapped customer issue titles.");
+                        }
+                    }
+                    tableCount += slide.Slide.Descendants<A.Table>().Count();
+                }
+                Check(tableCount == 2, "Editable comparison and sighting tables were lost.");
+                string allText = string.Join(" ", deck.PresentationPart.SlideParts.SelectMany(part => part.Slide.Descendants<A.Text>()).Select(item => item.Text).ToArray());
+                foreach (string marker in new[] { "METRIC 4", "Finding 4", "Recommended focus", "Group 9", "Current generated sighting 5" })
+                    Check(allText.Contains(marker), "Generated report section was dropped: " + marker);
+            }
+            Check(templateBytes.SequenceEqual(File.ReadAllBytes(templatePath)), "Generation modified the reusable template.");
+            bool missingRejected = false;
+            try { CmfExecutivePptxService.GenerateExecutiveDeck(spec, outputDirectory, "missing-template", Path.Combine(outputDirectory, "missing.pptx")); }
+            catch (FileNotFoundException) { missingRejected = true; }
+            Check(missingRejected, "Missing branded template silently fell back to the old layout.");
+        } finally {
+            if (Directory.Exists(outputDirectory)) Directory.Delete(outputDirectory, true);
+        }
+    }
+
+    public static void CheckExecutivePptxTemplateSwap(string workspaceRoot)
+    {
+        string activeTemplate = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        byte[] activeBytes = File.ReadAllBytes(activeTemplate);
+        string root = Path.Combine(workspaceRoot, "App_Data", "pptx-swap-test-" + Guid.NewGuid().ToString("N"));
+        string directory = Path.Combine(root, "templates");
+        string output = Path.Combine(root, "reports");
+        Directory.CreateDirectory(directory);
+        string replacement = Path.Combine(directory, "different-brand-and-filename.pptx");
+        try {
+            File.Copy(activeTemplate, replacement);
+            using (PresentationDocument template = PresentationDocument.Open(replacement, true)) {
+                PresentationPart part = template.PresentationPart;
+                part.Presentation.SlideSize.Cx = 9144000;
+                part.Presentation.SlideSize.Cy = 6858000;
+                part.Presentation.SlideSize.Type = P.SlideSizeValues.Screen4x3;
+                var ids = part.Presentation.SlideIdList.Elements<P.SlideId>().ToList();
+                SlidePart cover = (SlidePart)part.GetPartById(ids[0].RelationshipId);
+                SlidePart content = (SlidePart)part.GetPartById(ids[1].RelationshipId);
+                foreach (SlidePart slide in new[] { cover, content }) {
+                    bool isCover = slide == cover;
+                    foreach (P.Shape shape in slide.Slide.Descendants<P.Shape>().ToList()) {
+                        string originalName = shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name;
+                        shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name = "Unrelated template shape " + shape.NonVisualShapeProperties.NonVisualDrawingProperties.Id;
+                        foreach (A.Text text in shape.Descendants<A.Text>()) text.Text = "REPLACEMENT SAMPLE CONTENT";
+                        P.ApplicationNonVisualDrawingProperties properties = shape.NonVisualShapeProperties.ApplicationNonVisualDrawingProperties;
+                        properties.RemoveAllChildren<P.PlaceholderShape>();
+                        if (originalName == "CmfPulseTitle") {
+                            properties.Append(new P.PlaceholderShape { Type = P.PlaceholderValues.Title });
+                            shape.ShapeProperties.Transform2D = new A.Transform2D(new A.Offset { X = 450000, Y = isCover ? 2000000 : 350000 }, new A.Extents { Cx = 8244000, Cy = 800000 });
+                        } else if (isCover) {
+                            properties.Append(new P.PlaceholderShape { Type = P.PlaceholderValues.SubTitle, Index = 1U });
+                            shape.ShapeProperties.Transform2D = new A.Transform2D(new A.Offset { X = 450000, Y = 4000000 }, new A.Extents { Cx = 8244000, Cy = 1100000 });
+                        } else shape.Remove();
+                    }
+                    if (!isCover) {
+                        P.Shape body = (P.Shape)slide.Slide.Descendants<P.Shape>().First().CloneNode(true);
+                        body.NonVisualShapeProperties.NonVisualDrawingProperties.Id = 99U;
+                        body.NonVisualShapeProperties.NonVisualDrawingProperties.Name = "Standard content placeholder";
+                        body.NonVisualShapeProperties.ApplicationNonVisualDrawingProperties.RemoveAllChildren<P.PlaceholderShape>();
+                        body.NonVisualShapeProperties.ApplicationNonVisualDrawingProperties.Append(new P.PlaceholderShape { Type = P.PlaceholderValues.Body, Index = 2U });
+                        body.ShapeProperties.Transform2D = new A.Transform2D(new A.Offset { X = 450000, Y = 1500000 }, new A.Extents { Cx = 8244000, Cy = 4200000 });
+                        slide.Slide.CommonSlideData.ShapeTree.Append(body);
+                        ImagePart image = slide.AddImagePart(ImagePartType.Png);
+                        using (var stream = new MemoryStream(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))) image.FeedData(stream);
+                        slide.Slide.CommonSlideData.ShapeTree.Append(new P.Picture(
+                            new P.NonVisualPictureProperties(new P.NonVisualDrawingProperties { Id = 100U, Name = "Replacement brand logo" }, new P.NonVisualPictureDrawingProperties(), new P.ApplicationNonVisualDrawingProperties()),
+                            new P.BlipFill(new A.Blip { Embed = slide.GetIdOfPart(image) }, new A.Stretch(new A.FillRectangle())),
+                            new P.ShapeProperties(new A.Transform2D(new A.Offset { X = 8200000, Y = 6000000 }, new A.Extents { Cx = 250000, Cy = 250000 }), new A.PresetGeometry(new A.AdjustValueList()) { Preset = A.ShapeTypeValues.Rectangle })));
+                    }
+                    slide.Slide.Save();
+                }
+                SlidePart extra = part.AddNewPart<SlidePart>();
+                extra.Slide = (P.Slide)cover.Slide.CloneNode(true);
+                foreach (A.Text text in extra.Slide.Descendants<A.Text>()) text.Text = "UNUSED EXTRA SOURCE SLIDE";
+                extra.AddPart(cover.SlideLayoutPart);
+                extra.Slide.Save();
+                part.Presentation.SlideIdList.Append(new P.SlideId { Id = 258U, RelationshipId = part.GetIdOfPart(extra) });
+                part.Presentation.Save();
+            }
+            using (PresentationDocument template = PresentationDocument.Open(replacement, false))
+                Check(!new OpenXmlValidator().Validate(template).Any(), "Replacement fixture is not valid Open XML.");
+            File.WriteAllBytes(Path.Combine(directory, "~$office-lock.pptx"), new byte[0]);
+            Check(CmfExecutivePptxService.ResolveTemplatePath(directory) == replacement, "Replacement filename or Office lock file broke discovery.");
+            string duplicate = Path.Combine(directory, "ambiguous.pptx");
+            File.Copy(replacement, duplicate);
+            bool ambiguousRejected = false;
+            try { CmfExecutivePptxService.ResolveTemplatePath(directory); } catch (InvalidDataException) { ambiguousRejected = true; }
+            File.Delete(duplicate);
+            Check(ambiguousRejected, "Multiple active templates were selected nondeterministically.");
+            bool emptyRejected = false;
+            try { CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(root, "empty")); } catch (FileNotFoundException) { emptyRejected = true; }
+            Check(emptyRejected, "Missing dedicated template folder was silently ignored.");
+            byte[] replacementBytes = File.ReadAllBytes(replacement);
+            var spec = new CmfExecutiveDeckSpec { Title = "First replacement report", Subtitle = "Current report subtitle", ScopeSummary = "Replacement scope" };
+            string first = CmfExecutivePptxService.GenerateExecutiveDeck(spec, output, "swap", CmfExecutivePptxService.ResolveTemplatePath(directory));
+            using (PresentationDocument deck = PresentationDocument.Open(first, false)) {
+                Check(!new OpenXmlValidator().Validate(deck).Any(), "Replacement deck has broken package relationships or invalid XML.");
+                Check(deck.PresentationPart.Presentation.SlideSize.Cx == 9144000, "Replacement aspect ratio was ignored.");
+                var ids = deck.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>().ToList();
+                Check(ids.Count == 5 && deck.PresentationPart.SlideParts.Count() == 5, "Extra source slides leaked into the generated deck.");
+                for (int index = 0; index < ids.Count; index++) {
+                    SlidePart slide = (SlidePart)deck.PresentationPart.GetPartById(ids[index].RelationshipId);
+                    string text = string.Join(" ", slide.Slide.Descendants<A.Text>().Select(item => item.Text).ToArray());
+                    Check(!text.Contains("REPLACEMENT SAMPLE") && !text.Contains("UNUSED EXTRA") && !text.Contains("{{"), "Source content leaked from replacement template.");
+                    if (index == 0) Check(text.Contains(spec.Title) && text.Contains(spec.Subtitle), "Standard cover placeholders were not populated.");
+                    else {
+                        P.GroupShape group = slide.Slide.Elements<P.CommonSlideData>().Single().ShapeTree.Elements<P.GroupShape>().Single();
+                        A.TransformGroup transform = group.GroupShapeProperties.GetFirstChild<A.TransformGroup>();
+                        Check(transform.Offset.X == 450000 && transform.Offset.Y == 1500000 && transform.Extents.Cx == 8244000 && transform.Extents.Cy == 4200000, "Report ignored replacement body placeholder bounds.");
+                        foreach (P.GraphicFrame frame in group.Descendants<P.GraphicFrame>()) {
+                            long expectedWidth = frame.Transform.Extents.Cx.Value * transform.Extents.Cx.Value / transform.ChildExtents.Cx.Value;
+                            var columns = frame.Descendants<A.GridColumn>().ToList();
+                            long actualWidth = columns.Sum(column => column.Width.Value);
+                            Check(actualWidth <= expectedWidth && actualWidth >= expectedWidth - columns.Count, "Replacement table columns do not fit their rendered width.");
+                        }
+                        Check(slide.ImageParts.Count() == 1 && slide.Slide.Descendants<P.Picture>().Count() == 1, "Replacement artwork was lost on a cloned content slide.");
+                        Check(!slide.Slide.Descendants<P.Shape>().Any(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "CmfPulseFooter"), "Replacement template received an unnecessary slide footer.");
+                    }
+                }
+            }
+            Check(replacementBytes.SequenceEqual(File.ReadAllBytes(replacement)), "Generation rewrote the replacement template.");
+            using (PresentationDocument template = PresentationDocument.Open(replacement, true)) {
+                SlidePart cover = (SlidePart)template.PresentationPart.GetPartById(template.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>().First().RelationshipId);
+                cover.Slide.CommonSlideData.Background = new P.Background(new P.BackgroundProperties(new A.SolidFill(new A.RgbColorModelHex { Val = "176A61" }), new A.EffectList()));
+                cover.Slide.Save();
+            }
+            spec.Title = "Second replacement report";
+            string second = CmfExecutivePptxService.GenerateExecutiveDeck(spec, output, "swap", CmfExecutivePptxService.ResolveTemplatePath(directory));
+            using (PresentationDocument deck = PresentationDocument.Open(second, false)) {
+                SlidePart cover = (SlidePart)deck.PresentationPart.GetPartById(deck.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>().First().RelationshipId);
+                Check(cover.Slide.InnerText.Contains(spec.Title) && !cover.Slide.InnerText.Contains("First replacement report"), "A previous report title was reused after swap.");
+                Check(cover.Slide.CommonSlideData.Background.Descendants<A.RgbColorModelHex>().Single().Val == "176A61", "Replacement file changes required an application restart.");
+            }
+            Check(activeBytes.SequenceEqual(File.ReadAllBytes(activeTemplate)), "Swap regression changed the deployed template.");
+        } finally {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    public static void CheckExecutivePptxContentSelection(string workspaceRoot)
+    {
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-content-test-" + Guid.NewGuid().ToString("N"));
+        string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        var keys = new[] { "kpis", "highlights", "platform_comparison", "component_breakdown", "top_sightings", "design_freeze", "oem_readiness", "turnaround_time", "owner_backlog", "pending_triage" };
+        try {
+            foreach (string key in keys) {
+                var spec = new CmfExecutiveDeckSpec {
+                    Title = "Selected content test", ScopeSummary = "Fixture scope", SelectedContent = new List<string> { key },
+                    Kpis = new List<CmfExecutiveKpiItem> { new CmfExecutiveKpiItem { Label = "KPI_ONLY", Value = "7" } },
+                    ExecutiveTakeaway = "HIGHLIGHTS_ONLY", ExecutiveBullets = new List<string> { "HIGHLIGHTS_ONLY" },
+                    ChartTitle = "PLATFORM_ONLY", ChartItems = new List<CmfExecutiveChartSeriesItem>(),
+                    ComponentChartItems = new List<CmfExecutiveChartSeriesItem> { new CmfExecutiveChartSeriesItem { Category = "COMPONENT_ONLY", PrimaryValue = 2 } },
+                    TopIssuesTableHeaders = new List<string> { "Issue" }, TopIssuesTableRows = new List<string[]> { new[] { "SIGHTING_ONLY" } },
+                    DataSections = keys.Skip(5).Select(item => new CmfExecutiveDataSection { ContentKey = item, Title = item, Headers = new List<string> { "Value" }, Rows = new List<string[]> { new[] { "DATA_" + item } } }).ToList()
+                };
+                string path = CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "selected", template);
+                using (PresentationDocument deck = PresentationDocument.Open(path, false)) {
+                    Check(deck.PresentationPart.Presentation.SlideIdList.ChildElements.Count == (keys.Take(5).Contains(key) ? 2 : 3), "Selected section did not produce the expected cover, optional table title, and content.");
+                    Check(!new OpenXmlValidator(DocumentFormat.OpenXml.FileFormatVersions.Office2013).Validate(deck).Any(), "Selected-content report has invalid Open XML.");
+                    string text = string.Join(" ", deck.PresentationPart.SlideParts.Select(part => part.Slide.InnerText));
+                    string[] markers = { "KPI_ONLY", "HIGHLIGHTS_ONLY", "PLATFORM_ONLY", "COMPONENT_ONLY", "SIGHTING_ONLY" };
+                    for (int index = 0; index < markers.Length; index++) Check(text.Contains(markers[index]) == (keys[index] == key), "Unchecked content leaked into the exported report: " + markers[index]);
+                    foreach (string dataKey in keys.Skip(5)) Check(text.Contains("DATA_" + dataKey) == (dataKey == key), "Data section selection was not respected: " + dataKey);
+                }
+                spec.SelectedContent = keys.ToList();
+                using (PresentationDocument all = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "all", template), false))
+                    Check(all.PresentationPart.Presentation.SlideIdList.ChildElements.Count == keys.Length + keys.Skip(5).Count() + 1, "Combined checkbox choices did not produce every selected section and table title.");
+            }
+            foreach (List<string> invalid in new[] { new List<string>(), new List<string> { "unknown" } }) {
+                bool rejected = false;
+                try { CmfExecutivePptxService.NormalizeContentSelection(invalid); } catch (ArgumentException) { rejected = true; }
+                Check(rejected, "Invalid or empty content selection was accepted.");
+            }
+        } finally {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    public static void CheckPulseContentSectionMapping()
+    {
+        var platforms = new List<CmfPlatformMetricsSnapshot> { new CmfPlatformMetricsSnapshot { PlatformLabel = "Fixture platform", DispTptDays = 3, ResolveTptDays = 17, CritTptDays = 29 } };
+        var context = new CmfPortalMultiTabContext();
+        context.TopDesigns.Add(new CmfPortalDimensionItem { Name = "Fixture design", ExtraInfo = "WW09 2027", OpenCount = 4 });
+        context.TopCustomersOem.Add(new CmfPortalDimensionItem { Name = "Fixture OEM", OpenCount = 5 });
+        context.TopOwners.Add(new CmfPortalDimensionItem { Name = "Fixture owner", PendingAskCount = 6 });
+        var pending = new List<CmfPendingIssueRecord> { new CmfPendingIssueRecord { SightingId = "123456789", Title = "Fixture pending", DateCmfAsk = "2026-12-01", Owner = "Fixture owner" } };
+        var selected = new List<string> { "design_freeze", "oem_readiness", "turnaround_time", "owner_backlog", "pending_triage" };
+        var method = typeof(CmfGlobalAssistantService).GetMethod("BuildSelectedContentSections", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        var sections = (List<CmfExecutiveDataSection>)method.Invoke(null, new object[] { selected, platforms, context, pending, new CmfPptxContent() });
+        Check(sections.Count == 5, "Selected preset contents were not all mapped.");
+        Check(sections.Single(item => item.ContentKey == "design_freeze").Rows[0][1] == "WW09 2027", "Freeze value was inferred or changed.");
+        Check(sections.Single(item => item.ContentKey == "oem_readiness").Rows[0][2] == "5", "OEM open risk value changed.");
+        Check(sections.Single(item => item.ContentKey == "owner_backlog").Rows[0][3] == "6", "Owner pending backlog value changed.");
+        Check(sections.Single(item => item.ContentKey == "turnaround_time").Rows[0].SequenceEqual(new[] { "Fixture platform", "3", "17", "29" }), "TPT values or definitions were mixed.");
+        Check(sections.Single(item => item.ContentKey == "pending_triage").Rows[0][1] == "123456789", "Pending triage lost the actual sighting identity.");
+        var empty = (List<CmfExecutiveDataSection>)method.Invoke(null, new object[] { new List<string> { "design_freeze" }, platforms, new CmfPortalMultiTabContext(), pending, new CmfPptxContent() });
+        Check(empty.Count == 1 && empty[0].Rows.Count == 0, "Empty selected content fell back to a different section.");
+        var rejected = CmfGlobalAssistantService.ProcessQuery("Create a PPT", "", "Dashboard", null, null, null, new List<string>());
+        Check(!rejected.Success && rejected.Message.Contains("Select at least one"), "Empty selections were not rejected before database/model work.");
+    }
+
+    public static void CheckPulseUnsupportedPptRequests()
+    {
+        const string expectedWarning = "Unsupported request. Enter platform names, select tables using the checkboxes, and generate a PowerPoint report.";
+        string[] names = { "NVL-H", "NVL-Hx", "PTL", "NovaLake", "PantherLake" };
+        foreach (string prompt in new[] { "NVL-H", "NVL-H vs NVL-Hx", "Generate PPT for PTL", "Compare NovaLake vs PantherLake", "Create a PowerPoint presentation for this request: NVL-H", "Generate a CMF report for the current platform using the selected content sections.", "Make slides for the checked tables on the active platform", "all platforms", "Create a PPT for them" })
+            Check(CmfGlobalAssistantService.GetPortalPptRequestError(prompt, names) == string.Empty, "Supported PPT platform request was rejected: " + prompt);
+        foreach (string prompt in new[] {
+            "make ppt of current platform, for every table whenever any of the row contains graphics or related word as a value in a row, remove all other rows which doesn't have graphics or the related word",
+            "NVL-H graphics only", "Keep only audio rows", "Export fields Title and Status", "Recalculate totals for NVL-H", "Sort by owner", "Group by customer", "Use red fonts", "Change the layout", "Add a chart", "Include recommendations", "Update the existing deck", "Generate a report for yesterday" })
+        {
+            string error = CmfGlobalAssistantService.GetPortalPptRequestError(prompt, names);
+            Check(error == expectedWarning, "Unsupported PPT instructions did not return the supported-capabilities warning: " + prompt);
+            bool providerCalled = false;
+            var result = CmfGlobalAssistantService.ProcessQuery(prompt, "", "Dashboard", null, null, null, new List<string> { "component_summary" },
+                (tables, keys, content) => { providerCalled = true; throw new InvalidOperationException("Unsupported requests must not load export data."); });
+            Check(!result.Success && result.UnsupportedRequest && result.Message == expectedWarning && !result.HasPptx && !providerCalled, "Unsupported PPT request reached report generation or returned different guidance.");
+        }
+        foreach (string prompt in new[] { "NVL-H 5 slides", "NVL-H pending only", "NVL-H for Dell", "Write a poem", "NVL-UNKNOWN" })
+            Check(CmfGlobalAssistantService.GetPortalPptRequestError(prompt, names) == expectedWarning, "Unrecognized instructions did not return the supported-capabilities warning: " + prompt);
+        Check(CmfGlobalAssistantService.GetPortalPptRequestError(new string('x', 2001), names) == expectedWarning, "Long PPT instructions did not return the supported-capabilities warning.");
+    }
+
+    public static void CheckExecutivePptxTemplateUpload(string workspaceRoot)
+    {
+        string active = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-upload-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try {
+            string blankTemplate = Path.Combine(directory, "blank-template.pptx");
+            File.Copy(active, blankTemplate);
+            P.Shape contentPrototype;
+            using (PresentationDocument document = PresentationDocument.Open(blankTemplate, true)) {
+                contentPrototype = (P.Shape)document.PresentationPart.SlideParts.SelectMany(slide => slide.Slide.Descendants<P.Shape>()).First().CloneNode(true);
+                foreach (SlidePart slide in document.PresentationPart.SlideParts) {
+                    foreach (var element in slide.Slide.CommonSlideData.ShapeTree.ChildElements.Where(element =>
+                        !(element is P.NonVisualGroupShapeProperties) && !(element is P.GroupShapeProperties)).ToList()) element.Remove();
+                    slide.Slide.Save();
+                }
+            }
+            string installedDirectory = Path.Combine(directory, "installed");
+            CmfPulseTemplateUploadResult installed = CmfExecutivePptxService.InstallTemplateFromPath(blankTemplate, installedDirectory);
+            Check(installed.Success, "Valid two-slide template was not installed: " + string.Join(" ", installed.Errors.ToArray()));
+            string installedPath = CmfExecutivePptxService.ResolveTemplatePath(installedDirectory);
+            string originalName = CmfExecutivePptxService.ReadTemplateContent(installedPath)["cover.name"];
+            string plainTemplate = Path.Combine(directory, "plain-template.pptx");
+            File.Copy(blankTemplate, plainTemplate);
+            using (PresentationDocument plain = PresentationDocument.Open(plainTemplate, true))
+                foreach (CustomXmlPart part in plain.PresentationPart.CustomXmlParts.ToList()) plain.PresentationPart.DeletePart(part);
+            byte[] plainBytes = File.ReadAllBytes(plainTemplate);
+            CmfPulseTemplateUploadResult inherited = CmfExecutivePptxService.InstallTemplateFromPath(plainTemplate, installedDirectory);
+            Check(inherited.Success, "A blank PowerPoint template without metadata could not inherit active-template wording: " + string.Join(" ", inherited.Errors.ToArray()));
+            Check(!string.IsNullOrWhiteSpace(originalName) && CmfExecutivePptxService.ReadTemplateContent(installedPath)["cover.name"] == originalName, "Plain-template upload lost active-template wording.");
+            Check(plainBytes.SequenceEqual(File.ReadAllBytes(plainTemplate)), "Upload added metadata to the user's source file rather than the staged installed template.");
+            byte[] installedBytes = File.ReadAllBytes(installedPath);
+            foreach (string fieldName in new[] { "cover-title", "subtitle", "content-title", "empty-title", "body-placeholder", "text-box", "blank", "blank-footer", "blank-footer-branding", "blank-cover-footer", "blank-layout-footer", "blank-master-footer", "extra-slide", "one-slide", "missing-layout", "no-content-space" }) {
+                string path = Path.Combine(directory, fieldName + ".pptx");
+                bool isolatedContent = new[] { "cover-title", "subtitle", "content-title", "empty-title", "body-placeholder", "text-box" }.Contains(fieldName);
+                File.Copy(isolatedContent ? blankTemplate : active, path);
+                string footerText = fieldName == "blank-footer-branding" ? "Ask CMF Pulse" : "Validation Engineering | Internal";
+                using (PresentationDocument document = PresentationDocument.Open(path, true)) {
+                    PresentationPart presentation = document.PresentationPart;
+                    var ids = presentation.Presentation.SlideIdList.Elements<P.SlideId>().ToList();
+                    SlidePart cover = (SlidePart)presentation.GetPartById(ids[0].RelationshipId);
+                    SlidePart content = (SlidePart)presentation.GetPartById(ids[1].RelationshipId);
+                    if (isolatedContent) {
+                        P.Shape sample = (P.Shape)contentPrototype.CloneNode(true);
+                        sample.NonVisualShapeProperties.NonVisualDrawingProperties.Name = "Unexpected report content";
+                        P.ApplicationNonVisualDrawingProperties properties = sample.NonVisualShapeProperties.ApplicationNonVisualDrawingProperties;
+                        properties.RemoveAllChildren<P.PlaceholderShape>();
+                        if (fieldName != "text-box") properties.Append(new P.PlaceholderShape { Type = fieldName == "subtitle" ? P.PlaceholderValues.SubTitle : fieldName == "body-placeholder" ? P.PlaceholderValues.Body : P.PlaceholderValues.Title });
+                        foreach (A.Text text in sample.Descendants<A.Text>()) text.Text = fieldName == "empty-title" || fieldName == "body-placeholder" ? string.Empty : "Sample report content is not allowed";
+                        (fieldName == "content-title" || fieldName == "body-placeholder" ? content : cover).Slide.CommonSlideData.ShapeTree.Append(sample);
+                    } else if (fieldName.StartsWith("blank", StringComparison.Ordinal)) {
+                        P.Shape optionalFooter = (P.Shape)cover.Slide.Descendants<P.Shape>().First().CloneNode(true);
+                        optionalFooter.NonVisualShapeProperties.NonVisualDrawingProperties.Id = 300U;
+                        optionalFooter.NonVisualShapeProperties.NonVisualDrawingProperties.Name = "Optional department footer";
+                        optionalFooter.NonVisualShapeProperties.ApplicationNonVisualDrawingProperties.RemoveAllChildren<P.PlaceholderShape>();
+                        optionalFooter.ShapeProperties.Transform2D = new A.Transform2D(new A.Offset { X = 450000, Y = presentation.Presentation.SlideSize.Cy.Value * 93L / 100 },
+                            new A.Extents { Cx = presentation.Presentation.SlideSize.Cx.Value / 3, Cy = presentation.Presentation.SlideSize.Cy.Value / 30 });
+                        optionalFooter.TextBody = new P.TextBody(new A.BodyProperties(), new A.ListStyle(), new A.Paragraph(new A.Run(
+                            new A.RunProperties(new A.SolidFill(new A.RgbColorModelHex { Val = "FFFFFF" })) { FontSize = 1000 }, new A.Text(footerText))));
+                        foreach (SlidePart slide in new[] { cover, content }) {
+                            slide.Slide.CommonSlideData.ShapeTree.RemoveAllChildren<P.Shape>();
+                            slide.Slide.CommonSlideData.ShapeTree.RemoveAllChildren<P.GraphicFrame>();
+                            slide.Slide.CommonSlideData.ShapeTree.RemoveAllChildren<P.Picture>();
+                        }
+                        foreach (SlideMasterPart master in presentation.SlideMasterParts) {
+                            foreach (P.Shape shape in master.SlideMaster.Descendants<P.Shape>().Where(shape => shape.TextBody != null).ToList()) shape.Remove();
+                            master.SlideMaster.Save();
+                            foreach (SlideLayoutPart layout in master.SlideLayoutParts) {
+                                foreach (P.Shape shape in layout.SlideLayout.Descendants<P.Shape>().Where(shape => shape.TextBody != null).ToList()) shape.Remove();
+                                layout.SlideLayout.Save();
+                            }
+                        }
+                        if (fieldName == "blank-footer" || fieldName == "blank-footer-branding" || fieldName == "blank-cover-footer") cover.Slide.CommonSlideData.ShapeTree.Append(optionalFooter.CloneNode(true));
+                        if (fieldName == "blank-footer" || fieldName == "blank-footer-branding") content.Slide.CommonSlideData.ShapeTree.Append(optionalFooter.CloneNode(true));
+                        if (fieldName == "blank-layout-footer") {
+                            content.SlideLayoutPart.SlideLayout.CommonSlideData.ShapeTree.Append(optionalFooter.CloneNode(true));
+                            content.SlideLayoutPart.SlideLayout.Save();
+                        }
+                        if (fieldName == "blank-master-footer") {
+                            content.SlideLayoutPart.SlideMasterPart.SlideMaster.CommonSlideData.ShapeTree.Append(optionalFooter.CloneNode(true));
+                            content.SlideLayoutPart.SlideMasterPart.SlideMaster.Save();
+                        }
+                    } else if (fieldName == "extra-slide") {
+                        SlidePart extra = presentation.AddNewPart<SlidePart>();
+                        extra.Slide = (P.Slide)cover.Slide.CloneNode(true);
+                        extra.AddPart(cover.SlideLayoutPart);
+                        extra.Slide.Save();
+                        presentation.Presentation.SlideIdList.Append(new P.SlideId { Id = 258U, RelationshipId = presentation.GetIdOfPart(extra) });
+                    } else if (fieldName == "one-slide") {
+                        presentation.DeletePart(ids[1].RelationshipId);
+                        ids[1].Remove();
+                    } else if (fieldName == "missing-layout") {
+                        content.DeletePart(content.SlideLayoutPart);
+                    } else if (fieldName == "no-content-space") {
+                        P.Shape footer = content.Slide.Descendants<P.Shape>().Single(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "CmfPulseFooter");
+                        footer.ShapeProperties.Transform2D.Offset.Y = 1400000;
+                    } else {
+                        SlidePart slide = fieldName == "content-title" ? content : cover;
+                        string name = fieldName == "subtitle" ? "CmfPulseSubtitle" : "CmfPulseTitle";
+                        slide.Slide.Descendants<P.Shape>().Single(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == name).Remove();
+                    }
+                    cover.Slide.Save();
+                    if (fieldName != "one-slide") content.Slide.Save();
+                    presentation.Presentation.Save();
+                }
+                if (fieldName.StartsWith("blank", StringComparison.Ordinal)) {
+                    Check(CmfExecutivePptxService.ValidateTemplateForUpload(path).Count == 0, "Upload rejected a blank/footer-only template: " + fieldName);
+                    CmfPulseTemplateUploadResult accepted = CmfExecutivePptxService.InstallTemplateFromPath(path, installedDirectory);
+                    Check(accepted.Success, "Template with optional/missing fields was not installed: " + fieldName + " " + string.Join(" ", accepted.Errors.ToArray()));
+                    installedBytes = File.ReadAllBytes(installedPath);
+                    if (fieldName.StartsWith("blank", StringComparison.Ordinal)) {
+                        string report = CmfExecutivePptxService.GenerateExecutiveDeck(new CmfExecutiveDeckSpec {
+                            CoverPlatform = "NVL-H", GeneratedAt = new DateTime(2026, 12, 2), SelectedContent = new List<string> { "kpis" }
+                        }, directory, "blank-report", path);
+                        using (PresentationDocument source = PresentationDocument.Open(path, false))
+                        using (PresentationDocument generated = PresentationDocument.Open(report, false)) {
+                            Check(!new OpenXmlValidator().Validate(generated).Any(), "Blank/footer-only template generated invalid Open XML.");
+                            var sourceIds = source.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>().ToList();
+                            var outputIds = generated.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>().ToList();
+                            Func<SlidePart, List<P.Shape>> footers = slide => slide.Slide.Descendants<P.Shape>()
+                                .Concat(slide.SlideLayoutPart.SlideLayout.Descendants<P.Shape>()).Concat(slide.SlideLayoutPart.SlideMasterPart.SlideMaster.Descendants<P.Shape>())
+                                .Where(shape => shape.TextBody != null && shape.TextBody.InnerText == footerText).ToList();
+                            for (int index = 0; index < outputIds.Count; index++) {
+                                SlidePart input = (SlidePart)source.PresentationPart.GetPartById(sourceIds[index].RelationshipId);
+                                SlidePart output = (SlidePart)generated.PresentationPart.GetPartById(outputIds[index].RelationshipId);
+                                List<P.Shape> expectedFooters = footers(input), actualFooters = footers(output);
+                                Check(expectedFooters.Count == actualFooters.Count, "Optional footer was lost or duplicated: " + fieldName);
+                                for (int footerIndex = 0; footerIndex < expectedFooters.Count; footerIndex++) {
+                                    Check(expectedFooters[footerIndex].TextBody.OuterXml == actualFooters[footerIndex].TextBody.OuterXml, "Optional footer text or formatting changed.");
+                                    Check(expectedFooters[footerIndex].ShapeProperties.OuterXml == actualFooters[footerIndex].ShapeProperties.OuterXml, "Optional footer position changed.");
+                                }
+                                Check(!output.Slide.InnerText.Contains("Department or Event Name") && !output.Slide.InnerText.Contains("{{"), "Blank template received an invented footer or unresolved field.");
+                                if (index == 0) Check(output.Slide.InnerText.Contains("NVL-H CMFs") && output.Slide.InnerText.Contains("WW49.3") && output.Slide.InnerText.Contains("[Your Name]"), "Blank cover did not receive generated title, workweek, and name placeholder.");
+                                else Check(output.Slide.Descendants<P.GroupShape>().Any(), "Blank content slide did not receive report content.");
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Check(CmfExecutivePptxService.ValidateTemplateForUpload(path).Count > 0, "Upload accepted a template with " + fieldName + ".");
+                if (isolatedContent) Check(CmfExecutivePptxService.ValidateTemplateForUpload(path).Any(error => error.Contains("must be blank")), "Non-footer content did not receive a clear blank-slide validation error: " + fieldName);
+                CmfPulseTemplateUploadResult rejected = CmfExecutivePptxService.InstallTemplateFromPath(path, installedDirectory);
+                Check(!rejected.Success && rejected.Errors.Count > 0 && rejected.Message.Contains("not changed"), "Failed upload did not report " + fieldName + ".");
+                Check(installedBytes.SequenceEqual(File.ReadAllBytes(installedPath)), "Failed upload changed the active template: " + fieldName);
+            }
+            foreach (string invalidPath in new[] { "", @"\\server\share\template.pptx", "https://example.com/template.pptx", Path.Combine(directory, "missing.pptx"), Path.Combine(directory, "wrong.txt") })
+                Check(!CmfExecutivePptxService.InstallTemplateFromPath(invalidPath, installedDirectory).Success, "Upload accepted an invalid source path.");
+            Check(Directory.GetFileSystemEntries(installedDirectory).Length == 1, "Upload staging or preflight files were left behind.");
+        } finally {
+            Directory.Delete(directory, true);
+        }
+    }
+
     public static void CheckSightingQualityClassification()
     {
         MethodInfo classify = typeof(CmfRecommendationService).GetMethod("ClassifySightingQualityField", BindingFlags.NonPublic | BindingFlags.Static);
@@ -802,7 +2044,7 @@ public static class DebugSummaryServiceTests
             "CMF_NVL_H_ALL_COMPONENTS_TABLE",
             "Dashboard",
             null);
-        Check(pulsePptxResp != null && pulsePptxResp.Success && pulsePptxResp.HasChart && pulsePptxResp.HasPptx && pulsePptxResp.SlideCount == 4, "CMF Pulse AI failed to generate 4-slide executive PPTX and chart for NVL-H vs NVL-S.");
+        Check(pulsePptxResp != null && pulsePptxResp.Success && !pulsePptxResp.HasChart && pulsePptxResp.Chart == null && string.IsNullOrEmpty(pulsePptxResp.Answer) && pulsePptxResp.HasPptx && pulsePptxResp.SlideCount == CmfExecutivePptxService.SlideCount, "CMF Pulse must return the requested executive PPTX without an extra AI answer or chart preview for NVL-H vs NVL-S.");
         Check(pulsePptxResp.ScopeLabel.Contains("NVL-H") && pulsePptxResp.ScopeLabel.Contains("NVL-S"), "CMF Pulse AI did not resolve NVL-H vs NVL-S scope: " + pulsePptxResp.ScopeLabel);
 
         CmfGlobalAssistantResponse pulseCompResp = CmfGlobalAssistantService.ProcessQuery(
@@ -946,7 +2188,7 @@ public static class DebugSummaryServiceTests
             null,
             null,
             savedTpl.TemplateId);
-        Check(tplPptResp != null && tplPptResp.Success && tplPptResp.HasPptx && tplPptResp.SlideCount == 4, "Critique failed: Custom template + 1-line prompt did not generate a 4-slide PPTX deck.");
+        Check(tplPptResp != null && tplPptResp.Success && tplPptResp.HasPptx && tplPptResp.SlideCount == CmfExecutivePptxService.SlideCount, "Critique failed: Custom report template + 1-line prompt did not generate the branded PPTX deck.");
 
         // 13. Verify Plain-English Reasoning Flow, Formula Stripping, Tag-Override Alignment & TBT S=4 Floor
         var trimMethod = typeof(CmfRecommendationService).GetMethod("TrimCrispReasoningSentence", BindingFlags.NonPublic | BindingFlags.Static);

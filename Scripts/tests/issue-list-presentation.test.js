@@ -2583,8 +2583,10 @@ test('record-type controls are hidden only for Pending summary-card popups', () 
 test('issue-count popup requests share record-type filters and ignore stale responses', async () => {
     const duplicateDefault = page.match(/includeDuplicates:\s*(sourceType[^\r\n,]+)/);
     assert.ok(duplicateDefault);
-    for (const [sourceType, expected] of [['summary', true], ['overall-heatmap', false], ['trend-week', false]]) {
-        assert.equal(vm.runInNewContext(duplicateDefault[1], { sourceType }), expected);
+    for (const [sourceType, includeDuplicates, expected] of [['summary', false, true],
+        ['overall-heatmap', false, false], ['overall-heatmap', true, true],
+        ['trend-week', false, false], ['trend-week', true, true]]) {
+        assert.equal(vm.runInNewContext(duplicateDefault[1], { sourceType, popupOptions: { includeDuplicates } }), expected);
     }
     assert.match(page, /checkbox\.checked = window\.CMF_PORTAL\.summaryIssuesPopupState\[toggle\.key\] !== false/);
     const requests = [];
@@ -2865,6 +2867,75 @@ test('Overall trend stacks week-end balances and retains weekly clustered bars a
     assert.equal(JSON.stringify(options[6].series), JSON.stringify(options[2].series));
 });
 
+test('trend unique-only selection persists across ranges and chart views and drives drilldowns', () => {
+    const definition = page.match(/        function renderHomeTrendChart\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    for (const overall of [false, true]) {
+        const prefix = overall ? 'homeOverall' : 'homeSpecific';
+        const hostId = overall ? 'homeOverallTrendChart' : 'homeTrendChart';
+        const nodes = {};
+        const node = id => nodes[id] || (nodes[id] = {
+            dataset: {}, checked: true, value: '',
+            addEventListener: function (event, handler) { this[event] = handler; }
+        });
+        node(prefix + 'TrendRange').value = '6';
+        node(prefix + 'TrendView').value = 'line';
+        const options = [];
+        const popups = [];
+        const chart = {
+            setOption: option => options.push(option), getOption: () => ({}),
+            on() {}, off() {}, resize() {}, getZr: () => ({ on() {}, off() {} }),
+            containPixel: () => true, convertFromPixel: () => 0
+        };
+        const context = vm.createContext({
+            document: { getElementById: node, body: {} },
+            window: { CMF_PORTAL: { ids: {} } }, echarts: { init: () => chart },
+            getComputedStyle: () => ({ fontFamily: 'Cambria' }), getTextById: () => '', escapeHtml: String,
+            isOverallDashboardSelection: () => overall,
+            getOverallTrendRangeWeeks: () => Number(node(prefix + 'TrendRange').value),
+            getSpecificTrendRangeWeeks: () => Number(node(prefix + 'TrendRange').value),
+            openTrendWeekIssueLinksPopup: (...args) => popups.push(args)
+        });
+        const binder = page.match(new RegExp('        function bind' + (overall ? 'Overall' : 'Specific') + 'TrendRangeSelector\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'));
+        assert.ok(binder);
+        vm.runInContext(definition[0] + '\n' + binder[0], context);
+        const snapshot = { Trend: Array.from({ length: 12 }, (_, index) => ({
+            WeekLabel: 'WW' + index, NewIssues: 2, ResolvedIssues: 1,
+            WeekEndOpenIssues: 3, WeekEndImplementedIssues: 4,
+            NewDuplicateIssues: 5, ResolvedDuplicateIssues: 2,
+            WeekEndOpenDuplicateIssues: 1, WeekEndImplementedDuplicateIssues: 6
+        })) };
+        const original = JSON.stringify(snapshot);
+        context.window.CMF_PORTAL.homeDashboardSnapshot = snapshot;
+        context[overall ? 'bindOverallTrendRangeSelector' : 'bindSpecificTrendRangeSelector']();
+        assert.match(page, new RegExp('id="' + prefix + 'TrendUniqueOnly" checked="checked"'));
+        assert.match(page, new RegExp('for="' + prefix + 'TrendUniqueOnly"[\\s\\S]*?Unique only</label>\\s*<div[^>]*>[\\s\\S]*?<select id="' + prefix + 'TrendRange"'));
+        for (const checked of [true, false, true]) {
+            node(prefix + 'TrendUniqueOnly').checked = checked;
+            node(prefix + 'TrendUniqueOnly').change();
+            for (const view of ['line', 'bar', 'line']) {
+                node(prefix + 'TrendView').value = view;
+                node(prefix + 'TrendView').change();
+                for (const range of ['12', '6']) {
+                    node(prefix + 'TrendRange').value = range;
+                    node(prefix + 'TrendRange').change();
+                    assert.equal(node(prefix + 'TrendUniqueOnly').checked, checked);
+                    const rendered = options.at(-1);
+                    assert.equal(rendered.series[0].data.length, Number(range));
+                    assert.equal(rendered.series[0].data[0].value, view === 'line' ? (checked ? 4 : 10) : (checked ? 2 : 7));
+                    assert.equal(rendered.series[1].data[0].value, view === 'line' ? (checked ? 3 : 4) : (checked ? 1 : 3));
+                    chart.__cmfTrendZrClickHandler({ offsetX: 10, offsetY: 10 });
+                    assert.equal(popups.at(-1)[3].includeDuplicates, !checked);
+                    if (view === 'bar') {
+                        chart.__cmfTrendClickHandler({ componentType: 'series', seriesName: 'Closed', dataIndex: 0 });
+                        assert.equal(popups.at(-1)[3].includeDuplicates, !checked);
+                    }
+                }
+            }
+        }
+        assert.equal(JSON.stringify(snapshot), original, 'Chart population changes must not mutate summary or AI source data.');
+    }
+});
+
 test('weekly flow leaves other weeks unaffected and blanks only the paired bar on bar hover', () => {
     const definition = page.match(/        function renderHomeTrendChart\([^)]*\) \{[\s\S]*?\r?\n        \}/);
     assert.ok(definition);
@@ -2978,11 +3049,12 @@ test('weekly flow popup defaults to the clicked series and labels Accepted witho
         assert.equal(options.showClosed, name !== 'Open');
         assert.equal(options.weekOffset, 0);
     }
-    context.openTrendWeekIssueLinksPopup('Open and Implemented', "WW'47", 1, { showOpen: false, showClosed: true });
+    context.openTrendWeekIssueLinksPopup('Open and Implemented', "WW'47", 1, { showOpen: false, showClosed: true, includeDuplicates: true });
     const backlog = calls.pop()[2];
     assert.equal(backlog.seriesName, 'Open and Implemented');
     assert.equal(backlog.showOpen, false);
     assert.equal(backlog.showClosed, true);
+    assert.equal(backlog.includeDuplicates, true);
     context.openTrendWeekIssueLinksPopup('All', "WW'47", 1, { showOpen: true, showClosed: false });
     const flow = calls.pop()[2];
     assert.equal(flow.showOpen, true);
