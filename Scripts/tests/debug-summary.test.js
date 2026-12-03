@@ -7,14 +7,39 @@ const { test } = require('node:test');
 
 const source = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx'), 'utf8');
 
-function createSummaryDrawer(response, mode = 'AI Debug Summary', history) {
+function createDebugSummaryModal(response) {
+    const ids = ['aiDebugSummaryBody', 'btnAiDebugRefresh', 'btnAiDebugCopy'];
+    const elements = new Map(ids.map(id => [id, {
+        innerHTML: '',
+        textContent: '',
+        disabled: false,
+        classList: { add() {}, remove() {} }
+    }]));
+    const fetchCalls = [];
+    const context = vm.createContext({
+        document: { getElementById: id => elements.get(id) },
+        window: {},
+        fetch: async (url, init) => {
+            fetchCalls.push({ url, body: JSON.parse(init.body) });
+            return { json: async () => ({ d: response }) };
+        },
+        escapeHtml: text => text
+    });
+    const definition = source.match(/        function fetchAiDebugSummary\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    assert.ok(definition);
+    vm.runInContext(definition[0], context);
+    context.fetchAiDebugSummary({ issueId: '123', title: 'Screen hang', submittedDate: '2026-11-20', status: 'open', platform: 'CMF_NVL_H_ALL_COMPONENTS_TABLE', forceRefresh: false });
+    return { context, elements, fetchCalls };
+}
+
+function createSummaryDrawer(response, mode = 'AI issue details', history) {
     const ids = ['aiSummaryBody', 'aiSummaryActions', 'aiSummaryConfidence',
         'aiSummaryStatusBadge', 'aiSummaryChat', 'aiSummaryChatMessages', 'aiSummaryChatInput'];
     const elements = new Map(ids.map(id => [id, {
         innerHTML: '', textContent: '', className: '', style: { display: 'none' }
     }]));
     const messages = [];
-    const key = '123_' + mode + '_debug-recent-v14';
+    const key = '123_' + mode;
     const context = vm.createContext({
         document: { getElementById: id => elements.get(id) },
         window: { _aiChatStore: history ? { [key]: history } : {} },
@@ -33,41 +58,42 @@ function createSummaryDrawer(response, mode = 'AI Debug Summary', history) {
     return { context, elements, messages };
 }
 
-for (const mode of ['AI Debug Summary', 'AI Summary']) {
-    test(mode + ' renders and copies the original flat bullet list without subsections', async () => {
-        const summary = '- Engineers reproduced the screen hang with seven applications open.\n'
-            + '- The driver comparison did not resolve the hang.\n'
-            + '- The root cause remains unconfirmed.';
-        const { context, elements, messages } = createSummaryDrawer({
-            Success: true, Summary: summary, Confidence: 80
-        }, mode);
-        await new Promise(resolve => setImmediate(resolve));
-        assert.equal(messages.length, 1);
-        assert.equal(messages[0].text, summary);
-        assert.equal(context.window._aiSummaryLastText, summary);
-        assert.equal(elements.get('aiSummaryStatusBadge').textContent, 'Status: open');
-        assert.equal(elements.get('aiSummaryConfidence').textContent, 'Confidence: 80%');
-        assert.equal(elements.get('aiSummaryChat').style.display, '');
+test('AI Debug Summary compact modal renders a 1-2 sentence plain-text summary and enables copy', async () => {
+    const summary = 'Root cause traced to driver v32.0.101; candidate fix is available and pending customer verification.';
+    const { context, elements, fetchCalls } = createDebugSummaryModal({
+        Success: true, Summary: summary, IsStale: false, StalenessNote: ''
     });
-}
-
-test('a refreshed debug summary replaces the cached first response without discarding follow-ups', async () => {
-    const history = [{ role: 'assistant', text: '- Old findings.' }, { role: 'user', text: 'Which driver?' }];
-    const { messages } = createSummaryDrawer({ Success: true, Summary: '- Updated findings.' }, undefined, history);
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(messages[0].text, '- Updated findings.');
-    assert.equal(messages[1].text, 'Which driver?');
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].url, 'CMF_Web_portal.aspx/GetAiDebugSummary');
+    assert.match(elements.get('aiDebugSummaryBody').innerHTML, /ai-debug-summary-text/);
+    assert.ok(elements.get('aiDebugSummaryBody').innerHTML.includes(summary));
+    assert.doesNotMatch(elements.get('aiDebugSummaryBody').innerHTML, /ai-debug-staleness-note/);
+    assert.equal(context.window._aiDebugSummaryText, summary);
+    assert.equal(elements.get('btnAiDebugCopy').disabled, false);
 });
 
-test('AI failures display a retryable error instead of a fabricated debug summary', async () => {
-    const { elements, messages } = createSummaryDrawer({
+test('AI Debug Summary compact modal renders the 5-day staleness note when latest activity is stale', async () => {
+    const summary = 'Hang reproduced on customer unit; awaiting updated BIOS logs from owner.';
+    const note = 'No recent updates — the latest debug entry is older than 5 days (last activity: 2026-11-10, 22 days ago).';
+    const { context, elements } = createDebugSummaryModal({
+        Success: true, Summary: summary, IsStale: true, StalenessNote: note
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(elements.get('aiDebugSummaryBody').innerHTML.includes(summary));
+    assert.match(elements.get('aiDebugSummaryBody').innerHTML, /ai-debug-staleness-note/);
+    assert.ok(elements.get('aiDebugSummaryBody').innerHTML.includes(note));
+    assert.equal(context.window._aiDebugSummaryText, summary + '\n' + note);
+});
+
+test('AI Debug Summary failures display a retryable error instead of a fabricated summary', async () => {
+    const { elements } = createDebugSummaryModal({
         Success: false, Message: 'AI Debug Summary could not be generated.'
     });
     await new Promise(resolve => setImmediate(resolve));
-    assert.match(elements.get('aiSummaryBody').innerHTML, /could not be generated/);
-    assert.match(elements.get('aiSummaryBody').innerHTML, /Retry/);
-    assert.equal(elements.get('aiSummaryBody').style.display, '');
-    assert.equal(messages.length, 0);
+    assert.match(elements.get('aiDebugSummaryBody').innerHTML, /could not be generated/);
+    assert.match(elements.get('aiDebugSummaryBody').innerHTML, /Retry/);
+    assert.equal(elements.get('btnAiDebugCopy').disabled, true);
 });
 
 test('issue details keeps its existing renderer and conversation key', async () => {
@@ -120,19 +146,20 @@ test('prepareIssueDetailsForDrawer populates structured grid fields without N/A 
     assert.ok(!html.includes('>N/A<'));
 });
 
-test('debug generation and follow-ups bypass shared forum context without changing other consumers', () => {
+test('debug summary uses dedicated WebMethod, fetches live HSD forum + comments without OCR, and has no chat', () => {
     const server = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
-    assert.match(server, /BuildIssueSummaryContext\(NormalizePlatformForLookup\(resolvedPlatform\), issueId, !isDetails\)/);
-    assert.match(server, /BuildIssueSummaryContext\(NormalizePlatformForLookup\(resolvedPlatform\), issueId, forDebugSummary\)/);
-    assert.match(server, /Sysdebug = isDetails \? sysdebug : string.Empty/);
-    const context = server.match(/    private static string BuildIssueSummaryContext\([^)]*\)[\s\S]*?\r?\n    \}/)[0];
-    assert.ok(context.indexOf('if (forDebugSummary) return') < context.indexOf('HsdPortalService.FormatForAiContext'));
-    assert.match(context, /if \(!forDebugSummary\) AppendSummaryContextLine\(builder, "Sysdebug"/);
-    assert.match(server, /GenerateFollowUpResponse\(request, question \?\? string.Empty, forDebugSummary\)/);
+    assert.match(server, /public static AiSummaryResponse GetAiDebugSummary\(/);
+    assert.match(server, /AiSummaryService\.GenerateIssueSummary\(request, forceRefresh\)/);
+    assert.match(server, /BuildIssueSummaryContext\(NormalizePlatformForLookup\(resolvedPlatform\), issueId, true\)/);
     const service = fs.readFileSync(path.join(__dirname, '..', '..', 'App_Code', 'AiSummaryService.cs'), 'utf8');
-    assert.match(service, /ConversationStore\["debug-recent-v14:" \+ issueId\]/);
-    assert.match(service, /HsdPortalService.FetchArticle\(issueId, forDebugSummary\)/);
-    assert.match(service, /HsdPortalService.FetchArticle\(pid, forDebugSummary\)/);
+    assert.match(service, /EnrichContextForDebugSummary\(/);
+    assert.match(service, /HsdPortalService\.FetchArticle\(issueId, forDebugSummary: true\)/);
+    assert.match(service, /HsdPortalService\.FetchArticle\(pid, forDebugSummary: true\)/);
+    assert.match(service, /BuildStalenessNote\(latestActivityUtc\)/);
+    const hsd = fs.readFileSync(path.join(__dirname, '..', '..', 'App_Code', 'HsdPortalService.cs'), 'utf8');
+    assert.match(hsd, /if \(!forDebugSummary && !forInsights && HasRecognizableArticleFields\(result\)\)/);
+    assert.match(hsd, /MaxDebugSummaryComments = 10/);
+    assert.match(hsd, /ExtractLatestSysdebugForumEntries\(/);
 });
 
 const compiler = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');

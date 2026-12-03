@@ -42,6 +42,7 @@ public class HsdArticleData
     public List<string> Comments { get; set; }
     public bool FetchSuccess { get; set; }
     public string FetchError { get; set; }
+    public int FetchHttpStatusCode { get; set; }
     public string Tenant { get; set; }
     public bool CommentsFetchFailed { get; set; }
     public string CommentsFetchError { get; set; }
@@ -75,6 +76,11 @@ public static class HsdPortalService
     private const int DescriptionMaxChars = 3500;
     private const int CommentMaxChars = 1400;
     private const int MaxComments = 15;
+    private const int MaxDebugSummaryComments = 10;
+    private const int MaxDebugForumEntries = 6;
+    private const int MaxDebugForumChars = 1500;
+    private static readonly object KerberosRefreshSync = new object();
+    private static DateTime LastKerberosRefreshAttemptUtc = DateTime.MinValue;
 
     // Fetches article fields + recent comments using configured providers.
     public static HsdArticleData FetchArticle(string articleId, bool forDebugSummary = false, bool forInsights = false, bool lightweightReference = false)
@@ -133,11 +139,6 @@ public static class HsdPortalService
                 {
                     candidate.FetchSuccess = true;
                     candidate.FetchSource = provider.Trim();
-                    if (forDebugSummary)
-                    {
-                        candidate.SysdebugForum = null;
-                        candidate.Sysdebug = null;
-                    }
                     return candidate;
                 }
 
@@ -151,6 +152,10 @@ public static class HsdPortalService
                 candidate.FetchError = ex.Message;
             }
 
+            if (candidate.FetchHttpStatusCode > 0 && result.FetchHttpStatusCode == 0)
+            {
+                result.FetchHttpStatusCode = candidate.FetchHttpStatusCode;
+            }
             providerErrors.Add(provider.Trim() + ": " + candidate.FetchError);
         }
 
@@ -292,32 +297,195 @@ public static class HsdPortalService
         StringBuilder builder = new StringBuilder();
         builder.AppendLine("--- " + sectionLabel + " (HSD Debug Evidence) ---");
         AppendIfSet(builder, "Article ID", data.ArticleId);
-        AppendIfSet(builder, "Last Updated", data.UpdatedDate);
-        AppendIfSet(builder, "Title", data.Title);
-        AppendIfSet(builder, "Owner", data.Owner);
-        AppendIfSet(builder, "Submitter", data.Submitter);
-        AppendIfSet(builder, "Problem Description", data.Description);
-        AppendIfSet(builder, "Repro Steps", data.StepsToReproduce);
-        AppendIfSet(builder, "Actual Behavior", data.ActualBehavior);
-        AppendIfSet(builder, "Expected Behavior", data.ExpectedBehavior);
-        AppendIfSet(builder, "What Happened", data.WhatHappened);
+        AppendIfSet(builder, "Status", data.Status);
+        AppendIfSet(builder, "Fixed Version", data.FixedVersion);
+        AppendIfSet(builder, "Fix Description", data.FixDescription);
+        AppendIfSet(builder, "Closed Reason", data.ClosedReason);
+
+        string latestForum = ExtractLatestSysdebugForumEntries(data.SysdebugForum, MaxDebugForumEntries, MaxDebugForumChars);
+        if (!string.IsNullOrWhiteSpace(latestForum))
+        {
+            AppendIfSet(builder, "Sysdebug Forum (latest entries)", latestForum);
+        }
+
+        if (data.Comments != null && data.Comments.Count > 0)
+        {
+            int count = 0;
+            foreach (string comment in data.Comments)
+            {
+                if (string.IsNullOrWhiteSpace(comment)) continue;
+                AppendIfSet(builder, "Discussion Comment", comment);
+                count++;
+                if (count >= MaxDebugSummaryComments) break;
+            }
+        }
+
+        AppendIfSet(builder, "HSD retrieval limitation", data.DebugEvidenceLimitation);
+        return builder.ToString().Trim();
+    }
+
+    public static string ExtractLatestSysdebugForumEntries(string sysdebugForum, int maxEntries = MaxDebugForumEntries, int maxChars = MaxDebugForumChars)
+    {
+        if (string.IsNullOrWhiteSpace(sysdebugForum)) return string.Empty;
+
+        string normalized = sysdebugForum.Replace("\r\n", "\n").Replace("\r", "\n").Trim();
+        if (normalized.Length == 0) return string.Empty;
+
+        // Split on Work Week entry markers (e.g., WW49.2:, 26WW14.3:, 2026WW48.1:) at line starts
+        var matches = System.Text.RegularExpressions.Regex.Matches(
+            normalized,
+            @"(?m)^(?:\d{2,4})?WW\d{1,2}(?:\.\d{1,2})?\s*[:\-]",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        string selected;
+        if (matches.Count > maxEntries && maxEntries > 0)
+        {
+            // Keep the topmost (newest-first) maxEntries WW entries
+            int cutoffIndex = matches[maxEntries].Index;
+            selected = normalized.Substring(0, cutoffIndex).Trim();
+        }
+        else
+        {
+            selected = normalized;
+        }
+
+        if (maxChars > 0 && selected.Length > maxChars)
+        {
+            selected = selected.Substring(0, maxChars).TrimEnd() + "... [truncated]";
+        }
+
+        return selected;
+    }
+
+    public static bool TryExtractLatestDebugActivityDate(HsdArticleData data, out DateTimeOffset latestDate)
+    {
+        latestDate = DateTimeOffset.MinValue;
+        if (data == null || !data.FetchSuccess) return false;
+
+        bool found = false;
+
+        // 1. Check timestamps on comments (already sorted newest-first, check all in case of mixed formats)
         if (data.Comments != null)
         {
             foreach (string comment in data.Comments)
-                AppendIfSet(builder, "Recent Discussion Comment", comment);
+            {
+                if (string.IsNullOrWhiteSpace(comment)) continue;
+                var match = System.Text.RegularExpressions.Regex.Match(
+                    comment,
+                    @"^\s*\[?(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?)\]?");
+                DateTimeOffset parsed;
+                if (match.Success && DateTimeOffset.TryParse(match.Groups[1].Value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out parsed))
+                {
+                    if (!found || parsed > latestDate)
+                    {
+                        latestDate = parsed;
+                        found = true;
+                    }
+                }
+            }
         }
-        AppendIfSet(builder, "Engineering / Investigation History", data.InvestigationHistory);
-        AppendIfSet(builder, "Fix Description", data.FixDescription);
-        AppendIfSet(builder, "Fixed Version", data.FixedVersion);
-        AppendIfSet(builder, "Status", data.Status);
-        AppendIfSet(builder, "Closed Reason", data.ClosedReason);
-        AppendIfSet(builder, "Implemented Date", data.ImplementedDate);
-        AppendIfSet(builder, "Verified Date", data.VerifiedDate);
-        AppendIfSet(builder, "Closed Date", data.ClosedDate);
-        AppendIfSet(builder, "HSD retrieval limitation", data.DebugEvidenceLimitation);
-        builder.AppendLine("Evidence scope: Only retrieved text is supplied; discussion history may be partial and attachment contents are not included.");
-        builder.AppendLine("Recency scope: Use entry timestamps, not the article modification date, to identify recent activity. Undated or unreturned history cannot establish the latest overall activity.");
-        return builder.ToString().Trim();
+
+        // 2. Check latest WW tag or explicit date in sysdebug_forum
+        if (!string.IsNullOrWhiteSpace(data.SysdebugForum))
+        {
+            DateTimeOffset forumDate;
+            if (TryExtractLatestForumDate(data.SysdebugForum, out forumDate))
+            {
+                if (!found || forumDate > latestDate)
+                {
+                    latestDate = forumDate;
+                    found = true;
+                }
+            }
+        }
+
+        return found;
+    }
+
+    private static bool TryExtractLatestForumDate(string sysdebugForum, out DateTimeOffset latestDate)
+    {
+        latestDate = DateTimeOffset.MinValue;
+        if (string.IsNullOrWhiteSpace(sysdebugForum)) return false;
+
+        bool found = false;
+        DateTime nowUtc = DateTime.UtcNow;
+
+        // Match WW tags at line starts (e.g. WW49.2:, 26WW14.3:, 2026WW48.1:, WW49:)
+        var wwMatches = System.Text.RegularExpressions.Regex.Matches(
+            sysdebugForum.Replace("\r\n", "\n").Replace("\r", "\n"),
+            @"(?m)^(?:(\d{2,4}))?WW(\d{1,2})(?:\.(\d))?\s*[:\-]",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        foreach (System.Text.RegularExpressions.Match m in wwMatches)
+        {
+            int ww;
+            if (!int.TryParse(m.Groups[2].Value, out ww) || ww < 1 || ww > 53) continue;
+            int dayOfWeek = 1;
+            if (m.Groups[3].Success)
+            {
+                int parsedDay;
+                if (int.TryParse(m.Groups[3].Value, out parsedDay) && parsedDay >= 1 && parsedDay <= 7)
+                {
+                    dayOfWeek = parsedDay;
+                }
+            }
+
+            int year = nowUtc.Year;
+            if (m.Groups[1].Success && !string.IsNullOrEmpty(m.Groups[1].Value))
+            {
+                int parsedYear;
+                if (int.TryParse(m.Groups[1].Value, out parsedYear))
+                {
+                    year = parsedYear < 100 ? 2000 + parsedYear : parsedYear;
+                }
+            }
+            else
+            {
+                // Infer year: if WW date in current year is > 14 days in the future, it belongs to previous year
+                DateTime candidateCurrent = ConvertIntelWorkWeekToDate(year, ww, dayOfWeek);
+                if (candidateCurrent > nowUtc.AddDays(14))
+                {
+                    year--;
+                }
+            }
+
+            DateTime dt = ConvertIntelWorkWeekToDate(year, ww, dayOfWeek);
+            DateTimeOffset dto = new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc));
+            if (!found || dto > latestDate)
+            {
+                latestDate = dto;
+                found = true;
+            }
+        }
+
+        // Also check explicit ISO dates at line starts (e.g., 2026-11-28:)
+        var isoMatches = System.Text.RegularExpressions.Regex.Matches(
+            sysdebugForum.Replace("\r\n", "\n").Replace("\r", "\n"),
+            @"(?m)^\[?(\d{4}-\d{2}-\d{2})\]?\s*[:\-]?");
+        foreach (System.Text.RegularExpressions.Match m in isoMatches)
+        {
+            DateTimeOffset parsed;
+            if (DateTimeOffset.TryParse(m.Groups[1].Value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out parsed))
+            {
+                if (!found || parsed > latestDate)
+                {
+                    latestDate = parsed;
+                    found = true;
+                }
+            }
+        }
+
+        return found;
+    }
+
+    private static DateTime ConvertIntelWorkWeekToDate(int year, int workWeek, int dayOfWeek)
+    {
+        // Intel WW01 starts on the Sunday of the week containing Jan 1 (day 1 = Mon, 2 = Tue, ..., 7 = Sun)
+        DateTime jan1 = new DateTime(year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        int offsetToSunday = (int)jan1.DayOfWeek;
+        DateTime ww1Sunday = jan1.AddDays(-offsetToSunday);
+        int dayOffset = (workWeek - 1) * 7 + Math.Max(1, Math.Min(7, dayOfWeek));
+        return ww1Sunday.AddDays(dayOffset);
     }
 
     private static HsdArticleData CreateEmptyArticleData(string articleId)
@@ -366,7 +534,28 @@ public static class HsdPortalService
 
         try
         {
-            string json = HttpGetSspi(articleUrl);
+            string json = null;
+            try
+            {
+                json = HttpGetSspi(articleUrl);
+            }
+            catch (WebException authEx)
+            {
+                HttpWebResponse authResp = authEx.Response as HttpWebResponse;
+                if (authResp != null
+                    && (int)authResp.StatusCode == 401
+                    && !IsApiTokenConfigured()
+                    && TryRefreshKerberosTicketForUrl(articleUrl))
+                {
+                    try { authResp.Close(); } catch { }
+                    json = HttpGetSspi(articleUrl);
+                }
+                else
+                {
+                    throw;
+                }
+            }
+
             if (string.IsNullOrWhiteSpace(json))
             {
                 result.FetchError = "Empty response from HSD API.";
@@ -390,7 +579,7 @@ public static class HsdPortalService
             {
                 bool skipComments = !forDebugSummary
                     && CmfAssistantConfigService.GetConfig().SkipCommentEndpointsWhenHistoryPresent
-                    && (result.Comments != null && result.Comments.Count > 0);
+                    && (!string.IsNullOrWhiteSpace(result.InvestigationHistory) || !string.IsNullOrWhiteSpace(result.SysdebugForum));
                 if (!skipComments)
                 {
                     TryFetchComments(articleUrl, result, forDebugSummary);
@@ -406,13 +595,23 @@ public static class HsdPortalService
         catch (WebException webEx)
         {
             HttpWebResponse resp = webEx.Response as HttpWebResponse;
+            if (resp != null)
+            {
+                result.FetchHttpStatusCode = (int)resp.StatusCode;
+            }
             result.FetchError = resp != null
                 ? "HSD API HTTP " + (int)resp.StatusCode + AppendProviderBody(resp)
                 : "HSD API unreachable: " + webEx.Message;
+            if (resp != null)
+            {
+                try { resp.Close(); } catch { }
+            }
             return false;
         }
     }
 
+    // Legacy provider: only functional when pointing at a GNAI endpoint with an HSDES retrieval plugin/tool attached.
+    // Unused by default (hsd.providerOrder = ["rest"]) because the direct Anthropic messages endpoint has no HSDES plugin.
     private static bool TryFetchWithGnaiPlugin(string articleId, HsdArticleData result, bool forDebugSummary = false, bool forInsights = false)
     {
         string token = ResolveGnaiToken();
@@ -540,13 +739,9 @@ public static class HsdPortalService
     private static string BuildDebugHsdPrompt(string articleId)
     {
         return "Retrieve HSDES bug/article " + articleId + " using the available HSDES plugin/tool. Return only JSON with these fields when available: "
-            + "fetch_success, fetch_error, article_id, updated_date, title, description, steps_to_reproduce, actual_behavior, expected_behavior, "
-            + "investigation_history, fix_description, fixed_version, status, closed_reason, implemented_date, verified_date, closed_date, comments. "
-            + "Do not retrieve, copy, paraphrase, or incorporate the existing sysdebug_forum field, including into investigation_history or comments. "
-            + "Retrieve the most recent engineering discussions and debug/test updates, not just the original description. "
-            + "comments must contain the newest five relevant entries in newest-first order, as objects with text and updated_date (use the comment's own date, not the article date). "
-            + "Copy complete comment text and dates verbatim; do not truncate or summarize. Preserve dates on investigation_history entries. "
-            + "Use null for an unavailable date; never invent dates or testing. Exclude field-change records for sysdebug_forum. "
+            + "fetch_success, fetch_error, article_id, updated_date, title, status, sysdebug_forum, promoted_id, fix_description, fixed_version, closed_reason, comments. "
+            + "comments must contain the newest ten relevant entries in newest-first order, as objects with text and updated_date (use the comment's own date, not the article date). "
+            + "Copy complete comment text and dates verbatim; do not truncate or summarize. "
             + "If retrieval fails, return fetch_success=false and fetch_error. Do not guess.";
     }
 
@@ -754,7 +949,7 @@ public static class HsdPortalService
             string entry = comment != null && dated ? "[" + date + "] " + text.Trim() : text.Trim();
             entries.Add(new KeyValuePair<DateTimeOffset?, string>(dated ? (DateTimeOffset?)timestamp : null, entry));
         }
-        result.Comments = entries.OrderByDescending(entry => entry.Key).Select(entry => entry.Value).Distinct().Take(MaxComments).ToList();
+        result.Comments = entries.OrderByDescending(entry => entry.Key).Select(entry => entry.Value).Distinct().Take(MaxDebugSummaryComments).ToList();
         if (entries.Any(entry => !entry.Key.HasValue))
             result.DebugEvidenceLimitation = "Some returned comments are undated; the latest overall debug activity cannot be established from their order alone.";
     }
@@ -1008,7 +1203,7 @@ public static class HsdPortalService
         {
             try
             {
-                string json = HttpGetSspi(endpoint, 1200);
+                string json = HttpGetSspi(endpoint, 8000);
                 if (string.IsNullOrWhiteSpace(json)) continue;
                 anyEndpointSucceeded = true;
                 ParseCommentsJson(json, result);
@@ -1028,9 +1223,99 @@ public static class HsdPortalService
         }
     }
 
-    private static string HttpGetSspi(string url, int maxTimeoutMs = 6000)
+    public static bool IsApiTokenConfigured()
     {
-        int timeoutMs = 6000;
+        return !string.IsNullOrWhiteSpace(ResolveHsdApiToken());
+    }
+
+    private static string ResolveHsdApiToken()
+    {
+        string token = FirstNonEmpty(
+            ConfigurationManager.AppSettings["HSD:ApiToken"],
+            ConfigurationManager.AppSettings["HSD:Authorization"]);
+        if (string.IsNullOrWhiteSpace(token)) return string.Empty;
+        token = token.Trim();
+        if (token.StartsWith("REPLACE", StringComparison.OrdinalIgnoreCase)) return string.Empty;
+        return token;
+    }
+
+    private static bool IsLocalKerberosRefreshAllowed()
+    {
+        string setting = ConfigurationManager.AppSettings["HSD:AutoRefreshKerberos"];
+        if (!string.IsNullOrWhiteSpace(setting))
+        {
+            bool explicitFlag;
+            if (bool.TryParse(setting.Trim(), out explicitFlag)) return explicitFlag;
+        }
+
+        try
+        {
+            string procName = System.Diagnostics.Process.GetCurrentProcess().ProcessName ?? string.Empty;
+            if (procName.IndexOf("iisexpress", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        }
+        catch { }
+
+        try
+        {
+            var ctx = System.Web.HttpContext.Current;
+            if (ctx != null && ctx.Request != null) return ctx.Request.IsLocal;
+        }
+        catch { }
+
+        return false;
+    }
+
+    private static bool TryRefreshKerberosTicketForUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !IsLocalKerberosRefreshAllowed()) return false;
+
+        lock (KerberosRefreshSync)
+        {
+            if ((DateTime.UtcNow - LastKerberosRefreshAttemptUtc).TotalSeconds < 60)
+            {
+                return false;
+            }
+            LastKerberosRefreshAttemptUtc = DateTime.UtcNow;
+        }
+
+        try
+        {
+            Uri uri;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || string.IsNullOrWhiteSpace(uri.Host))
+            {
+                return false;
+            }
+
+            string spn = "HTTP/" + uri.Host;
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "klist.exe",
+                Arguments = "get " + spn,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            using (var proc = System.Diagnostics.Process.Start(psi))
+            {
+                if (proc == null) return false;
+                if (!proc.WaitForExit(3500))
+                {
+                    try { proc.Kill(); } catch { }
+                    return false;
+                }
+                return proc.ExitCode == 0;
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("Kerberos ticket refresh attempt failed: {0}", ex.Message);
+            return false;
+        }
+    }
+
+    private static string HttpGetSspi(string url, int maxTimeoutMs = 0)
+    {
+        int timeoutMs = 25000;
         int secs = CmfAssistantConfigService.GetConfig().HsdTimeoutSeconds;
         if (secs > 0)
         {
@@ -1054,22 +1339,33 @@ public static class HsdPortalService
         request.AllowAutoRedirect = true;
         request.KeepAlive = true;
 
-        // Use the user / process identity that is already logged into the Intel domain so
-        // the challenge is negotiated as Kerberos/NTLM (SSPI) rather than using a hardcoded
-        // network account that usually doesn't have HSD access.
-        bool useDefaultCredentials = true;
-        string useDefaultCredentialsSetting = ConfigurationManager.AppSettings["HSD:UseDefaultCredentials"];
-        if (!string.IsNullOrWhiteSpace(useDefaultCredentialsSetting) &&
-            !bool.TryParse(useDefaultCredentialsSetting, out useDefaultCredentials))
+        string apiToken = ResolveHsdApiToken();
+        if (!string.IsNullOrWhiteSpace(apiToken))
         {
-            useDefaultCredentials = true;
+            request.Headers["Authorization"] = apiToken.IndexOf(' ') > 0
+                ? apiToken
+                : "Bearer " + apiToken;
+            request.UseDefaultCredentials = false;
         }
+        else
+        {
+            // Use the user / process identity that is already logged into the Intel domain so
+            // the challenge is negotiated as Kerberos/NTLM (SSPI) rather than using a hardcoded
+            // network account that usually doesn't have HSD access.
+            bool useDefaultCredentials = true;
+            string useDefaultCredentialsSetting = ConfigurationManager.AppSettings["HSD:UseDefaultCredentials"];
+            if (!string.IsNullOrWhiteSpace(useDefaultCredentialsSetting) &&
+                !bool.TryParse(useDefaultCredentialsSetting, out useDefaultCredentials))
+            {
+                useDefaultCredentials = true;
+            }
 
-        request.UseDefaultCredentials = useDefaultCredentials;
-        request.Credentials = useDefaultCredentials
-            ? CredentialCache.DefaultCredentials
-            : CredentialCache.DefaultNetworkCredentials;
-        request.PreAuthenticate = true;
+            request.UseDefaultCredentials = useDefaultCredentials;
+            request.Credentials = useDefaultCredentials
+                ? CredentialCache.DefaultCredentials
+                : CredentialCache.DefaultNetworkCredentials;
+            request.PreAuthenticate = true;
+        }
 
         // HSD is usually accessible from the corporate network. If a proxy is required,
         // preserve the same Windows identity so the proxy and the upstream HSD endpoint
@@ -1341,6 +1637,18 @@ string rawTenant = PickByExactOrSuffix(fields, "tenant", "tenant_name", "sightin
             return;
         }
 
+        var seenComments = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (result.Comments != null)
+        {
+            foreach (string existing in result.Comments)
+            {
+                if (!string.IsNullOrWhiteSpace(existing))
+                {
+                    seenComments.Add(NormalizeCommentForDedupe(existing));
+                }
+            }
+        }
+
         foreach (object item in items)
         {
             IDictionary c = item as IDictionary;
@@ -1354,9 +1662,36 @@ string rawTenant = PickByExactOrSuffix(fields, "tenant", "tenant_name", "sightin
                 ? text
                 : "[" + author + "]: " + text;
 
-            result.Comments.Add(Truncate(entry, CommentMaxChars));
+            string truncated = Truncate(entry, CommentMaxChars);
+            string dedupeKey = NormalizeCommentForDedupe(truncated);
+            string textOnlyKey = NormalizeCommentForDedupe(Truncate(text, CommentMaxChars));
+            if (seenComments.Contains(dedupeKey) || seenComments.Contains(textOnlyKey))
+            {
+                continue;
+            }
+            seenComments.Add(dedupeKey);
+            seenComments.Add(textOnlyKey);
+
+            result.Comments.Add(truncated);
             if (result.Comments.Count >= MaxComments) break;
         }
+    }
+
+    private static string NormalizeCommentForDedupe(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        string trimmed = text.Trim();
+        if (trimmed.StartsWith("[", StringComparison.Ordinal))
+        {
+            int idx = trimmed.IndexOf("]:", StringComparison.Ordinal);
+            if (idx > 0 && idx < 80)
+            {
+                trimmed = trimmed.Substring(idx + 2).Trim();
+            }
+        }
+        string normalized = System.Text.RegularExpressions.Regex.Replace(trimmed, @"\s+", " ");
+        // Compare a fixed prefix so long comments (> CommentMaxChars) still match whether truncated with or without an [author]: prefix.
+        return normalized.Length > 250 ? normalized.Substring(0, 250) : normalized;
     }
 
     // Returns the first non-empty value matching any of the given keys.
@@ -1547,12 +1882,12 @@ string rawTenant = PickByExactOrSuffix(fields, "tenant", "tenant_name", "sightin
                 if (candidates.Count >= 2) break;
             }
 
-            // 2. Check HSD attachment children for screenshots/images if slots remain (fast 1200ms timeout, max 2 images)
+            // 2. Check HSD attachment children for screenshots/images if slots remain (max 2 images)
             if (candidates.Count < 2 && !string.IsNullOrWhiteSpace(articleUrl))
             {
                 try
                 {
-                    string attachJson = HttpGetSspi(articleUrl + "/children?type=attachment&count=6", 1200);
+                    string attachJson = HttpGetSspi(articleUrl + "/children?type=attachment&count=6", 8000);
                     if (!string.IsNullOrWhiteSpace(attachJson))
                     {
                         JavaScriptSerializer ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
