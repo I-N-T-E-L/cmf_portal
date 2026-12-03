@@ -9860,7 +9860,9 @@ LEFT JOIN " + deduplicatedDesignTableSql + @" AS d
 
             bool isDetails = string.Equals(mode, "details", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(mode, "AI issue details", StringComparison.OrdinalIgnoreCase);
-            string issueContext = BuildIssueSummaryContext(NormalizePlatformForLookup(resolvedPlatform), issueId, !isDetails);
+            string issueContext = isDetails
+                ? BuildIssueSummaryContext(NormalizePlatformForLookup(resolvedPlatform), issueId, false)
+                : string.Empty;
 
             AiSummaryRequest request = new AiSummaryRequest
             {
@@ -9919,7 +9921,7 @@ LEFT JOIN " + deduplicatedDesignTableSql + @" AS d
                 };
             }
 
-            string issueContext = BuildIssueSummaryContext(NormalizePlatformForLookup(resolvedPlatform), issueId, true);
+            // AI Debug Summary uses live HSDES REST API exclusively — never query Portal DB.
             AiSummaryRequest request = new AiSummaryRequest
             {
                 IssueId = issueId,
@@ -9927,7 +9929,7 @@ LEFT JOIN " + deduplicatedDesignTableSql + @" AS d
                 SubmittedDate = submittedDate,
                 Status = status,
                 Sysdebug = string.Empty,
-                ContextDetails = issueContext
+                ContextDetails = string.Empty
             };
 
             return AiSummaryService.GenerateIssueSummary(request, forceRefresh);

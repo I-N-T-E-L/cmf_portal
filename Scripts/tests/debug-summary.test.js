@@ -146,11 +146,11 @@ test('prepareIssueDetailsForDrawer populates structured grid fields without N/A 
     assert.ok(!html.includes('>N/A<'));
 });
 
-test('debug summary uses dedicated WebMethod, fetches live HSD forum + comments without OCR, and has no chat', () => {
+test('debug summary uses dedicated WebMethod, fetches live HSD forum + comments without OCR or Portal DB, and has no chat', () => {
     const server = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
     assert.match(server, /public static AiSummaryResponse GetAiDebugSummary\(/);
     assert.match(server, /AiSummaryService\.GenerateIssueSummary\(request, forceRefresh\)/);
-    assert.match(server, /BuildIssueSummaryContext\(NormalizePlatformForLookup\(resolvedPlatform\), issueId, true\)/);
+    assert.doesNotMatch(server, /BuildIssueSummaryContext\([^)]*,\s*true\)/);
     const service = fs.readFileSync(path.join(__dirname, '..', '..', 'App_Code', 'AiSummaryService.cs'), 'utf8');
     assert.match(service, /EnrichContextForDebugSummary\(/);
     assert.match(service, /HsdPortalService\.FetchArticle\(issueId, forDebugSummary: true\)/);
@@ -160,6 +160,7 @@ test('debug summary uses dedicated WebMethod, fetches live HSD forum + comments 
     assert.match(hsd, /if \(!forDebugSummary && !forInsights && HasRecognizableArticleFields\(result\)\)/);
     assert.match(hsd, /MaxDebugSummaryComments = 10/);
     assert.match(hsd, /ExtractLatestSysdebugForumEntries\(/);
+    assert.match(hsd, /Discussion Comment #1 \(newest\)/);
 });
 
 const compiler = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');

@@ -21,6 +21,7 @@ public class HsdArticleData
     public string Status { get; set; }
     public string Sysdebug { get; set; }
     public string SysdebugForum { get; set; }
+    public string InternalSummary { get; set; }
     public string Priority { get; set; }
     public string Submitter { get; set; }
     public string Owner { get; set; }
@@ -75,6 +76,7 @@ public static class HsdPortalService
     private const string DefaultBaseUrl = "https://hsdes.intel.com/appbuilder/rest/article";
     private const int DescriptionMaxChars = 3500;
     private const int CommentMaxChars = 1400;
+    private const int DebugCommentMaxChars = 2500;
     private const int MaxComments = 15;
     private const int MaxDebugSummaryComments = 10;
     private const int MaxDebugForumEntries = 6;
@@ -212,7 +214,7 @@ public static class HsdPortalService
         AppendIfSet(sb, "Reproducibility", data.Reproducibility);
         AppendIfSet(sb, "RVP Platform Debug Details", data.ReproOnRvp);
         AppendIfSet(sb, "Sysdebug Category", data.Sysdebug);
-        AppendIfSet(sb, "Sysdebug Forum", Truncate(data.SysdebugForum, 2000));
+        AppendIfSet(sb, "Sysdebug Forum", Truncate(FirstNonEmpty(data.SysdebugForum, data.InternalSummary), 2000));
         AppendIfSet(sb, "Merge ID", data.MergeId);
         AppendIfSet(sb, "Promoted ID", data.PromotedId);
         AppendIfSet(sb, "Must Fix For", data.MustFixFor);
@@ -290,7 +292,7 @@ public static class HsdPortalService
         return builder.ToString();
     }
 
-    public static string FormatForDebugSummary(HsdArticleData data, string sectionLabel)
+    public static string FormatForDebugSummary(HsdArticleData data, string sectionLabel, bool isPromoted = false)
     {
         if (data == null || !data.FetchSuccess) return string.Empty;
 
@@ -298,14 +300,19 @@ public static class HsdPortalService
         builder.AppendLine("--- " + sectionLabel + " (HSD Debug Evidence) ---");
         AppendIfSet(builder, "Article ID", data.ArticleId);
         AppendIfSet(builder, "Status", data.Status);
-        AppendIfSet(builder, "Fixed Version", data.FixedVersion);
-        AppendIfSet(builder, "Fix Description", data.FixDescription);
-        AppendIfSet(builder, "Closed Reason", data.ClosedReason);
 
         string latestForum = ExtractLatestSysdebugForumEntries(data.SysdebugForum, MaxDebugForumEntries, MaxDebugForumChars);
         if (!string.IsNullOrWhiteSpace(latestForum))
         {
             AppendIfSet(builder, "Sysdebug Forum (latest entries)", latestForum);
+        }
+        else if (isPromoted)
+        {
+            string latestInternalSummary = ExtractLatestSysdebugForumEntries(data.InternalSummary, MaxDebugForumEntries, MaxDebugForumChars);
+            if (!string.IsNullOrWhiteSpace(latestInternalSummary))
+            {
+                AppendIfSet(builder, "Internal Summary (latest entries)", latestInternalSummary);
+            }
         }
 
         if (data.Comments != null && data.Comments.Count > 0)
@@ -314,8 +321,9 @@ public static class HsdPortalService
             foreach (string comment in data.Comments)
             {
                 if (string.IsNullOrWhiteSpace(comment)) continue;
-                AppendIfSet(builder, "Discussion Comment", comment);
                 count++;
+                string label = count == 1 ? "Discussion Comment #1 (newest)" : "Discussion Comment #" + count;
+                AppendIfSet(builder, label, comment);
                 if (count >= MaxDebugSummaryComments) break;
             }
         }
@@ -357,7 +365,7 @@ public static class HsdPortalService
         return selected;
     }
 
-    public static bool TryExtractLatestDebugActivityDate(HsdArticleData data, out DateTimeOffset latestDate)
+    public static bool TryExtractLatestDebugActivityDate(HsdArticleData data, out DateTimeOffset latestDate, bool isPromoted = false)
     {
         latestDate = DateTimeOffset.MinValue;
         if (data == null || !data.FetchSuccess) return false;
@@ -385,11 +393,14 @@ public static class HsdPortalService
             }
         }
 
-        // 2. Check latest WW tag or explicit date in sysdebug_forum
-        if (!string.IsNullOrWhiteSpace(data.SysdebugForum))
+        // 2. Check latest WW tag or explicit date in sysdebug_forum (or internal_summary for promoted tickets when sysdebug_forum is absent)
+        string forumText = !string.IsNullOrWhiteSpace(data.SysdebugForum)
+            ? data.SysdebugForum
+            : (isPromoted ? data.InternalSummary : string.Empty);
+        if (!string.IsNullOrWhiteSpace(forumText))
         {
             DateTimeOffset forumDate;
-            if (TryExtractLatestForumDate(data.SysdebugForum, out forumDate))
+            if (TryExtractLatestForumDate(forumText, out forumDate))
             {
                 if (!found || forumDate > latestDate)
                 {
@@ -410,10 +421,10 @@ public static class HsdPortalService
         bool found = false;
         DateTime nowUtc = DateTime.UtcNow;
 
-        // Match WW tags at line starts (e.g. WW49.2:, 26WW14.3:, 2026WW48.1:, WW49:)
+        // Match WW tags at line starts or inside bracketed headers (e.g. WW49.2:, 26WW14.3:, [Sysdebug Update WW49.4]:)
         var wwMatches = System.Text.RegularExpressions.Regex.Matches(
             sysdebugForum.Replace("\r\n", "\n").Replace("\r", "\n"),
-            @"(?m)^(?:(\d{2,4}))?WW(\d{1,2})(?:\.(\d))?\s*[:\-]",
+            @"(?m)(?:^|\[[^\]]*\b)(?:(\d{2,4}))?WW(\d{1,2})(?:\.(\d))?(?:\])?\s*[:\-]",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
         foreach (System.Text.RegularExpressions.Match m in wwMatches)
@@ -832,8 +843,21 @@ public static class HsdPortalService
     private static void ParseInlineComments(IDictionary fields, HsdArticleData result, bool forDebugSummary = false)
     {
         if (fields == null || result == null) return;
-        IList comments = fields["comments"] as IList;
-        if (comments == null) comments = fields["discussion_comments"] as IList;
+        object rawComments = fields.Contains("comments") ? fields["comments"] : null;
+        if (rawComments == null && fields.Contains("discussion_comments"))
+        {
+            rawComments = fields["discussion_comments"];
+        }
+        if (rawComments == null) return;
+
+        string commentsString = rawComments as string;
+        if (commentsString != null)
+        {
+            ParseInlineCommentsString(commentsString, result, forDebugSummary);
+            return;
+        }
+
+        IList comments = rawComments as IList;
         if (comments == null) return;
 
         if (forDebugSummary)
@@ -857,6 +881,155 @@ public static class HsdPortalService
                 result.Comments.Add(Truncate(text.Trim(), CommentMaxChars));
             }
         }
+    }
+
+    private static void ParseInlineCommentsString(string rawComments, HsdArticleData result, bool forDebugSummary)
+    {
+        if (string.IsNullOrWhiteSpace(rawComments) || result == null) return;
+        if (result.Comments == null) result.Comments = new List<string>();
+
+        string normalized = rawComments.Replace("\r\n", "\n").Replace("\r", "\n").Trim();
+        if (normalized.Length == 0) return;
+
+        int maxCount = forDebugSummary ? MaxDebugSummaryComments : MaxComments;
+        int maxChars = forDebugSummary ? DebugCommentMaxChars : CommentMaxChars;
+        var parsedBlocks = new List<string>();
+
+        if (System.Text.RegularExpressions.Regex.IsMatch(normalized, @"(?m)^\+{4}\s*\d+"))
+        {
+            // HSDES inline comments are formatted as "++++<comment_id> <author>\n<body>" blocks
+            // with non-incremental comment IDs. Detect direction if first/last blocks contain explicit dates;
+            // otherwise reverse HSDES's standard oldest-first sequence so newest comments come first.
+            string[] chunks = System.Text.RegularExpressions.Regex.Split(normalized, @"(?m)(?=^\+{4}\s*\d+)");
+            foreach (string chunk in chunks)
+            {
+                if (string.IsNullOrWhiteSpace(chunk)) continue;
+                var match = System.Text.RegularExpressions.Regex.Match(
+                    chunk,
+                    @"^\+{4}\s*\d+[ \t]*([^\n]*)(?:\n([\s\S]*))?$");
+                string author = match.Success ? match.Groups[1].Value.Trim() : string.Empty;
+                string body = match.Success ? match.Groups[2].Value : chunk;
+                string cleanedBody = CleanCommentText(body);
+                if (string.IsNullOrWhiteSpace(cleanedBody)) continue;
+
+                string entry = string.IsNullOrWhiteSpace(author)
+                    ? cleanedBody
+                    : "[" + author + "]: " + cleanedBody;
+                parsedBlocks.Add(Truncate(entry, maxChars));
+            }
+
+            if (parsedBlocks.Count > 1)
+            {
+                DateTimeOffset firstDate;
+                DateTimeOffset lastDate;
+                bool alreadyNewestFirst = TryExtractInlineBlockDate(parsedBlocks[0], out firstDate)
+                    && TryExtractInlineBlockDate(parsedBlocks[parsedBlocks.Count - 1], out lastDate)
+                    && firstDate > lastDate;
+                if (!alreadyNewestFirst)
+                {
+                    parsedBlocks.Reverse();
+                }
+            }
+        }
+        else
+        {
+            string cleaned = CleanCommentText(normalized);
+            if (!string.IsNullOrWhiteSpace(cleaned))
+            {
+                parsedBlocks.Add(Truncate(cleaned, maxChars));
+            }
+        }
+
+        if (parsedBlocks.Count == 0) return;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string existing in result.Comments)
+        {
+            if (!string.IsNullOrWhiteSpace(existing))
+            {
+                seen.Add(NormalizeCommentForDedupe(existing));
+            }
+        }
+
+        foreach (string block in parsedBlocks)
+        {
+            if (result.Comments.Count >= maxCount) break;
+            string dedupeKey = NormalizeCommentForDedupe(block);
+            if (seen.Contains(dedupeKey)) continue;
+            seen.Add(dedupeKey);
+            result.Comments.Add(block);
+        }
+    }
+
+    private static string CleanCommentText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+
+        string cleaned = text;
+        // Remove <style> and <script> blocks entirely
+        cleaned = System.Text.RegularExpressions.Regex.Replace(
+            cleaned,
+            @"<(style|script)\b[^>]*>[\s\S]*?</\1>",
+            " ",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        // Replace block-level HTML tags with newlines and table cells with spaces so adjacent values never merge
+        cleaned = System.Text.RegularExpressions.Regex.Replace(
+            cleaned,
+            @"<br\s*/?>|</?(?:p|div|tr|li|h[1-6]|table|thead|tbody|blockquote|hr)\b[^>]*>",
+            "\n",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        cleaned = System.Text.RegularExpressions.Regex.Replace(
+            cleaned,
+            @"</?(?:td|th)\b[^>]*>",
+            " ",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        // Strip remaining HTML tags while preserving angle-bracket emails (<user@domain>) and numeric comparisons (<10%)
+        cleaned = System.Text.RegularExpressions.Regex.Replace(
+            cleaned,
+            @"</?[a-zA-Z][a-zA-Z0-9:_-]*(?:\s+[^<>]*)?/?>",
+            string.Empty);
+
+        cleaned = System.Net.WebUtility.HtmlDecode(cleaned);
+        cleaned = cleaned.Replace("\u00C2\u00A0", " ").Replace("\u00A0", " ");
+        cleaned = cleaned.Replace("\r\n", "\n").Replace("\r", "\n");
+
+        string[] lines = cleaned.Split('\n');
+        var keptLines = new List<string>(lines.Length);
+        foreach (string rawLine in lines)
+        {
+            string line = System.Text.RegularExpressions.Regex.Replace(rawLine, @"[ \t]+", " ").Trim();
+            if (line.Length > 0)
+            {
+                keptLines.Add(line);
+            }
+        }
+
+        return string.Join("\n", keptLines).Trim();
+    }
+
+    private static bool TryExtractInlineBlockDate(string block, out DateTimeOffset date)
+    {
+        date = DateTimeOffset.MinValue;
+        if (string.IsNullOrWhiteSpace(block)) return false;
+
+        var isoMatch = System.Text.RegularExpressions.Regex.Match(
+            block,
+            @"\b(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?)?)\b");
+        if (isoMatch.Success && DateTimeOffset.TryParse(isoMatch.Groups[1].Value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out date))
+        {
+            return true;
+        }
+
+        var slashMatch = System.Text.RegularExpressions.Regex.Match(
+            block,
+            @"\b(\d{1,2}/\d{1,2}/\d{4}(?:,?\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)?)\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (slashMatch.Success && DateTimeOffset.TryParse(slashMatch.Groups[1].Value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out date))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     private static void CollectInsightFields(object value, string path, Dictionary<string, string> fields)
@@ -1161,6 +1334,12 @@ public static class HsdPortalService
     {
         if (forDebugSummary)
         {
+            // When inline comments were already parsed from the article payload, avoid redundant discussion calls that return 503/404.
+            if (result.Comments != null && result.Comments.Count > 0)
+            {
+                return;
+            }
+
             foreach (string path in new[] { "/children?type=discussion&count=100", "/comments?count=100" })
             {
                 try
@@ -1184,7 +1363,10 @@ public static class HsdPortalService
                     System.Diagnostics.Trace.TraceWarning("Recent HSD discussion response was invalid: {0}", ex.Message);
                 }
             }
-            result.DebugEvidenceLimitation = "Recent discussion comments could not be retrieved; only the returned article history is available.";
+            if (result.Comments == null || result.Comments.Count == 0)
+            {
+                result.DebugEvidenceLimitation = "Recent discussion comments could not be retrieved; only the returned article history is available.";
+            }
             return;
         }
 
@@ -1463,11 +1645,14 @@ string rawTenant = PickByExactOrSuffix(fields, "tenant", "tenant_name", "sightin
         // Keep result.Sysdebug strictly mapped to HSD's actual sysdebug field (no synthetic injection from qrc_vector/target_release/fix_needed_by).
         result.Sysdebug = FirstNonEmpty(PickByExactOrSuffix(fields, "sysdebug", "sighting.sysdebug", "debug_category", "sysdebug_category", "client_platf.bug.sysdebug"), result.Sysdebug);
 
-        result.SysdebugForum = FirstNonEmpty(PickByExactOrSuffix(fields,
-            "sysdebug_forum", "sighting.sysdebug_forum", "debug_forum", "client_platf.bug.sysdebug_forum",
-            "sighting.forum_notes", "forum_notes", "bug.forum_notes",
-            "internal_summary", "ip_sw_graphics.bug.internal_summary", "debug_description", "debug_notes",
-            "fix_description", "bug.fix_description"), result.SysdebugForum);
+        result.SysdebugForum = FirstNonEmpty(
+            PickTextByExactOrSuffix(fields,
+                "sysdebug_forum", "sighting.sysdebug_forum", "debug_forum", "client_platf.bug.sysdebug_forum",
+                "sighting.forum_notes", "forum_notes", "bug.forum_notes"),
+            result.SysdebugForum);
+        result.InternalSummary = FirstNonEmpty(
+            PickTextByExactOrSuffix(fields, "internal_summary"),
+            result.InternalSummary);
         result.MergeId = FirstNonEmpty(PickByExactOrSuffix(fields, "merge_id", "merged_id", "mergeId", "mergedId", "duplicate_id", "duplicated_id", "duplicated_to", "merged_to", "sighting.merge_id", "client_platf.bug.merge_id"), result.MergeId);
         result.PromotedId = FirstNonEmpty(PickByExactOrSuffix(fields, "promoted_id", "promotedId", "sighting.promoted_id", "client_platf.bug.promoted_id", "bug_promoted_id"), result.PromotedId);
         result.MustFixFor = FirstNonEmpty(PickByExactOrSuffix(fields, "must_fix_for", "client_platf.bug.must_fix_for", "target_release", "client_platf.bug.target_release", "fix_needed_by"), result.MustFixFor);
@@ -1738,6 +1923,77 @@ string rawTenant = PickByExactOrSuffix(fields, "tenant", "tenant_name", "sightin
             }
         }
         return null;
+    }
+
+    // Matches exact keys first, then layout-prefixed suffix keys, flattening both scalar strings and JSON arrays/objects.
+    private static string PickTextByExactOrSuffix(IDictionary dict, params string[] keys)
+    {
+        if (dict == null || keys == null || keys.Length == 0) return null;
+
+        foreach (string key in keys)
+        {
+            if (string.IsNullOrWhiteSpace(key) || !dict.Contains(key)) continue;
+            string flattened = FlattenFieldValue(dict[key]);
+            if (!string.IsNullOrEmpty(flattened)) return flattened;
+        }
+
+        foreach (string candidate in keys)
+        {
+            if (string.IsNullOrWhiteSpace(candidate)) continue;
+            string leaf = candidate.Contains(".") ? candidate.Substring(candidate.LastIndexOf('.') + 1) : candidate;
+            foreach (DictionaryEntry entry in dict)
+            {
+                if (entry.Key == null || entry.Value == null) continue;
+                string keyStr = entry.Key.ToString().Trim();
+                if (string.Equals(keyStr, candidate, StringComparison.OrdinalIgnoreCase)
+                    || keyStr.EndsWith("." + leaf, StringComparison.OrdinalIgnoreCase))
+                {
+                    string flattened = FlattenFieldValue(entry.Value);
+                    if (!string.IsNullOrEmpty(flattened)) return flattened;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static string FlattenFieldValue(object val)
+    {
+        if (val == null) return null;
+
+        string scalar = val as string;
+        if (scalar != null)
+        {
+            string trimmed = scalar.Trim();
+            return (trimmed.Length == 0 || string.Equals(trimmed, "null", StringComparison.OrdinalIgnoreCase)) ? null : trimmed;
+        }
+
+        IList list = val as IList;
+        if (list != null)
+        {
+            var parts = new List<string>();
+            foreach (object item in list)
+            {
+                string part = FlattenFieldValue(item);
+                if (!string.IsNullOrEmpty(part)) parts.Add(part);
+            }
+            return parts.Count > 0 ? string.Join("\n", parts) : null;
+        }
+
+        IDictionary map = val as IDictionary;
+        if (map != null)
+        {
+            string text = FirstNonEmpty(
+                FlattenFieldValue(map.Contains("text") ? map["text"] : null),
+                FlattenFieldValue(map.Contains("body") ? map["body"] : null),
+                FlattenFieldValue(map.Contains("description") ? map["description"] : null),
+                FlattenFieldValue(map.Contains("content") ? map["content"] : null),
+                FlattenFieldValue(map.Contains("value") ? map["value"] : null),
+                FlattenFieldValue(map.Contains("summary") ? map["summary"] : null));
+            return text;
+        }
+
+        string fallback = val.ToString().Trim();
+        return (fallback.Length == 0 || string.Equals(fallback, "null", StringComparison.OrdinalIgnoreCase)) ? null : fallback;
     }
 
     private static string PickSteppingValue(IDictionary fields, string existing)

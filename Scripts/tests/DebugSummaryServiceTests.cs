@@ -1746,14 +1746,16 @@ public static class DebugSummaryServiceTests
         CheckPortalConfigurationSplit();
         CheckAssistantFeatureConfiguration();
         CheckDebugSummaryRecovery();
-        string conciseSummary = "Root cause traced to driver v32.0.101; candidate fix is available and pending verification on customer units.";
+        string conciseSummary = "The SDR root cause is confirmed as an OS-versus-driver max-brightness mismatch from DID 2.1 (80/500 vs. 240/1100 nits) on driver v32.0.101. Next step is a driver dev review.";
         object[] valid = { "\r\n" + conciseSummary + "\r\n", null };
-        Check((bool)Invoke("TryNormalizeDebugSummary", valid), "Valid 1-2 sentence summary was rejected.");
+        Check((bool)Invoke("TryNormalizeDebugSummary", valid), "Valid 1-2 sentence summary with version decimals/abbreviations was rejected.");
         Check((string)valid[1] == conciseSummary, "Valid summary text was unexpectedly altered.");
         foreach (string invalid in new[] {
             "", "- Bullet line.", "* Another bullet.", "**Issue Summary**",
             "# Heading", "Per WW49.2: Fix available.", "According to comments: Pending test.",
-            "Status: Open.", "Issue hangs. [Suggestion] Retry test.", new string('x', 490)
+            "Status: Open.", "Issue hangs. [Suggestion] Retry test.",
+            "Sentence one. Sentence two. Sentence three. Sentence four.",
+            new string('x', 490)
         })
         {
             Check(!(bool)Invoke("TryNormalizeDebugSummary", new object[] { invalid, null }),
@@ -1779,7 +1781,7 @@ public static class DebugSummaryServiceTests
         Check(context.Contains("Sysdebug Forum (latest entries):") && context.Contains("WW49.2: Latest driver tested.")
             && !context.Contains("WW43.1: Very old entry."),
             "FormatForDebugSummary did not retain the latest 6 WW entries from sysdebug_forum.");
-        Check(context.Contains("Verification remains pending."), "Discussion comments were omitted.");
+        Check(context.Contains("Discussion Comment #1 (newest):") && context.Contains("Verification remains pending."), "Discussion comments were omitted or lacked newest-first labeling.");
         Check(HsdPortalService.FormatForDebugSummary(new HsdArticleData(), "Missing") == "",
             "An unavailable article was treated as evidence.");
         HsdArticleData emptyForumArticle = new HsdArticleData {
@@ -1831,6 +1833,69 @@ public static class DebugSummaryServiceTests
             .Invoke(null, new object[] { new Hashtable { {"comments", many} }, shared, false });
         Check(shared.Comments.Count == 12 && shared.Comments[0].EndsWith("Day 1"),
             "The shared comment parser did not retain inline comments within MaxComments.");
+
+        // Verify string-typed HSDES inline comments ("++++<id> <author>" oldest-first, non-incremental IDs, HTML tags, exact version preservation)
+        var inlineBlocks = new System.Text.StringBuilder();
+        string[] nonIncrementalIds = { "1668030985", "1567412544", "1668038509", "1567413255", "1668042281", "1567418810",
+            "1668050001", "1567419900", "1668051111", "1567420000", "1668052222", "1567421469" };
+        for (int idx = 0; idx < nonIncrementalIds.Length; idx++)
+        {
+            inlineBlocks.AppendLine("++++" + nonIncrementalIds[idx] + " engineer" + (idx + 1));
+            if (idx == nonIncrementalIds.Length - 1)
+            {
+                inlineBlocks.AppendLine("<div><p>Tested&nbsp;driver <b>v32.0.101.9094</b>, IFWI <code>W7CN07WW-FVT2</code>, FW 0x1A2B, path \\\\share\\drop\\fix_v2.bin &lt;10% repro; contact <dev@intel.com>.</p><style>.x{color:red}</style></div>");
+            }
+            else
+            {
+                inlineBlocks.AppendLine("<p>Update #" + (idx + 1) + " from log check.</p>");
+            }
+        }
+        var inlineStringArticle = new HsdArticleData { Comments = new List<string>() };
+        typeof(HsdPortalService).GetMethod("ParseInlineComments", BindingFlags.NonPublic | BindingFlags.Static)
+            .Invoke(null, new object[] { new Hashtable { {"comments", inlineBlocks.ToString()} }, inlineStringArticle, true });
+        Check(inlineStringArticle.Comments.Count == 10,
+            "String-typed inline comments should retain the latest 10 blocks for debug summary (got " + inlineStringArticle.Comments.Count + ").");
+        Check(inlineStringArticle.Comments[0].StartsWith("[engineer12]: ")
+            && inlineStringArticle.Comments[0].Contains("v32.0.101.9094")
+            && inlineStringArticle.Comments[0].Contains("W7CN07WW-FVT2")
+            && inlineStringArticle.Comments[0].Contains("0x1A2B")
+            && inlineStringArticle.Comments[0].Contains("\\\\share\\drop\\fix_v2.bin")
+            && inlineStringArticle.Comments[0].Contains("<10%")
+            && inlineStringArticle.Comments[0].Contains("<dev@intel.com>")
+            && !inlineStringArticle.Comments[0].Contains("<div>")
+            && !inlineStringArticle.Comments[0].Contains("color:red"),
+            "Latest string-typed inline comment lost versions/paths or failed to strip HTML: " + inlineStringArticle.Comments[0]);
+        Check(inlineStringArticle.Comments[9].StartsWith("[engineer3]: "),
+            "Oldest-first reversal did not select the 10 newest comments (10th was: " + inlineStringArticle.Comments[9] + ").");
+
+        // Verify newest-first inline string comments with dates are NOT reversed
+        string newestFirstInline = "++++1567421469 eng_new\n2026-12-03 Latest fix validated on IFWI 1.2.3.\n++++1567412544 eng_old\n2026-11-29 Initial triage started.";
+        var newestFirstArticle = new HsdArticleData { Comments = new List<string>() };
+        typeof(HsdPortalService).GetMethod("ParseInlineComments", BindingFlags.NonPublic | BindingFlags.Static)
+            .Invoke(null, new object[] { new Hashtable { {"comments", newestFirstInline} }, newestFirstArticle, true });
+        Check(newestFirstArticle.Comments.Count == 2 && newestFirstArticle.Comments[0].StartsWith("[eng_new]: "),
+            "Already newest-first inline comments with dates should not be reversed.");
+
+        // Verify internal_summary applies ONLY to promoted tickets, handles JSON arrays, and FormatForDebugSummary excludes fix_description
+        var promotedParsed = new HsdArticleData { FetchSuccess = true, ArticleId = "14029217152", Comments = new List<string>() };
+        string promotedJson = "{\"data\":[{\"id\":\"14029217152\",\"status\":\"open\",\"fix_description\":\"Fix in branch\",\"ip_sw_graphics.bug.internal_summary\":[\"[Sysdebug Update WW49.4]: HDR brightness mismatch confirmed.\",\"Panel B target=1100nits.\"]}]}";
+        typeof(HsdPortalService).GetMethod("ParseArticleJson", BindingFlags.NonPublic | BindingFlags.Static)
+            .Invoke(null, new object[] { promotedJson, promotedParsed });
+        Check(string.IsNullOrEmpty(promotedParsed.SysdebugForum)
+            && promotedParsed.InternalSummary.Contains("HDR brightness mismatch confirmed")
+            && promotedParsed.InternalSummary.Contains("Panel B target=1100nits"),
+            "Array-typed *.internal_summary should be captured into InternalSummary without polluting SysdebugForum.");
+        string asPrimary = HsdPortalService.FormatForDebugSummary(promotedParsed, "Current Sighting 14029217152", false);
+        string asPromoted = HsdPortalService.FormatForDebugSummary(promotedParsed, "Promoted Ticket 14029217152", true);
+        Check(!asPrimary.Contains("HDR brightness mismatch") && !asPrimary.Contains("Fix in branch"),
+            "Primary sightings must not use internal_summary or fix_description in debug summary.");
+        Check(asPromoted.Contains("Internal Summary (latest entries):")
+            && asPromoted.Contains("HDR brightness mismatch confirmed")
+            && !asPromoted.Contains("Fix in branch"),
+            "Promoted tickets should use internal_summary when sysdebug_forum is absent and exclude fix_description.");
+        DateTimeOffset promotedWwDate;
+        Check(HsdPortalService.TryExtractLatestDebugActivityDate(promotedParsed, out promotedWwDate, true),
+            "Bracketed WW tag inside promoted internal_summary should be recognized for staleness calculation.");
 
         string followUpPrompt = (string)Invoke("BuildFollowUpPrompt", "123", "", "Hang", "open", "sysdebug-info",
             context, "- Previous finding.", "What was tried?");
