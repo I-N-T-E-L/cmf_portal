@@ -39,17 +39,17 @@ test('Issue List preserves the reference column order with separate promoted fie
     assert.equal((page.match(/id="issueColumnPicker"/g) || []).length, 1);
 });
 
-test('Issue List edit lives in S.No column, AI Issue Details beneath Title, and AI Debug Summary in Status', () => {
+test('Issue List edit lives in S.No column and AI actions live beneath Title', () => {
     const grid = page.match(/<asp:GridView ID="overall_request_details"[\s\S]*?<\/asp:GridView>/)[0];
     const snoCol = grid.match(/<asp:TemplateField HeaderText="S.No"[\s\S]*?<\/asp:TemplateField>/)[0];
     const titleCol = grid.match(/<asp:TemplateField HeaderText="Title"[\s\S]*?<\/asp:TemplateField>/)[0];
     assert.doesNotMatch(grid, /HeaderText="Actions"|issue-row-actions-menu/);
-    assert.doesNotMatch(titleCol, /runIssueRowAiAction\(this, 'debug'\)/);
+    assert.match(titleCol, /runIssueRowAiAction\(this, 'debug'\)/);
     assert.match(titleCol, /runIssueRowAiAction\(this, 'details'\)/);
     for (const command of ['Edit', 'Update', 'Cancel']) assert.ok(snoCol.includes('CommandName="' + command + '"'));
-    assert.match(theme, /\.issue-title-cell-row\s*\{[\s\S]*?display:\s*flex/);
-    assert.match(theme, /\.status-cell-wrap\s*\{[\s\S]*?flex-direction:\s*row/);
-    assert.match(theme, /\.issue-debug-chip-btn\s*\{[\s\S]*?color:\s*#0069d0/);
+    assert.match(theme, /td\.field-title\s*\{[\s\S]*?display:\s*flex/);
+    assert.match(theme, /\.issue-title-text\s*\{[\s\S]*?margin:\s*auto 0/);
+    assert.match(theme, /\.issue-title-action:is\(:hover, :focus\) \.issue-action-label/);
     const main = fs.readFileSync(path.join(root, 'Scripts', 'cmf-portal-main.js'), 'utf8');
     const action = main.match(/function runIssueRowAiAction\([^)]*\) \{[\s\S]*?\r?\n\}/)[0];
     const clicks = [];
@@ -59,7 +59,7 @@ test('Issue List edit lives in S.No column, AI Issue Details beneath Title, and 
     const trigger = { closest: () => ({ querySelector: selector => ({ click: () => clicks.push(selector) }) }) };
     context.runIssueRowAiAction(trigger, 'debug');
     context.runIssueRowAiAction(trigger, 'details');
-    assert.deepEqual(clicks, ['.field-status .status-debug-summary-btn', '.field-sightingid .issue-details-ai-btn']);
+    assert.deepEqual(clicks, ['.field-status .issue-details-ai-btn', '.field-sightingid .issue-details-ai-btn']);
     context.runIssueRowAiAction({ closest: () => ({ querySelector: () => null }) }, 'debug');
     assert.equal(notices.length, 1);
 });

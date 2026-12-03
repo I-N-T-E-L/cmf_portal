@@ -9607,13 +9607,16 @@ LEFT JOIN " + deduplicatedDesignTableSql + @" AS d
             primaryStatusToDisplay = string.Empty;
         }
 
-        string onclick = "openAiDebugSummaryModal(\"" + JsEncode(sightingIdValue) + "\", \"" + JsEncode(titleValue) + "\", \"" + JsEncode(FormatDateOnly(submittedDateValue)) + "\", \"" + JsEncode(statusValue) + "\")";
+        string sysdebug = sysdebugValue == null || sysdebugValue == DBNull.Value ? string.Empty : sysdebugValue.ToString().Replace("\r", " ").Replace("\n", " ").Trim();
+        string onclick = "openAiSummaryModal(\"" + JsEncode(sightingIdValue) + "\", \"" + JsEncode(titleValue) + "\", \"" + JsEncode(FormatDateOnly(submittedDateValue)) + "\", \"" + JsEncode(statusValue) + "\", \"" + JsEncode(sysdebugValue) + "\", \"AI Debug Summary\")";
 
         return "<div class=\"status-cell-wrap status-cell-wrap-compact\">" +
-            "<div class=\"status-one-line\">" + HttpUtility.HtmlEncode(string.IsNullOrWhiteSpace(primaryStatusToDisplay) ? "unknown" : primaryStatusToDisplay) + "</div>" +
             "<div class=\"status-row status-row-primary\">" +
-                "<button type=\"button\" class=\"status-debug-summary-btn issue-debug-chip-btn\" onclick='" + onclick + "' title=\"AI Debug Summary\" aria-label=\"AI Debug Summary\"><span class=\"issue-chip-icon\" aria-hidden=\"true\">&#10024;</span><span class=\"issue-chip-label\">Debug Summary</span></button>" +
+                "<span class=\"status-label-group\">" +
+                "<button type=\"button\" class=\"ai-summary-btn ai-summary-btn-inline issue-details-ai-btn\" style=\"padding: 2px 8px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid #7cb5ec; background-color: #f3f9ff; font-size: 14px; width: 26px; height: 26px; margin-right: 6px;\" onclick='" + onclick + "' title=\"AI Debug Summary\" aria-label=\"AI Debug Summary\">&#10024;</button>" +
+                "</span>" +
             "</div>" +
+            "<div class=\"status-one-line\">" + HttpUtility.HtmlEncode(string.IsNullOrWhiteSpace(primaryStatusToDisplay) ? "unknown" : primaryStatusToDisplay) + "</div>" +
             "</div>";
     }
 
@@ -9868,59 +9871,6 @@ LEFT JOIN " + deduplicatedDesignTableSql + @" AS d
     }
 
     [WebMethod(EnableSession = true)]
-    public static AiSummaryResponse GetAiDebugSummary(
-        string issueId,
-        string title,
-        string submittedDate,
-        string status,
-        string platform,
-        bool forceRefresh)
-    {
-        try
-        {
-            string resolvedPlatform = platform;
-            if (string.IsNullOrWhiteSpace(resolvedPlatform) && HttpContext.Current != null && HttpContext.Current.Session != null)
-            {
-                resolvedPlatform = HttpContext.Current.Session[IssuePendingPlatformSessionKey] as string;
-                if (string.IsNullOrWhiteSpace(resolvedPlatform))
-                {
-                    resolvedPlatform = HttpContext.Current.Session["selectedPlatform"] as string;
-                }
-            }
-
-            if (!IsAllowedOrOverallPlatform(resolvedPlatform))
-            {
-                return new AiSummaryResponse
-                {
-                    Success = false,
-                    Message = "Invalid platform input for debug summary generation."
-                };
-            }
-
-            string issueContext = BuildIssueSummaryContext(NormalizePlatformForLookup(resolvedPlatform), issueId, true);
-            AiSummaryRequest request = new AiSummaryRequest
-            {
-                IssueId = issueId,
-                Title = title,
-                SubmittedDate = submittedDate,
-                Status = status,
-                Sysdebug = string.Empty,
-                ContextDetails = issueContext
-            };
-
-            return AiSummaryService.GenerateIssueSummary(request, forceRefresh);
-        }
-        catch (Exception ex)
-        {
-            return new AiSummaryResponse
-            {
-                Success = false,
-                Message = "AI Debug Summary generation failed: " + ex.Message
-            };
-        }
-    }
-
-    [WebMethod(EnableSession = true)]
     public static AiSummaryResponse AskIssueAiFollowUp(
         string issueId,
         string title,
@@ -9952,7 +9902,9 @@ LEFT JOIN " + deduplicatedDesignTableSql + @" AS d
                 };
             }
 
-            string issueContext = BuildIssueSummaryContext(NormalizePlatformForLookup(resolvedPlatform), issueId, false);
+            bool forDebugSummary = !string.Equals(mode, "AI issue details", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(mode, "details", StringComparison.OrdinalIgnoreCase);
+            string issueContext = BuildIssueSummaryContext(NormalizePlatformForLookup(resolvedPlatform), issueId, forDebugSummary);
 
             AiSummaryRequest request = new AiSummaryRequest
             {
@@ -9960,11 +9912,11 @@ LEFT JOIN " + deduplicatedDesignTableSql + @" AS d
                 Title = title,
                 SubmittedDate = submittedDate,
                 Status = status,
-                Sysdebug = sysdebug,
+                Sysdebug = forDebugSummary ? string.Empty : sysdebug,
                 ContextDetails = issueContext
             };
 
-            return AiSummaryService.GenerateFollowUpResponse(request, question ?? string.Empty, false);
+            return AiSummaryService.GenerateFollowUpResponse(request, question ?? string.Empty, forDebugSummary);
         }
         catch (Exception ex)
         {
@@ -10451,7 +10403,7 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
                     Success = false,
                     CpId = cpId,
                     Title = title,
-                    Message = BuildLiveHsdUnavailableMessage(hsdContext)
+                    Message = "HSD Live API response has failed. Please refresh the portal."
                 };
             }
             title = ResolveSightingTitle(cpId, title, hsdContext);
@@ -10530,7 +10482,7 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
                 {
                     Success = false,
                     CpId = cpId,
-                    Message = BuildLiveHsdUnavailableMessage(hsdContext)
+                    Message = "HSD Live API response has failed. Please refresh the portal."
                 };
             }
             title = ResolveSightingTitle(cpId, title, hsdContext);
@@ -10638,7 +10590,7 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
                 return new SightingQualityValidationTraceResponse
                 {
                     Success = false,
-                    Message = BuildLiveHsdUnavailableMessage(hsdContext)
+                    Message = "HSD Live API response has failed. Please refresh the portal."
                 };
             }
 
@@ -10848,7 +10800,7 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
                     IssueId = cpId,
                     PromotedId = "NA",
                     Title = title,
-                    Message = BuildLiveHsdUnavailableMessage(contextDetails)
+                    Message = "HSD Live API response has failed. Please refresh the portal."
                 };
             }
             title = ResolveSightingTitle(cpId, title, contextDetails);
@@ -10896,7 +10848,7 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
                 return new AiSummaryResponse
                 {
                     Success = false,
-                    Message = BuildLiveHsdUnavailableMessage(contextDetails)
+                    Message = "HSD Live API response has failed. Please refresh the portal."
                 };
             }
             title = ResolveSightingTitle(cpId, title, contextDetails);
@@ -10978,7 +10930,7 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
                 return new AiSummaryResponse
                 {
                     Success = false,
-                    Message = BuildLiveHsdUnavailableMessage(contextDetails)
+                    Message = "HSD Live API response has failed. Please refresh the portal."
                 };
             }
             title = ResolveSightingTitle(cpId, title, contextDetails);
@@ -11015,7 +10967,7 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
                 return new AiSummaryResponse
                 {
                     Success = false,
-                    Message = BuildLiveHsdUnavailableMessage(contextDetails)
+                    Message = "HSD Live API response has failed. Please refresh the portal."
                 };
             }
             title = ResolveSightingTitle(cpId, title, contextDetails);
@@ -11169,7 +11121,7 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
                 return new CmfSightingChatResponse
                 {
                     Success = false,
-                    Message = BuildLiveHsdUnavailableMessage(contextDetails)
+                    Message = "HSD Live API response has failed. Please refresh the portal."
                 };
             }
             title = ResolveSightingTitle(cpId, title, contextDetails);
@@ -11480,16 +11432,7 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
             else
             {
                 // SQL DB fallback intentionally removed for CMF Analysis: if live HSD API fails, do not score stale/incomplete DB rows.
-                string fetchError = article != null && !string.IsNullOrWhiteSpace(article.FetchError)
-                    ? article.FetchError.Trim()
-                    : string.Empty;
-                string unavailableContext = string.IsNullOrWhiteSpace(fetchError)
-                    ? "External Evidence Status: Unavailable"
-                    : "External Evidence Status: Unavailable\nHSD Fetch Error: " + fetchError;
-                // Brief negative cache (8s) prevents parallel modal WebMethods from stacking multiple 25s timeouts;
-                // clicking Refresh calls InvalidateSightingDataCache and evicts this key immediately.
-                HttpRuntime.Cache.Insert(cacheKey, unavailableContext, null, DateTime.UtcNow.AddSeconds(8), System.Web.Caching.Cache.NoSlidingExpiration);
-                return unavailableContext;
+                return "External Evidence Status: Unavailable";
             }
 
             string context = builder.ToString().Trim();
@@ -11508,53 +11451,6 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
     {
         return string.IsNullOrWhiteSpace(context)
             || context.IndexOf("External Evidence Status: Unavailable", StringComparison.OrdinalIgnoreCase) >= 0;
-    }
-
-    private static string BuildLiveHsdUnavailableMessage(string context)
-    {
-        if (!string.IsNullOrWhiteSpace(context))
-        {
-            if (context.IndexOf("HTTP 401", StringComparison.OrdinalIgnoreCase) >= 0
-                || context.IndexOf("Unauthorized", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                if (HsdPortalService.IsApiTokenConfigured())
-                {
-                    return "HSDES API authentication failed (HTTP 401). The configured server HSDES token was rejected or expired; please contact the portal administrator.";
-                }
-
-                bool isLocalHost = true;
-                try
-                {
-                    if (HttpContext.Current != null && HttpContext.Current.Request != null)
-                    {
-                        isLocalHost = HttpContext.Current.Request.IsLocal;
-                    }
-                }
-                catch { }
-
-                if (isLocalHost)
-                {
-                    return "HSDES authentication failed (HTTP 401 — Windows domain Kerberos session is missing or expired). Confirm corporate VPN is connected, lock & unlock Windows (Win + L) with your Intel password to refresh your domain session, then click Refresh.";
-                }
-
-                return "HSDES authentication failed (HTTP 401) on the portal server. Please contact the portal administrator to check the server's HSDES service credentials or API token.";
-            }
-
-            if (context.IndexOf("HTTP 403", StringComparison.OrdinalIgnoreCase) >= 0
-                || context.IndexOf("Forbidden", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return "HSDES access denied (HTTP 403). Your account may not have permission to view this sighting in HSDES.";
-            }
-
-            if (context.IndexOf("timed out", StringComparison.OrdinalIgnoreCase) >= 0
-                || context.IndexOf("Timeout", StringComparison.OrdinalIgnoreCase) >= 0
-                || context.IndexOf("unreachable", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return "HSDES Live API timed out or is unreachable. Check your corporate VPN connection and click Refresh.";
-            }
-        }
-
-        return "HSD Live API response has failed. Please refresh the portal.";
     }
 
     [WebMethod(EnableSession = true)]

@@ -17500,7 +17500,10 @@ td:nth-child(odd), th:nth-child(odd) {
                     return;
                 }
                 var summary = result.Summary || 'No summary content returned.';
-                var preparedSummary = prepareAiSummaryForDrawer(summary);
+                var isDebugSummary = payload.mode !== 'AI issue details';
+                var preparedSummary = isDebugSummary
+                    ? { body: summary, confidence: '', status: payload.status || 'N/A' }
+                    : prepareAiSummaryForDrawer(summary);
                 if (result.Confidence && !preparedSummary.confidence) {
                     preparedSummary.confidence = result.Confidence + '%';
                 }
@@ -17522,9 +17525,12 @@ td:nth-child(odd), th:nth-child(odd) {
                     statusBadgeNode.textContent = 'Status: ' + summaryStatus;
                     statusBadgeNode.className = 'ai-summary-status-value ' + getAiStatusClass(summaryStatus);
                 }
-                var assistantSummary = prepareIssueDetailsForDrawer(summary);
+                // Build the assistant message that represents the summary (chat-first layout)
+                var assistantSummary = isDebugSummary
+                    ? preparedSummary.body
+                    : prepareIssueDetailsForDrawer(summary);
 
-                window._aiSummaryLastText = summary;
+                window._aiSummaryLastText = payload.mode === 'AI issue details' ? summary : assistantSummary;
 
                 // Hide heavy fixed copy/regen buttons permanently when in chat
                 if (actionsNode) {
@@ -17533,7 +17539,8 @@ td:nth-child(odd), th:nth-child(odd) {
 
                 // Chat-first UI: hide the standalone body and render the summary as the first assistant message
                 if (!window._aiChatStore) window._aiChatStore = {}; // issueId => [{role,text}, ...]
-                window._aiCurrentIssueId = (payload.issueId || '') + '_' + (payload.mode || 'AI issue details');
+                window._aiCurrentIssueId = (payload.issueId || '') + '_' + (payload.mode || 'AI Debug Summary')
+                    + (isDebugSummary ? '_debug-recent-v14' : '');
 
                 var chat = document.getElementById('aiSummaryChat');
                 var messages = document.getElementById('aiSummaryChatMessages');
@@ -17576,149 +17583,62 @@ td:nth-child(odd), th:nth-child(odd) {
             });
         }
 
-        function openAiDebugSummaryModal(issueId, title, submittedDate, status) {
-            var bg = document.getElementById('aiDebugSummaryModalBg');
-            var modal = document.getElementById('aiDebugSummaryModal');
-            var idNode = document.getElementById('aiDebugSummaryIssueId');
-            var linkNode = document.getElementById('aiDebugSummaryHsdLink');
-            var statusNode = document.getElementById('aiDebugSummaryStatus');
-            var dateNode = document.getElementById('aiDebugSummaryDate');
-            var bodyNode = document.getElementById('aiDebugSummaryBody');
-            if (!bg || !modal || !bodyNode) return;
+        function formatDebugSummaryBullets(rawText) {
+            var text = String(rawText || '').trim();
+            if (!/^\s*[-*•]/m.test(text)) {
+                return renderMarkdown(escapeHtml(text).replace(/\n/g, '\n'));
+            }
 
-            if (typeof closeAiSummaryDrawer === 'function') closeAiSummaryDrawer();
-            if (typeof closeCmfRecDrawer === 'function') closeCmfRecDrawer();
+            var lines = text.split('\n');
+            var findings = [];
+            var suggestions = [];
 
-            var cleanId = String(issueId || '').trim();
-            if (idNode) idNode.textContent = cleanId || 'N/A';
-            if (linkNode) {
-                if (cleanId) {
-                    linkNode.href = 'https://hsdes.intel.com/appstore/article/#/' + encodeURIComponent(cleanId);
-                    linkNode.title = 'Open sighting ' + cleanId + ' in HSD';
+            lines.forEach(function (rawLine) {
+                var line = rawLine.replace(/^\s*[-*•]\s*/, '').trim();
+                if (!line) return;
+                var isSuggestion = /^(?:\[(?:debug\s+)?suggestion\]|suggestion\s*:|recommended(?:\s+next\s+step)?\s*:|next\s+step\s*:)/i.test(line) ||
+                    (/^(?:complete|test|verify|run|check|isolate|proceed|try)\b/i.test(line) && (findings.length >= 2 || suggestions.length > 0));
+
+                if (isSuggestion) {
+                    var clean = line.replace(/^(?:\[(?:debug\s+)?suggestion\]|suggestion\s*:|recommended(?:\s+next\s+step)?\s*:|next\s+step\s*:)\s*/i, '').trim();
+                    suggestions.push(clean);
                 } else {
-                    linkNode.href = '#';
-                }
-            }
-            if (statusNode) {
-                var cleanStatus = String(status || '').trim() || 'N/A';
-                statusNode.textContent = cleanStatus;
-                statusNode.className = 'ai-debug-status-pill ' + getAiStatusClass(cleanStatus);
-            }
-            if (dateNode) dateNode.textContent = String(submittedDate || '').trim() || 'N/A';
-
-            window._aiDebugSummaryPayload = {
-                issueId: cleanId,
-                title: String(title || ''),
-                submittedDate: String(submittedDate || ''),
-                status: String(status || ''),
-                platform: getIssuePendingPlatformValue(),
-                forceRefresh: false
-            };
-            window._aiDebugSummaryText = '';
-
-            bg.classList.add('show');
-            modal.classList.add('show');
-            modal.setAttribute('aria-hidden', 'false');
-
-            fetchAiDebugSummary(window._aiDebugSummaryPayload);
-        }
-
-        function fetchAiDebugSummary(payload) {
-            var bodyNode = document.getElementById('aiDebugSummaryBody');
-            var refreshBtn = document.getElementById('btnAiDebugRefresh');
-            var copyBtn = document.getElementById('btnAiDebugCopy');
-            if (!bodyNode || !payload) return;
-
-            if (refreshBtn) {
-                refreshBtn.disabled = true;
-                refreshBtn.classList.add('is-spinning');
-            }
-            if (copyBtn) copyBtn.disabled = true;
-
-            bodyNode.innerHTML =
-                '<div class="ai-debug-loading">' +
-                    '<div class="ai-debug-loading-label">&#10024; Generating latest debug summary...</div>' +
-                    '<div class="ai-skeleton-line" style="width: 100%; height: 13px;"></div>' +
-                    '<div class="ai-skeleton-line" style="width: 82%; height: 13px;"></div>' +
-                '</div>';
-
-            fetch('CMF_Web_portal.aspx/GetAiDebugSummary', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json; charset=utf-8' },
-                body: JSON.stringify(payload)
-            })
-            .then(function (response) { return response.json(); })
-            .then(function (data) {
-                var result = data && data.d ? data.d : data;
-                if (!result || result.Success !== true) {
-                    var errMsg = (result && result.Message) ? result.Message : 'Unable to generate AI Debug Summary.';
-                    bodyNode.innerHTML =
-                        '<div class="ai-debug-error-box">' +
-                            escapeHtml(errMsg) +
-                            ' <a href="#" onclick="regenerateAiDebugSummary(); return false;" style="color:#005fc7; font-weight:600; text-decoration:underline; margin-left:4px;">Retry</a>' +
-                        '</div>';
-                    return;
-                }
-
-                var summaryText = String(result.Summary || '').trim();
-                var stalenessNote = result.IsStale && result.StalenessNote ? String(result.StalenessNote).trim() : '';
-                window._aiDebugSummaryText = stalenessNote ? (summaryText + '\n' + stalenessNote) : summaryText;
-
-                var html = '<p class="ai-debug-summary-text">' + escapeHtml(summaryText) + '</p>';
-                if (stalenessNote) {
-                    html += '<div class="ai-debug-staleness-note"><i class="far fa-clock" aria-hidden="true"></i><span>' + escapeHtml(stalenessNote) + '</span></div>';
-                }
-                bodyNode.innerHTML = html;
-                if (copyBtn) copyBtn.disabled = !summaryText;
-            })
-            .catch(function () {
-                bodyNode.innerHTML =
-                    '<div class="ai-debug-error-box">Error while calling AI Debug Summary service. ' +
-                        '<a href="#" onclick="regenerateAiDebugSummary(); return false;" style="color:#005fc7; font-weight:600; text-decoration:underline;">Retry</a>' +
-                    '</div>';
-            })
-            .finally(function () {
-                if (refreshBtn) {
-                    refreshBtn.disabled = false;
-                    refreshBtn.classList.remove('is-spinning');
+                    findings.push(line);
                 }
             });
-        }
 
-        function regenerateAiDebugSummary() {
-            if (!window._aiDebugSummaryPayload) return;
-            window._aiDebugSummaryPayload.forceRefresh = true;
-            fetchAiDebugSummary(window._aiDebugSummaryPayload);
-        }
-
-        function copyAiDebugSummary() {
-            var text = window._aiDebugSummaryText || '';
-            if (!text) return;
-            var copyBtn = document.getElementById('btnAiDebugCopy');
-            var onCopied = function () {
-                if (copyBtn) {
-                    var originalHtml = copyBtn.innerHTML;
-                    copyBtn.innerHTML = '<span style="color:#15803d;font-weight:700;font-size:15px;">&#10003;</span>';
-                    setTimeout(function () { copyBtn.innerHTML = originalHtml; }, 1800);
+            if (suggestions.length === 0 && findings.length > 2) {
+                var last = findings[findings.length - 1];
+                if (/^(?:complete|test|verify|run|check|isolate|try|investigate|ensure)\b/i.test(last)) {
+                    suggestions.unshift(findings.pop());
                 }
-                showPortalToast('Debug summary copied');
-            };
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(text).then(onCopied).catch(function () {
-                    showPortalToast('Copy failed — try selecting text manually');
-                });
-            } else {
-                showPortalToast('Clipboard not available in this browser');
             }
-        }
 
-        function closeAiDebugSummaryModal() {
-            var bg = document.getElementById('aiDebugSummaryModalBg');
-            var modal = document.getElementById('aiDebugSummaryModal');
-            if (!bg || !modal) return;
-            bg.classList.remove('show');
-            modal.classList.remove('show');
-            modal.setAttribute('aria-hidden', 'true');
+            var html = '<div class="debug-summary-wrapper">';
+            if (findings.length > 0) {
+                html += '<div class="debug-findings-block"><ul class="debug-findings-list">';
+                findings.forEach(function (f) {
+                    html += '<li>' + escapeHtml(f) + '</li>';
+                });
+                html += '</ul></div>';
+            }
+
+            if (suggestions.length > 0) {
+                html += '<div class="debug-suggestions-card">';
+                html += '<div class="debug-suggestions-header">';
+                html += '<span class="debug-suggestions-badge"><i class="fas fa-lightbulb" aria-hidden="true"></i> Actionable Debug Suggestions</span>';
+                html += '</div>';
+                html += '<div class="debug-suggestions-body">';
+                suggestions.forEach(function (s) {
+                    html += '<div class="debug-suggestion-item">';
+                    html += '<span class="debug-suggestion-bullet">➜</span>';
+                    html += '<div class="debug-suggestion-text">' + escapeHtml(s) + '</div>';
+                    html += '</div>';
+                });
+                html += '</div></div>';
+            }
+            html += '</div>';
+            return html;
         }
 
         function prepareIssueDetailsForDrawer(summary) {
@@ -17868,14 +17788,17 @@ td:nth-child(odd), th:nth-child(odd) {
             // Check if text already contains our injected structured HTML wrappers (e.g. from prepareIssueDetailsForDrawer)
             if (text.indexOf('class="issue-details-grid"') > -1) {
                 inner.innerHTML = text; // Inject raw HTML
+            } else if (window._aiSummaryLastPayload && (window._aiSummaryLastPayload.mode === 'AI Debug Summary' || window._aiSummaryLastPayload.mode === 'AI Summary')) {
+                inner.innerHTML = formatDebugSummaryBullets(text);
             } else {
                 inner.innerHTML = renderMarkdown(escapeHtml(text).replace(/\n/g, '\n'));
             }
 
             if (role === 'assistant' && window._aiSummaryLastPayload) {
                 var isAI_IssueDetails = window._aiSummaryLastPayload.mode === 'AI issue details';
+                var isAI_Summary = window._aiSummaryLastPayload.mode === 'AI Summary' || window._aiSummaryLastPayload.mode === 'AI Debug Summary';
 
-                if (isAI_IssueDetails) {
+                if (isAI_IssueDetails || isAI_Summary) {
                     var actionRibbon = document.createElement('div');
                     actionRibbon.className = 'ai-chat-msg-actions';
                     actionRibbon.style.cssText = 'display: flex; gap: 12px; margin-top: 8px; justify-content: flex-end; align-items: center; color: #5c7087; font-size: 13px;';
@@ -18048,11 +17971,6 @@ td:nth-child(odd), th:nth-child(odd) {
         document.addEventListener('keydown', function (event) {
             if (event.key !== 'Escape') {
                 return;
-            }
-
-            var debugModal = document.getElementById('aiDebugSummaryModal');
-            if (debugModal && debugModal.classList.contains('show')) {
-                closeAiDebugSummaryModal();
             }
 
             var drawer = document.getElementById('aiSummaryDrawer');
@@ -26198,7 +26116,6 @@ td:nth-child(odd), th:nth-child(odd) {
                 promotedIdNode.removeAttribute('aria-label');
                 promotedIdNode.textContent = hasPromoted ? clean : 'NA';
             }
-            if (typeof closeAiDebugSummaryModal === 'function') closeAiDebugSummaryModal();
             if (promotedLinkNode) {
                 if (hasPromoted) {
                     promotedLinkNode.href = 'https://hsdes.intel.com/appstore/article/#/' + encodeURIComponent(clean);
@@ -27963,10 +27880,10 @@ td:nth-child(odd), th:nth-child(odd) {
             }
         }
 </script>
-    <script src="Scripts/cmf-portal-main.js?v=20261203-debug-modal-v1"></script>
+    <script src="Scripts/cmf-portal-main.js?v=20261201-scrollbar-multiselect-v1-issue-title-v1"></script>
     <script src="Scripts/cmf-dashboard-insights.js?v=49"></script>
 
-    <link rel="stylesheet" href="Content/cmf-portal-theme.css?v=20261203-debug-modal-v9" />
+    <link rel="stylesheet" href="Content/cmf-portal-theme.css?v=20261130-top-scroll-v4" />
     <link rel="stylesheet" href="Content/cmf-dashboard-insights.css?v=47" />
 
 </head>
@@ -29017,47 +28934,6 @@ Submit
                     </div>
                 </aside>
 
-                <div id="aiDebugSummaryModalBg" class="ai-debug-modal-bg" onclick="closeAiDebugSummaryModal()"></div>
-                <section id="aiDebugSummaryModal" class="ai-debug-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-label="AI Debug Summary">
-                    <header class="ai-debug-modal-header">
-                        <h2 class="ai-debug-modal-title"><span class="cmf-assistant-title-icon" aria-hidden="true">&#10024;</span>AI Debug Summary</h2>
-                        <div class="ai-debug-modal-actions">
-                            <button type="button" id="btnAiDebugRefresh" class="ai-debug-icon-btn" onclick="regenerateAiDebugSummary()" title="Regenerate debug summary" aria-label="Regenerate debug summary">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <polyline points="23 4 23 10 17 10"></polyline>
-                                    <polyline points="1 20 1 14 7 14"></polyline>
-                                    <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-                                </svg>
-                            </button>
-                            <button type="button" id="btnAiDebugCopy" class="ai-debug-icon-btn" onclick="copyAiDebugSummary()" title="Copy debug summary" aria-label="Copy debug summary">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                                </svg>
-                            </button>
-                            <button type="button" class="ai-debug-modal-close" onclick="closeAiDebugSummaryModal()" title="Close" aria-label="Close">&times;</button>
-                        </div>
-                    </header>
-                    <div class="ai-debug-modal-meta">
-                        <span class="ai-debug-meta-item">
-                            <span class="ai-debug-meta-label">Sighting ID:</span>
-                            <a id="aiDebugSummaryHsdLink" class="ai-debug-hsd-link" href="#" target="_blank" rel="noopener noreferrer" title="Open sighting in HSD">
-                                <span id="aiDebugSummaryIssueId">-</span>
-                                <i class="fas fa-external-link-alt" style="font-size:10px;" aria-hidden="true"></i>
-                            </a>
-                        </span>
-                        <span class="ai-debug-meta-item">
-                            <span class="ai-debug-meta-label">Status:</span>
-                            <span id="aiDebugSummaryStatus" class="ai-debug-status-pill">-</span>
-                        </span>
-                        <span class="ai-debug-meta-item">
-                            <span class="ai-debug-meta-label">CMF Ask Date:</span>
-                            <span id="aiDebugSummaryDate">-</span>
-                        </span>
-                    </div>
-                    <div id="aiDebugSummaryBody" class="ai-debug-modal-content"></div>
-                </section>
-
                 <div id="cmfRecDrawerBg" class="ai-summary-drawer-bg" onclick="closeCmfRecDrawer()"></div>
                 <aside id="cmfRecDrawer" class="ai-summary-drawer" aria-hidden="true" role="dialog" aria-label="AI CMF Pending Recommendation">
                     <div class="ai-summary-drawer-header-bar">
@@ -29543,11 +29419,10 @@ Submit
 
         <asp:TemplateField HeaderText="Title" ItemStyle-CssClass="field-title" HeaderStyle-CssClass="field-title">
             <ItemTemplate>
-                <div class="issue-title-cell-row">
-                    <asp:Label ID="lblIssueTitle" runat="server" CssClass="issue-title-text" Text='<%# HttpUtility.HtmlEncode(string.IsNullOrWhiteSpace(Convert.ToString(Eval("title"))) ? "unknown" : Convert.ToString(Eval("title"))) %>' />
-                    <div class="issue-title-actions" role="group" aria-label="Issue actions">
-                        <button type="button" class="issue-title-action issue-details-chip-btn" onclick="runIssueRowAiAction(this, 'details')" aria-label="AI Issue Details" title="AI Issue Details"><i class="fas fa-file-alt issue-chip-icon" aria-hidden="true"></i><span class="issue-chip-label">Details</span></button>
-                    </div>
+                <asp:Label ID="lblIssueTitle" runat="server" CssClass="issue-title-text" Text='<%# HttpUtility.HtmlEncode(string.IsNullOrWhiteSpace(Convert.ToString(Eval("title"))) ? "unknown" : Convert.ToString(Eval("title"))) %>' />
+                <div class="issue-title-actions" role="group" aria-label="Issue actions">
+                    <button type="button" class="issue-title-action" onclick="runIssueRowAiAction(this, 'debug')" aria-label="AI Debug Summary" title="AI Debug Summary"><span aria-hidden="true">&#10024;</span><span class="issue-action-label">AI Debug Summary</span></button>
+                    <button type="button" class="issue-title-action" onclick="runIssueRowAiAction(this, 'details')" aria-label="AI Issue Details" title="AI Issue Details"><i class="fas fa-file-alt" aria-hidden="true"></i><span class="issue-action-label">AI Issue Details</span></button>
                 </div>
             </ItemTemplate>
             <EditItemTemplate>

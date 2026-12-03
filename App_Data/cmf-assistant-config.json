@@ -12,12 +12,13 @@
   "hsd": {
     "enabled": true,
     "providerOrder": [
-      "rest"
+      "rest",
+      "gnai"
     ],
     "articleApiBaseUrl": "https://hsdes-api.intel.com/rest/article",
-    "timeoutSeconds": 25,
+    "timeoutSeconds": 12,
     "cacheRefreshSeconds": 120,
-    "skipCommentEndpointsWhenHistoryPresent": false
+    "skipCommentEndpointsWhenHistoryPresent": true
   },
   "reports": {
     "pythonExecutable": "C:\\Program Files\\Python314\\python.exe"

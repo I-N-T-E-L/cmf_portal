@@ -438,27 +438,22 @@ public static class DebugSummaryServiceTests
     public static void CheckDebugSummaryRecovery()
     {
         string prompt = (string)Invoke("BuildPrompt", "123", "", "Test issue", "open", "", "A driver comparison reproduced the hang.");
-        Check(prompt.Contains("1-2 sentence executive Debug Summary") && prompt.Contains("<= 360 characters")
-            && prompt.Contains("Do not prioritize one field over the other"),
-            "The generation prompt lacks 1-2 sentence budget or no-priority chronology rules.");
-        string valid = "Engineers reproduced the hang with driver v32.0.101; candidate fix is available and pending customer verification.";
+        Check(prompt.Contains("100 words overall") && prompt.Contains("20 words per bullet")
+            && prompt.Contains("Omit lower-priority history or detail"),
+            "The generation prompt lacks a concrete word budget and evidence-prioritization rule.");
+        string valid = "- Engineers reproduced the hang during the driver comparison.\n"
+            + "- [Suggestion] Repeat the documented test with the candidate driver.";
         int calls = 0;
         Func<string, string> generate = feedback => { calls++; return valid; };
         object[] arguments = { generate, null, null };
         Check((bool)Invoke("TryGenerateValidatedDebugSummary", arguments) && (string)arguments[1] == valid && calls == 1,
-            "A valid 1-2 sentence debug summary was changed or requested again.");
+            "A valid debug summary was changed or requested again.");
 
-        foreach (string invalid in new[] {
-            "- Bullet list instead of sentences.",
-            "**Status**: The test still hangs.",
-            "Per WW49.2: Root cause is still under investigation.",
-            "Per sysdebug_forum: Fix is available.",
-            "Root cause found. [Suggestion] Retest on next BIOS.",
-            new string('a', 490)
-        })
+        foreach (string invalid in new[] { "A paragraph instead of bullets.", "- **Status**: The test still hangs.",
+            "- One.\n- Two.\n- Three.\n- Four.\n- Five.\n- Six.", "- " + string.Join(" ", System.Linq.Enumerable.Repeat("word", 151)) })
         {
             Check(!(bool)Invoke("TryNormalizeDebugSummary", new object[] { invalid, null }),
-                "Malformed debug output unexpectedly passed validation: " + invalid);
+                "Malformed debug output unexpectedly passed validation.");
             calls = 0;
             generate = feedback => {
                 calls++;
@@ -467,9 +462,12 @@ public static class DebugSummaryServiceTests
                     Check(feedback == null, "The first generation unexpectedly included correction feedback.");
                     return invalid;
                 }
-                Check(feedback.Contains("FORMAT CORRECTION") && feedback.Contains("1-2 sentence plain-text summary")
-                    && feedback.Contains("<= 360 characters") && feedback.Contains("No bullets, no headings, no bold text"),
-                    "The corrective generation lost formatting requirements.");
+                Check(feedback.Contains("FORMAT CORRECTION") && feedback.Contains("original ticket evidence")
+                    && feedback.Contains("100 words") && feedback.Contains("20 words per bullet") && feedback.Contains("No headings, bold text"),
+                    "The corrective generation lost evidence or formatting requirements.");
+                Check(feedback.Contains("must start with") || feedback.Contains("not allowed")
+                    || feedback.Contains("five bullets") || feedback.Contains("150-word"),
+                    "The corrective generation did not explain the specific validation failure.");
                 return valid;
             };
             arguments = new object[] { generate, null, null };
@@ -478,11 +476,11 @@ public static class DebugSummaryServiceTests
         }
 
         calls = 0;
-        generate = feedback => { calls++; return "- Still a bullet list."; };
+        generate = feedback => { calls++; return "Still not a bullet list."; };
         arguments = new object[] { generate, null, null };
         Check(!(bool)Invoke("TryGenerateValidatedDebugSummary", arguments) && calls == 2 && (string)arguments[1] == string.Empty,
             "Repeated invalid drafts escaped validation or exceeded the retry bound.");
-        Check(((string)arguments[2]).Contains("not allowed"), "Failed summaries did not report a controlled format reason.");
+        Check(((string)arguments[2]).Contains("must start with"), "Failed summaries did not report a controlled format reason.");
 
         calls = 0;
         generate = feedback => { calls++; return null; };
@@ -491,7 +489,7 @@ public static class DebugSummaryServiceTests
             "A provider failure was retried or replaced with a fabricated summary.");
 
         calls = 0;
-        generate = feedback => { calls++; return calls == 1 ? "- Invalid first draft." : null; };
+        generate = feedback => { calls++; return calls == 1 ? "Invalid first draft." : null; };
         arguments = new object[] { generate, null, null };
         Check(!(bool)Invoke("TryGenerateValidatedDebugSummary", arguments) && calls == 2 && (string)arguments[1] == string.Empty,
             "A failed correction exposed an invalid draft or exceeded the retry bound.");
@@ -504,61 +502,72 @@ public static class DebugSummaryServiceTests
         CheckPortalConfigurationSplit();
         CheckAssistantFeatureConfiguration();
         CheckDebugSummaryRecovery();
-        string conciseSummary = "Root cause traced to driver v32.0.101; candidate fix is available and pending verification on customer units.";
-        object[] valid = { "\r\n" + conciseSummary + "\r\n", null };
-        Check((bool)Invoke("TryNormalizeDebugSummary", valid), "Valid 1-2 sentence summary was rejected.");
-        Check((string)valid[1] == conciseSummary, "Valid summary text was unexpectedly altered.");
+        string bullets = "- Engineers reproduced the screen hang with seven applications open.\n"
+            + "- The comparison did not resolve the hang; the cause remains unconfirmed.";
+        object[] valid = { "\r\n" + bullets.Replace("\n", "\r\n") + "\r\n", null };
+        Check((bool)Invoke("TryNormalizeDebugSummary", valid), "Valid bullets were rejected.");
+        Check((string)valid[1] == bullets, "Evidence or complete sentences were changed.");
         foreach (string invalid in new[] {
-            "", "- Bullet line.", "* Another bullet.", "**Issue Summary**",
-            "# Heading", "Per WW49.2: Fix available.", "According to comments: Pending test.",
-            "Status: Open.", "Issue hangs. [Suggestion] Retry test.", new string('x', 490)
+            "", "A paragraph.", "**Issue Summary**\n- Test result.",
+            "- **Risk Assessment**: High.", "- # Heading", "- ",
+            "- One.\n- Two.\n- Three.\n- Four.\n- Five.\n- Six.",
+            "- " + string.Join(" ", new string[151]).Replace(" ", "word ") + "word"
         })
         {
             Check(!(bool)Invoke("TryNormalizeDebugSummary", new object[] { invalid, null }),
-                "Invalid debug summary was accepted: " + invalid);
+                "Non-bullet or sectioned output was accepted: " + invalid);
         }
+        Check((bool)Invoke("TryNormalizeDebugSummary", new object[] {
+            "- " + string.Join(" ", new string[100]).Replace(" ", "word ") + "word", null
+        }), "A complete 100-word update was rejected.");
 
-        string prompt = (string)Invoke("BuildPrompt", "123", "", "Screen hang", "open", "",
-            "Discussion Comment: Driver comparison did not resolve the hang.");
+        string prompt = (string)Invoke("BuildPrompt", "123", "", "Screen hang", "open", "category",
+            "Investigation History: Driver comparison did not resolve the hang.");
         Check(prompt.Contains("Driver comparison did not resolve the hang."), "Source evidence was omitted.");
-        Check(prompt.Contains("Do not prioritize one field over the other"), "No-priority chronology rule was omitted.");
-        Check(prompt.Contains("No debugging activity is documented in the available HSD updates."), "Missing-evidence guidance was omitted.");
-        Check(prompt.Contains("suspected causes from confirmed root causes"), "Uncertainty guidance was omitted.");
-        Check(prompt.Contains("NEVER mention field names or use attribution prefixes"), "No-attribution rule was omitted.");
-        Check(prompt.Contains("No Markdown bullets, no headings, no bold text, no [Suggestion] lines"), "Plain-text output rule was omitted.");
+        Check(prompt.Contains("debugging already performed"), "The prompt lost its debugging focus.");
+        Check(prompt.Contains("No debugging activity is documented"), "Missing-evidence guidance was omitted.");
+        Check(prompt.Contains("suspected causes from confirmed causes"), "Uncertainty guidance was omitted.");
+        Check(prompt.Contains("Use source-coverage and retrieval notes only to constrain factual claims internally"),
+            "Source limitations no longer constrain factual claims.");
+        Check(prompt.Contains("Do not include source-coverage disclaimers")
+            && !prompt.Contains("explicitly state that the summary is limited")
+            && !prompt.Contains("Paraphrase evidence limitations"),
+            "The summary still requests source-coverage commentary.");
+        Check(prompt.Contains("without claiming it is the latest"),
+            "Undated activity can be presented as the latest.");
+        Check(prompt.Contains("layman can easily comprehend") && prompt.Contains("explain their meaning or practical purpose in plain words"),
+            "Layman-friendly guidance or technical term explanations were omitted.");
+        Check(prompt.Contains("most recent debugging") && prompt.Contains("debug suggestions"),
+            "The update does not include debug suggestions.");
+        Check(prompt.Contains("existing sysdebug_forum field is excluded"), "Forum exclusion was omitted.");
+        Check(!prompt.Contains("Sysdebug: category"), "The debug category leaked into the evidence prompt.");
+        Check(!prompt.Contains("**Risk Assessment**") && !prompt.Contains("**Decision Impact**"),
+            "The old five-section template remains.");
 
-        string forumEntries = "WW49.2: Latest driver tested.\nWW48.5: Repro confirmed.\nWW47.4: Logs collected.\nWW46.3: BIOS updated.\nWW45.2: Initial triage.\nWW44.1: Sighting opened.\nWW43.1: Very old entry.";
+        string longEvidence = new string('x', 3500) + " Final test did not resolve the hang.";
         HsdArticleData article = new HsdArticleData {
             FetchSuccess = true, ArticleId = "123", UpdatedDate = "2026-10-28",
-            SysdebugForum = forumEntries, FixDescription = "Candidate fix in driver v32.0.101.",
-            Comments = new List<string> { "[2026-11-30T10:00:00Z] Verification remains pending." }
+            SysdebugForum = "FORUM_ONLY_SENTINEL", FixDescription = longEvidence,
+            InvestigationHistory = "Cause not confirmed.",
+            Comments = new List<string> { "Verification remains pending." }
         };
-        string context = HsdPortalService.FormatForDebugSummary(article, "Current Sighting 123");
-        Check(context.Contains("Sysdebug Forum (latest entries):") && context.Contains("WW49.2: Latest driver tested.")
-            && !context.Contains("WW43.1: Very old entry."),
-            "FormatForDebugSummary did not retain the latest 6 WW entries from sysdebug_forum.");
-        Check(context.Contains("Verification remains pending."), "Discussion comments were omitted.");
+        string context = HsdPortalService.FormatForDebugSummary(article, "Sighting 123");
+        Check(!context.Contains("FORUM_ONLY_SENTINEL") && !context.Contains("Sysdebug Forum:"),
+            "The existing forum was used as debug evidence.");
+        Check(context.Contains("Fix Description: " + longEvidence), "Fix evidence was truncated.");
+        Check(context.Contains("Cause not confirmed.") && context.Contains("Verification remains pending."),
+            "Investigation evidence was omitted.");
+        Check(context.Contains("Last Updated: 2026-10-28") && context.Contains("history may be partial"),
+            "Source freshness or limitations were omitted.");
         Check(HsdPortalService.FormatForDebugSummary(new HsdArticleData(), "Missing") == "",
             "An unavailable article was treated as evidence.");
-        HsdArticleData emptyForumArticle = new HsdArticleData {
-            FetchSuccess = true, ArticleId = "124", SysdebugForum = "",
-            Comments = new List<string> { "[2026-12-01T10:00:00Z] Repro on RVP." }
-        };
-        string emptyForumContext = HsdPortalService.FormatForDebugSummary(emptyForumArticle, "Current Sighting 124");
-        Check(!emptyForumContext.Contains("Sysdebug Forum") && emptyForumContext.Contains("Repro on RVP."),
-            "Empty sysdebug_forum should fall back cleanly to comments only.");
-
-        // Verify 5-day staleness note calculation
-        string staleNote = (string)Invoke("BuildStalenessNote", (DateTimeOffset?)DateTimeOffset.UtcNow.AddDays(-8));
-        Check(staleNote.Contains("older than 5 days") && staleNote.Contains("8 days ago"),
-            "Staleness note was not generated for activity older than 5 days: " + staleNote);
-        string freshNote = (string)Invoke("BuildStalenessNote", (DateTimeOffset?)DateTimeOffset.UtcNow.AddDays(-2));
-        Check(string.IsNullOrEmpty(freshNote), "Recent activity (<= 5 days) should not produce a staleness note: " + freshNote);
+        Check(HsdPortalService.FormatForAiContext(article, "Other feature").Contains("FORUM_ONLY_SENTINEL"),
+            "The shared formatter lost forum evidence for other features.");
 
         string debugRetrieval = (string)typeof(HsdPortalService).GetMethod("BuildDebugHsdPrompt", BindingFlags.NonPublic | BindingFlags.Static)
             .Invoke(null, new object[] { "123" });
-        Check(debugRetrieval.Contains("newest ten") && debugRetrieval.Contains("sysdebug_forum"),
-            "The debug retrieval prompt did not request sysdebug_forum and newest ten comments.");
+        Check(debugRetrieval.Contains("newest five") && debugRetrieval.Contains("Do not retrieve, copy, paraphrase"),
+            "The dedicated retrieval prompt does not isolate recent non-forum evidence.");
 
         var parsed = new HsdArticleData { Comments = new List<string>() };
         var comments = new ArrayList {
@@ -572,39 +581,54 @@ public static class DebugSummaryServiceTests
         Check(parsed.Comments.Count == 3 && parsed.Comments[0].StartsWith("[2026-11-03T10:00:00Z]"),
             "Comments were not ordered by their own timestamps.");
         Check(parsed.Comments[1].Contains("New driver"), "Recent results were superseded by older evidence.");
+        Check(!string.Join("\n", parsed.Comments).Contains("FORUM_CHANGE_SENTINEL"), "Forum change records were used.");
         mergeComments.Invoke(null, new object[] { new ArrayList { "An undated comment mentions 2026-11-05 in its body." }, parsed });
         Check(parsed.DebugEvidenceLimitation.Contains("undated"), "Undated activity was assigned an invented chronology.");
         var many = new ArrayList();
-        for (int day = 1; day <= 12; day++) many.Add(new Hashtable {
+        for (int day = 1; day <= 8; day++) many.Add(new Hashtable {
             {"text", new string('x', 700) + " Day " + day},
             {"updated_date", "2026-10-" + day.ToString("00") + "T10:00:00Z"}
         });
         var recent = new HsdArticleData { Comments = new List<string>() };
         mergeComments.Invoke(null, new object[] { many, recent });
-        Check(recent.Comments.Count == 10 && recent.Comments[0].EndsWith("Day 12") && recent.Comments[9].EndsWith("Day 3"),
-            "The newest ten debug comments were not retained.");
-        Check(recent.Comments[0].Length > 700, "Debug comments were truncated unexpectedly.");
+        Check(recent.Comments.Count == 5 && recent.Comments[0].EndsWith("Day 8") && recent.Comments[4].EndsWith("Day 4"),
+            "The newest five entries were not retained.");
+        Check(recent.Comments[0].Length > 700, "Debug comments were truncated to the shared 600-character limit.");
         var shared = new HsdArticleData { Comments = new List<string>() };
         typeof(HsdPortalService).GetMethod("ParseInlineComments", BindingFlags.NonPublic | BindingFlags.Static)
             .Invoke(null, new object[] { new Hashtable { {"comments", many} }, shared, false });
-        Check(shared.Comments.Count == 12 && shared.Comments[0].EndsWith("Day 1"),
-            "The shared comment parser did not retain inline comments within MaxComments.");
+        Check(shared.Comments.Count == 5 && shared.Comments[0] == new string('x', 600) + "... [truncated]",
+            "The shared comment parser changed behavior for other features.");
 
-        string followUpPrompt = (string)Invoke("BuildFollowUpPrompt", "123", "", "Hang", "open", "sysdebug-info",
-            context, "- Previous finding.", "What was tried?");
-        Check(followUpPrompt.Contains("What was tried?") && followUpPrompt.Contains("Issue ID: 123"),
-            "Issue details follow-up prompt was malformed.");
+        string followUpPrompt = (string)Invoke("BuildFollowUpPrompt", "123", "", "Hang", "open", "FORUM_PARAMETER_SENTINEL",
+            context, "- Previous recent finding.", "What was tried?", true);
+        Check(!followUpPrompt.Contains("FORUM_PARAMETER_SENTINEL") && followUpPrompt.Contains("Never use the existing sysdebug_forum"),
+            "Follow-up chat reused excluded forum information.");
+        Check(followUpPrompt.Contains("Do not add unsolicited source-coverage disclaimers")
+            && !followUpPrompt.Contains("acknowledge retrieval limitations"),
+            "Debug follow-ups still append source-coverage commentary.");
+        Check(followUpPrompt.Contains("strictly answer questions only related to this particular selected sighting"),
+            "Sighting scope restriction missing from follow-up prompt.");
+        Check(followUpPrompt.Contains("Never combine, merge, or modify first and last names"),
+            "Name accuracy instruction missing from follow-up prompt.");
 
         var assistantConfig = CmfAssistantConfigService.GetConfig();
         assistantConfig.HsdEnabled = false;
         assistantConfig.GnaiEndpoint = "REPLACE_TEST_ENDPOINT";
+        string limited = (string)Invoke("EnrichContextWithHsdArticles", "123", "Promoted ID: 456", true);
+        Check(limited.Contains("HSD retrieval limitation: The sighting")
+            && limited.Contains("Promoted article 456"), "Fetch failures were silently ignored.");
         Check(AiSummaryService.GenerateIssueSummary(null).Success == false, "Invalid requests succeeded.");
         AiSummaryResponse unavailable = AiSummaryService.GenerateIssueSummary(new AiSummaryRequest {
             IssueId = "123", Title = "Screen hang", ContextDetails = "Promoted ID: 456"
         });
         Check(!unavailable.Success && !unavailable.UsedFallback && string.IsNullOrEmpty(unavailable.Summary)
-            && unavailable.Message.Contains("HSD Live API retrieval failed"),
-            "HSD retrieval failure must surface an explicit error instead of fabricating a summary: " + unavailable.Message);
+            && unavailable.Message.Contains("Please retry"), "AI failure produced a heuristic summary.");
+        AiSummaryResponse unavailableFollowUp = AiSummaryService.GenerateFollowUpResponse(new AiSummaryRequest {
+            IssueId = "123", Title = "Screen hang"
+        }, "What was tried?", true);
+        Check(!unavailableFollowUp.Success && !unavailableFollowUp.UsedFallback && unavailableFollowUp.Message.Contains("Please retry"),
+            "Debug follow-up failure produced a heuristic answer.");
 
         MethodInfo snapMethod = typeof(CmfRecommendationService).GetMethod("FormatSnappedFivePointScore", BindingFlags.NonPublic | BindingFlags.Static);
         Check((string)snapMethod.Invoke(null, new object[] { 86 }) == "3.25", "Score 86/100 (3.44/4) must stay in CMF_REVIEW band (3.25/4, below 3.50).");
@@ -618,8 +642,7 @@ public static class DebugSummaryServiceTests
         string cleanedNarrative = (string)normNarrativeMethod.Invoke(null, new object[] { "- **AI Recommendation (*CMF_REVIEW*):** Keep in *CMF_REVIEW* while testing patch." });
         Check(cleanedNarrative == "**AI Recommendation:** Keep in **CMF_REVIEW** while testing patch.", "AI Recommendation label or stray single-asterisk around CMF_REVIEW was not normalized: " + cleanedNarrative);
 
-        MethodInfo dupMethod = typeof(CmfRecommendationService).GetMethod("HasDuplicateIssueEvidence", BindingFlags.NonPublic | BindingFlags.Static, null,
-            new Type[] { typeof(string), typeof(string), typeof(string), typeof(string), typeof(string), typeof(string).MakeByRefType() }, null);
+        MethodInfo dupMethod = typeof(CmfRecommendationService).GetMethod("HasDuplicateIssueEvidence", BindingFlags.NonPublic | BindingFlags.Static);
         object[] dupArgs = new object[] { "14028813189", "Hang issue", "cmf_ask", "Blocks test", "Discussion Comments:\n[1] Marked as duplicate of 14028999999", null };
         Check((bool)dupMethod.Invoke(null, dupArgs) && ((string)dupArgs[5]).Contains("14028999999"), "Duplicate issue reference in ticket was not detected.");
 
