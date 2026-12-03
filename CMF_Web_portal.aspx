@@ -5805,6 +5805,11 @@ body .overall-quick-links .overall-quick-link-btn:active {
     margin-right: 8px;
 }
 
+.overall-oem-record-type-toggles.overall-trend-controls {
+    gap: 8px;
+    margin-right: 0;
+}
+
 .overall-oem-duplicates-toggle {
     display: inline-flex;
     align-items: center;
@@ -11902,6 +11907,7 @@ td:nth-child(odd), th:nth-child(odd) {
         right: 14px;
         bottom: 14px;
         width: min(500px, calc(100vw - 28px));
+        max-width: calc(100vw - 28px);
         z-index: 1060;
         background: #ffffff;
         border: 1px solid #cbd5e1;
@@ -11917,9 +11923,36 @@ td:nth-child(odd), th:nth-child(odd) {
         display: flex;
     }
 
+    body:has(#cmfPulseDrawer.show) .cmf-dashboard-chart-tooltip {
+        display: none !important;
+        pointer-events: none !important;
+    }
+
     .cmf-pulse-drawer.is-wide {
         width: min(780px, calc(100vw - 28px));
     }
+
+    .cmf-pulse-drawer .cmf-pulse-feature-navigation {
+        flex: 0 0 auto;
+        min-height: 52px;
+        overflow: visible;
+        padding: 8px 8px 0;
+        background: #f7f9fc;
+    }
+
+    .cmf-pulse-drawer .cmf-pulse-feature-navigation .ci-controls { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0; }
+    .cmf-pulse-drawer .cmf-pulse-feature-navigation .ci-panel-tabs [role="tab"] { flex: 1 1 0; min-height: 42px; padding: 6px; gap: 4px; font-size: 11px; }
+    .cmf-pulse-feature-panel { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
+    .cmf-pulse-feature-panel[hidden] { display: none !important; }
+    .cmf-pulse-feature-panel .cmf-pulse-chips { flex: 0 0 auto; max-height: 32%; overflow-y: auto; }
+    .cmf-pulse-feature-panel .cmf-pulse-template-bar { flex: 0 0 auto; max-height: 65%; min-height: 0; overflow-y: auto; }
+    #cmfPulsePanel_ppt .cmf-pulse-messages { min-height: 96px; }
+    .cmf-pulse-content-options { flex: 1 0 100%; min-width: 0; display: grid; gap: 10px; }
+    .cmf-pulse-content-options fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 12px; }
+    .cmf-pulse-content-options legend { float: none; width: auto; margin: 0; padding: 0 0 5px; font-size: 11px; font-weight: 700; color: #1e3a60; }
+    .cmf-pulse-content-options label { display: flex; align-items: flex-start; gap: 5px; min-width: 0; margin: 0; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; }
+    .cmf-pulse-content-options input { flex: 0 0 14px; width: 14px; height: 14px; margin: 1px 0 0; accent-color: #0071c5; }
+    .cmf-pulse-content-error { flex: 1 1 100%; color: #a32626; font-weight: 600; }
 
     .cmf-pulse-drawer-head {
         display: flex;
@@ -11982,6 +12015,11 @@ td:nth-child(odd), th:nth-child(odd) {
         background: #ffffff;
         color: #0f355c;
         border-radius: 999px;
+        max-width: 100%;
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: left;
         padding: 4px 10px;
         font-size: 11px;
         font-weight: 700;
@@ -11994,8 +12032,48 @@ td:nth-child(odd), th:nth-child(odd) {
         border-color: #93c5fd;
     }
 
+    .cmf-pulse-suggestion-menu { flex: 1 0 100%; min-width: 0; }
+    .cmf-pulse-suggestion-menu > summary { display: inline-flex; align-items: center; gap: 6px; padding: 3px 2px; list-style: none; color: #0f355c; font-size: 11px; font-weight: 700; cursor: pointer; }
+    .cmf-pulse-suggestion-menu > summary::-webkit-details-marker { display: none; }
+    .cmf-pulse-suggestion-menu[open] > summary i { transform: rotate(180deg); }
+    .cmf-pulse-suggestion-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 6px 0 2px; }
+    .cmf-pulse-suggestion-list .cmf-pulse-chip { width: 100%; border-radius: 6px; }
+    .cmf-pulse-chip:focus-visible, .cmf-pulse-suggestion-menu > summary:focus-visible { outline: 2px solid #0071c5; outline-offset: 2px; }
+
+    .cmf-pulse-template-upload-guide {
+        flex: 0 1 100%;
+        min-width: 0;
+        width: 100%;
+        margin-top: 6px;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+    }
+
+    .cmf-pulse-template-guide-body {
+        max-height: 28vh;
+        overflow-y: auto;
+        padding: 10px 12px;
+    }
+
+    .cmf-pulse-template-guide-body h3 { margin: 0 0 8px; font-size: 13px; color: #0f355c; }
+    .cmf-pulse-template-guide-body p { margin: 6px 0; overflow-wrap: anywhere; }
+    .cmf-pulse-template-guide-body ol { margin: 6px 0; padding-left: 20px; }
+    .cmf-pulse-template-guide-body li { margin-bottom: 5px; }
+    .cmf-pulse-template-upload-controls { padding: 10px 12px; border-top: 1px solid #e2e8f0; }
+    .cmf-pulse-template-upload-controls label { display: block; margin-bottom: 4px; font-weight: 700; }
+    .cmf-pulse-template-upload-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cmf-pulse-template-upload-row input { flex: 1 1 230px; min-width: 0; padding: 6px 8px; border: 1px solid #94a3b8; border-radius: 4px; }
+    .cmf-pulse-template-upload-row button { flex: 0 0 136px; border-radius: 4px; background: #0f5ea8; color: #ffffff; }
+    .cmf-pulse-template-upload-row button:disabled { opacity: 0.6; cursor: wait; }
+    .cmf-pulse-template-upload-status { min-height: 18px; margin-top: 6px; overflow-wrap: anywhere; white-space: pre-line; font-weight: 600; }
+    .cmf-pulse-template-upload-status.is-error { color: #b42318; }
+    .cmf-pulse-template-upload-status.is-success { color: #176a61; }
+    .cmf-pulse-template-upload-status.is-busy { color: #0f5ea8; }
+
     .cmf-pulse-messages {
         flex: 1 1 auto;
+        min-height: 0;
         overflow-y: auto;
         padding: 14px;
         display: flex;
@@ -12023,6 +12101,32 @@ td:nth-child(odd), th:nth-child(odd) {
         border-color: #0f5ea8;
     }
 
+    .cmf-pulse-msg.is-pptx {
+        align-self: center;
+        width: 92%;
+    }
+
+    .cmf-pulse-drawer .cmf-pulse-msg.is-warning {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 10px 12px;
+        border: 1px solid #d8c780;
+        border-radius: 6px;
+        background: #f4edcf;
+        color: #5c512b;
+    }
+
+    .cmf-pulse-msg.is-warning span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .cmf-pulse-warning-icon {
+        flex: 0 0 auto;
+        line-height: inherit;
+    }
+
     .cmf-pulse-msg ul {
         margin: 6px 0 0;
         padding-left: 18px;
@@ -12046,18 +12150,26 @@ td:nth-child(odd), th:nth-child(odd) {
     }
 
     .cmf-pulse-pptx-card {
-        margin-top: 10px;
+        margin: 0 auto;
         padding: 10px 12px;
         border: 1px solid #86efac;
         border-radius: 10px;
         background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%);
         display: flex;
+        flex-direction: column;
+        flex-wrap: wrap;
+        min-width: 0;
         align-items: center;
-        justify-content: space-between;
+        justify-content: center;
         gap: 10px;
     }
 
     .cmf-pulse-pptx-meta {
+        flex: 0 1 auto;
+        width: 100%;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        text-align: center;
         font-size: 11.5px;
         color: #065f46;
         font-weight: 700;
@@ -12083,6 +12195,7 @@ td:nth-child(odd), th:nth-child(odd) {
 
     .cmf-pulse-input-bar {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 8px;
         padding: 10px 14px;
@@ -12094,13 +12207,92 @@ td:nth-child(odd), th:nth-child(odd) {
         flex: 1 1 auto;
         border: 1px solid #cbd5e1;
         border-radius: 10px;
-        padding: 8px 11px;
-        font-size: 12px;
+        padding: var(--cmf-pulse-input-padding-y) var(--cmf-pulse-input-padding-x);
+        font-size: inherit;
+        line-height: inherit;
         color: #1e293b;
         resize: none;
     }
 
-    .cmf-pulse-send-btn {
+    .cmf-pulse-input-shell {
+        --cmf-pulse-input-padding-y: 8px;
+        --cmf-pulse-input-padding-x: 11px;
+        position: relative;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        flex: 1 1 auto;
+        min-width: 0;
+        font-size: 12px;
+        line-height: 1.45;
+    }
+
+    .cmf-pulse-input-shell .cmf-pulse-input {
+        grid-area: 1 / 1;
+        width: 100%;
+        height: 100%;
+        min-width: 0;
+    }
+
+    .cmf-pulse-input-examples {
+        grid-area: 1 / 1;
+        z-index: 1;
+        display: none;
+        flex-wrap: wrap;
+        align-content: flex-end;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        padding: var(--cmf-pulse-input-padding-y) var(--cmf-pulse-input-padding-x);
+        min-width: 0;
+        pointer-events: none;
+        visibility: hidden;
+    }
+
+    .cmf-pulse-input-example {
+        max-width: 100%;
+        padding: 2px 6px;
+        border: 1px solid #cbd5e1;
+        border-radius: 999px;
+        background: #f8fafc;
+        color: #64748b;
+        font-size: 9px;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+        pointer-events: auto;
+        cursor: pointer;
+    }
+
+    button.cmf-pulse-input-example:hover:not(:disabled) {
+        background: #e6f1fa;
+        border-color: #94a3b8;
+    }
+
+    button.cmf-pulse-input-example:focus-visible {
+        outline: 2px solid #1768b2;
+        outline-offset: 1px;
+    }
+
+    button.cmf-pulse-input-example:disabled {
+        cursor: default;
+        opacity: 0.6;
+    }
+
+    .cmf-pulse-input[data-feature="ppt"] {
+        padding-bottom: 46px;
+    }
+
+    .cmf-pulse-input[data-feature="ppt"] + .cmf-pulse-input-examples {
+        display: flex;
+    }
+
+    .cmf-pulse-input[data-feature="ppt"]:placeholder-shown + .cmf-pulse-input-examples {
+        visibility: visible;
+    }
+
+    .cmf-pulse-submit-btn {
+        grid-area: 1 / 2;
+        align-self: center;
+        margin-left: 8px;
         border: 0;
         border-radius: 10px;
         padding: 8px 14px;
@@ -12109,6 +12301,33 @@ td:nth-child(odd), th:nth-child(odd) {
         font-size: 12px;
         font-weight: 800;
         cursor: pointer;
+    }
+
+    .cmf-pulse-submit-btn[data-feature="ppt"] {
+        grid-area: auto;
+        position: absolute;
+        right: 8px;
+        bottom: 8px;
+        min-width: 82px;
+        min-height: 30px;
+        margin: 0;
+        padding: 5px 10px;
+        border-radius: 6px;
+        z-index: 2;
+    }
+
+    .cmf-pulse-submit-btn[hidden] {
+        display: none;
+    }
+
+    .cmf-pulse-submit-btn:focus-visible {
+        outline: 2px solid #1768b2;
+        outline-offset: 2px;
+    }
+
+    .cmf-pulse-submit-btn:disabled {
+        cursor: default;
+        opacity: 0.6;
     }
 
     .cmf-assistant-rec-tag {
@@ -19436,7 +19655,7 @@ td:nth-child(odd), th:nth-child(odd) {
         }
 
         function bindOverallTrendRangeSelector() {
-            ['homeOverallTrendRange', 'homeOverallTrendView'].forEach(function (selectorId) {
+            ['homeOverallTrendRange', 'homeOverallTrendView', 'homeOverallTrendUniqueOnly'].forEach(function (selectorId) {
                 var selector = document.getElementById(selectorId);
                 if (!selector || selector.dataset.boundChange === '1') {
                     return;
@@ -19461,7 +19680,7 @@ td:nth-child(odd), th:nth-child(odd) {
         }
 
         function bindSpecificTrendRangeSelector() {
-            ['homeSpecificTrendRange', 'homeSpecificTrendView'].forEach(function (selectorId) {
+            ['homeSpecificTrendRange', 'homeSpecificTrendView', 'homeSpecificTrendUniqueOnly'].forEach(function (selectorId) {
                 var selector = document.getElementById(selectorId);
                 if (!selector || selector.dataset.boundChange === '1') {
                     return;
@@ -19495,7 +19714,17 @@ td:nth-child(odd), th:nth-child(odd) {
             var chartType = viewSelector && viewSelector.value === 'bar' ? 'bar' : 'line';
             var isClusteredBar = chartType === 'bar';
             var isStackedLine = !isClusteredBar;
-            var fullTrend = snapshot.Trend || [];
+            var uniqueSelector = document.getElementById(hostId === 'homeOverallTrendChart' ? 'homeOverallTrendUniqueOnly' : 'homeSpecificTrendUniqueOnly');
+            var uniqueOnly = !uniqueSelector || uniqueSelector.checked !== false;
+            var fullTrend = (snapshot.Trend || []).map(function (item) {
+                if (uniqueOnly) return item;
+                return Object.assign({}, item, {
+                    NewIssues: Number(item.NewIssues || 0) + Number(item.NewDuplicateIssues || 0),
+                    ResolvedIssues: Number(item.ResolvedIssues || 0) + Number(item.ResolvedDuplicateIssues || 0),
+                    WeekEndOpenIssues: Number(item.WeekEndOpenIssues || 0) + Number(item.WeekEndOpenDuplicateIssues || 0),
+                    WeekEndImplementedIssues: Number(item.WeekEndImplementedIssues || 0) + Number(item.WeekEndImplementedDuplicateIssues || 0)
+                });
+            });
             var dateModeSelector = document.getElementById('<%= ddlDashboardDateMode.ClientID %>');
             var dashboardDateMode = dateModeSelector ? (dateModeSelector.value || 'all') : 'all';
             var isDateFiltered = dashboardDateMode !== 'all';
@@ -19569,6 +19798,7 @@ td:nth-child(odd), th:nth-child(odd) {
                 window.CMF_PORTAL.currentPlatform || '',
                 hostId,
                 chartType,
+                uniqueOnly,
                 dashboardDateMode,
                 selectedRangeWeeks,
                 fullTrend.length,
@@ -19591,7 +19821,7 @@ td:nth-child(odd), th:nth-child(odd) {
             var trendOptions = {
                 animation: false,
                 color: isStackedLine ? ['#800000', '#0369a1'] : [isClusteredBar ? '#0369a1' : '#ef4444', '#16a34a'],
-                tooltip: { trigger: 'axis', axisPointer: { type: isClusteredBar ? 'shadow' : 'line' }, textStyle: { fontSize: 12 } },
+                tooltip: { className: 'cmf-dashboard-chart-tooltip', trigger: 'axis', axisPointer: { type: isClusteredBar ? 'shadow' : 'line' }, textStyle: { fontSize: 12 } },
                 legend: {
                     top: 0,
                     right: 8,
@@ -19797,7 +20027,8 @@ td:nth-child(odd), th:nth-child(odd) {
                 function getTrendLegendStatus() {
                     var options = trendChart.getOption() || {};
                     var selected = options.legend && options.legend.length ? options.legend[0].selected || {} : {};
-                    return { showOpen: selected.Open !== false, showClosed: selected[isStackedLine ? 'Implemented' : 'Closed'] !== false };
+                    return { showOpen: selected.Open !== false, showClosed: selected[isStackedLine ? 'Implemented' : 'Closed'] !== false,
+                        includeDuplicates: !uniqueOnly };
                 }
                 if (isClusteredBar) {
                     var hoveredTrendBar = null;
@@ -20841,7 +21072,7 @@ td:nth-child(odd), th:nth-child(odd) {
                 showOpen: initialTrendStatus.showOpen,
                 showClosed: initialTrendStatus.showClosed,
                 includeUnique: sourceType === 'overall-heatmap' ? popupOptions.includeUnique !== false : true,
-                includeDuplicates: sourceType === 'overall-heatmap' ? popupOptions.includeDuplicates === true : sourceType !== 'trend-week',
+                includeDuplicates: sourceType === 'overall-heatmap' ? popupOptions.includeDuplicates === true : sourceType === 'trend-week' ? popupOptions.includeDuplicates === true : true,
                 sourceType: sourceType,
                 ingredient: popupOptions && popupOptions.ingredient ? String(popupOptions.ingredient || '').trim() : '',
                 platformLabel: popupOptions && popupOptions.platformLabel ? String(popupOptions.platformLabel || '').trim() : '',
@@ -20951,7 +21182,8 @@ td:nth-child(odd), th:nth-child(odd) {
                 weekLabel: normalizedWeek,
                 weekOffset: safeWeekOffset,
                 showOpen: statusSelection ? statusSelection.showOpen !== false : normalizedSeries !== 'Closed',
-                showClosed: statusSelection ? statusSelection.showClosed !== false : normalizedSeries !== 'Open'
+                showClosed: statusSelection ? statusSelection.showClosed !== false : normalizedSeries !== 'Open',
+                includeDuplicates: !!(statusSelection && statusSelection.includeDuplicates === true)
             });
         }
 
@@ -22346,6 +22578,7 @@ td:nth-child(odd), th:nth-child(odd) {
             window.CMF_PORTAL.homeOverallPendingPieChart.setOption({
                 animation: false,
                 tooltip: {
+                    className: 'cmf-dashboard-chart-tooltip',
                     trigger: 'item',
                     confine: false,
                     appendToBody: true,
@@ -23011,6 +23244,7 @@ td:nth-child(odd), th:nth-child(odd) {
             window.CMF_PORTAL.homeMilestoneSummaryPieChart.setOption({
                 animation: false,
                 tooltip: {
+                    className: 'cmf-dashboard-chart-tooltip',
                     trigger: 'item',
                     confine: false,
                     appendToBody: true,
@@ -26278,8 +26512,158 @@ td:nth-child(odd), th:nth-child(odd) {
             });
         }
 
-        window._cmfPulseHistory = [];
         window._cmfPulseChartCounter = 0;
+
+        window._cmfPulseFeature = 'general';
+        window._cmfPulseFeatureStates = {};
+
+        function getCmfPulseFeatureState(feature) {
+            feature = /^(general|ppt|trend)$/.test(feature) ? feature : 'general';
+            var states = window._cmfPulseFeatureStates;
+            if (!states[feature]) states[feature] = { draft: '', history: [], busy: false };
+            return states[feature];
+        }
+
+        function getCmfPulsePptExamples() {
+            var buttons = Array.prototype.filter.call(document.querySelectorAll('.platform-chip[data-platform]'), function (button) {
+                return !button.hidden && !button.disabled && button.getClientRects().length > 0;
+            });
+            var portal = window.CMF_PORTAL || {};
+            var activeView = document.getElementById('<%= lblActiveViewTitle.ClientID %>');
+            var currentPlatform = activeView && activeView.textContent && !/dashboard/i.test(activeView.textContent) && typeof getIssuePendingPlatformValue === 'function'
+                ? getIssuePendingPlatformValue() : portal.currentDashboardPlatform;
+            var current = buttons.filter(function (button) { return button.getAttribute('data-platform') === currentPlatform; })[0];
+            function label(button) {
+                var name = button && button.querySelector('.platform-chip-label');
+                return name ? name.textContent.trim() : '';
+            }
+            var platforms = buttons.filter(function (button) {
+                return button.getAttribute('data-platform') !== portal.overallPlatformTable && !/_OVERALL_ALL_COMPONENTS_TABLE$/i.test(button.getAttribute('data-platform') || '');
+            }).map(label).filter(Boolean);
+            var examples = [label(current), platforms[0], platforms.length > 1 ? platforms[0] + ' vs ' + platforms[1] : ''];
+            return examples.filter(function (value, index) { return value && examples.indexOf(value) === index; }).join('\n')
+                || 'Current platform';
+        }
+
+        function syncCmfPulseComposer() {
+            var feature = window._cmfPulseFeature || 'general';
+            var state = getCmfPulseFeatureState(feature);
+            var settings = {
+                general: { placeholder: 'Ask a CMF question...', label: 'General query' },
+                ppt: { placeholder: 'Type your message . . .', label: 'PowerPoint request' },
+                trend: { placeholder: 'Describe the platforms, components, or statuses to plot...', label: 'Trend graph request' }
+            }[feature];
+            var input = document.getElementById('cmfPulseInput');
+            if (input) {
+                input.placeholder = settings.placeholder;
+                input.rows = feature === 'ppt' ? 3 : 2;
+                input.setAttribute('data-feature', feature);
+                input.setAttribute('aria-label', settings.label);
+                var examples = document.getElementById('cmfPulseInputExamples');
+                if (examples) {
+                    examples.replaceChildren();
+                    if (feature === 'ppt') {
+                        getCmfPulsePptExamples().split('\n').forEach(function (value) {
+                            var pill = document.createElement('button');
+                            pill.type = 'button';
+                            pill.className = 'cmf-pulse-input-example';
+                            pill.textContent = value;
+                            pill.disabled = state.busy;
+                            pill.onclick = function () { return sendCmfPulseSuggestion(value); };
+                            examples.appendChild(pill);
+                        });
+                    }
+                }
+            }
+            syncCmfPulseSubmitButton();
+            if (feature === 'ppt') updateCmfPulseContentSelection();
+        }
+
+        function syncCmfPulseSubmitButton() {
+            var feature = window._cmfPulseFeature || 'general';
+            var state = getCmfPulseFeatureState(feature);
+            var input = document.getElementById('cmfPulseInput');
+            var button = document.getElementById('cmfPulseSubmitBtn');
+            var rejected = !!(feature === 'ppt' && state.requestError && input
+                && state.requestErrorPrompt === String(input.value || '').trim());
+            if (input) input.setAttribute('aria-invalid', rejected ? 'true' : 'false');
+            if (!button) return;
+            button.setAttribute('data-feature', feature);
+            button.hidden = feature === 'ppt' && (!input || !String(input.value || '').trim());
+            button.disabled = state.busy || rejected;
+            button.textContent = state.busy ? 'Working...' : { general: 'Send', ppt: 'Generate', trend: 'Generate Graph' }[feature];
+        }
+
+        function getCmfPulseSelectedContent() {
+            return Array.prototype.map.call(document.querySelectorAll('#cmfPulseContentOptions input[name="cmfPulseContent"]:checked'), function (checkbox) { return checkbox.value; });
+        }
+
+        function updateCmfPulseContentSelection() {
+            var selected = getCmfPulseSelectedContent();
+            var error = document.getElementById('cmfPulseContentError');
+            if (error && selected.length) { error.hidden = true; error.textContent = ''; }
+        }
+
+        function sendCmfPulseSuggestion(prompt, contentSections, draftOnly) {
+            var feature = window._cmfPulseFeature || 'general';
+            if (getCmfPulseFeatureState(feature).busy) return Promise.resolve();
+            if (feature === 'ppt' && Array.isArray(contentSections)) {
+                Array.prototype.forEach.call(document.querySelectorAll('#cmfPulseContentOptions input[name="cmfPulseContent"]'), function (checkbox) {
+                    checkbox.checked = contentSections.indexOf(checkbox.value) !== -1;
+                });
+                updateCmfPulseContentSelection();
+            }
+            var panel = document.getElementById('cmfPulsePanel_' + feature);
+            if (panel) Array.prototype.forEach.call(panel.querySelectorAll('.cmf-pulse-suggestion-menu[open]'), function (menu) { menu.open = false; });
+            if (draftOnly) {
+                var input = document.getElementById('cmfPulseInput');
+                if (input) { input.value = prompt; input.focus(); }
+                getCmfPulseFeatureState(feature).draft = prompt;
+                syncCmfPulseSubmitButton();
+                return Promise.resolve();
+            }
+            return sendCmfPulsePrompt(prompt);
+        }
+
+        function setCmfPulseFeature(feature, focusTab) {
+            if (!/^(general|ppt|trend)$/.test(feature)) return;
+            var input = document.getElementById('cmfPulseInput');
+            getCmfPulseFeatureState(window._cmfPulseFeature).draft = input ? input.value : '';
+            window._cmfPulseFeature = feature;
+            ['general', 'ppt', 'trend'].forEach(function (name) {
+                var tab = document.getElementById('cmfPulseTab_' + name);
+                var panel = document.getElementById('cmfPulsePanel_' + name);
+                var selected = name === feature;
+                if (tab) {
+                    tab.setAttribute('aria-selected', String(selected));
+                    tab.setAttribute('tabindex', selected ? '0' : '-1');
+                    if (selected && focusTab) tab.focus();
+                }
+                if (panel) panel.hidden = !selected;
+            });
+            if (input) input.value = getCmfPulseFeatureState(feature).draft;
+            syncCmfPulseComposer();
+            var activePanel = document.getElementById('cmfPulsePanel_' + feature);
+            if (activePanel && typeof echarts !== 'undefined') {
+                Array.prototype.forEach.call(activePanel.querySelectorAll('.cmf-pulse-chart-canvas'), function (canvas) {
+                    var chart = echarts.getInstanceByDom(canvas);
+                    if (chart) chart.resize();
+                    else if (canvas._cmfPulseChartPayload) renderCmfPulseInlineChart(canvas.id, canvas._cmfPulseChartPayload);
+                });
+            }
+        }
+
+        function handleCmfPulseFeatureKeydown(evt) {
+            var features = ['general', 'ppt', 'trend'];
+            var index = features.indexOf(window._cmfPulseFeature || 'general');
+            if (evt.key === 'ArrowRight') index = (index + 1) % features.length;
+            else if (evt.key === 'ArrowLeft') index = (index + features.length - 1) % features.length;
+            else if (evt.key === 'Home') index = 0;
+            else if (evt.key === 'End') index = features.length - 1;
+            else return;
+            evt.preventDefault();
+            setCmfPulseFeature(features[index], true);
+        }
 
         function openCmfPulseDrawer(initialPrompt) {
             var drawer = document.getElementById('cmfPulseDrawer');
@@ -26293,12 +26677,20 @@ td:nth-child(odd), th:nth-child(odd) {
             drawer.classList.add('show');
             drawer.setAttribute('aria-hidden', 'false');
 
+            if (initialPrompt) {
+                setCmfPulseFeature(/\b(ppt|pptx|powerpoint|presentation|slides?|deck)\b/i.test(initialPrompt) ? 'ppt' : /\b(trend|chart|graph|plot)\b/i.test(initialPrompt) ? 'trend' : 'general');
+            } else {
+                setCmfPulseFeature(window._cmfPulseFeature || 'general');
+            }
             var input = document.getElementById('cmfPulseInput');
             if (initialPrompt && input) {
                 input.value = initialPrompt;
                 sendCmfPulsePrompt(initialPrompt);
-            } else if (input) {
+            } else if (input && window._cmfPulseFeature !== 'ppt') {
                 input.focus();
+            } else {
+                var tab = document.getElementById('cmfPulseTab_ppt');
+                if (tab) tab.focus();
             }
         }
 
@@ -26327,8 +26719,69 @@ td:nth-child(odd), th:nth-child(odd) {
             }
         }
 
-        function appendCmfPulseMessage(role, text, chartPayload, pptxUrl, pptxFileName, promptContext, scopeLabel) {
-            var container = document.getElementById('cmfPulseMessages');
+        function prepareCmfPulsePptxDownload(card, downloadUrl) {
+            var link = card.querySelector('.cmf-pulse-pptx-dl');
+            if (!link) return;
+            var readyLabel = link.textContent;
+            var blobUrl = '';
+            var pending = null;
+            var disposed = false;
+            var controller = new AbortController();
+            var observer = new MutationObserver(function () {
+                if (card.isConnected) return;
+                disposed = true;
+                observer.disconnect();
+                controller.abort();
+                if (blobUrl) URL.revokeObjectURL(blobUrl);
+                blobUrl = '';
+            });
+            observer.observe(document.body, { childList: true, subtree: true });
+
+            function loadDownload() {
+                if (disposed || blobUrl) return Promise.resolve();
+                if (pending) return pending;
+                link.setAttribute('aria-busy', 'true');
+                link.textContent = 'Preparing PPTX...';
+                pending = fetch(downloadUrl, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal })
+                    .then(function (response) {
+                        if (!response.ok) throw new Error('Download unavailable');
+                        return response.blob();
+                    })
+                    .then(function (blob) {
+                        if (disposed || !card.isConnected) return;
+                        blobUrl = URL.createObjectURL(blob);
+                        link.href = blobUrl;
+                        link.removeAttribute('target');
+                        link.removeAttribute('title');
+                        link.textContent = readyLabel;
+                    })
+                    .catch(function (error) {
+                        if (!disposed) {
+                            link.textContent = 'Retry Download PPTX';
+                            link.title = 'Download unavailable. Generate the report again if retry fails.';
+                        }
+                        throw error;
+                    })
+                    .finally(function () {
+                        pending = null;
+                        link.removeAttribute('aria-busy');
+                    });
+                return pending;
+            }
+
+            link.addEventListener('click', function (event) {
+                if (blobUrl) return;
+                event.preventDefault();
+                loadDownload().then(function () {
+                    if (blobUrl && !disposed) link.click();
+                }).catch(function () {});
+            });
+            loadDownload().catch(function () {});
+        }
+
+        function appendCmfPulseMessage(role, text, chartPayload, pptxUrl, pptxFileName, promptContext, scopeLabel, feature, slideCount, isWarning) {
+            feature = feature || window._cmfPulseFeature || 'general';
+            var container = document.getElementById('cmfPulseMessages' + (feature === 'general' ? '' : '_' + feature));
             if (!container) return null;
 
             var msgDiv = document.createElement('div');
@@ -26336,8 +26789,17 @@ td:nth-child(odd), th:nth-child(odd) {
 
             if (role === 'user') {
                 msgDiv.textContent = text || '';
+            } else if (isWarning) {
+                msgDiv.className += ' is-warning';
+                var warningIcon = document.createElement('i');
+                warningIcon.className = 'fas fa-exclamation-triangle cmf-pulse-warning-icon';
+                warningIcon.setAttribute('aria-hidden', 'true');
+                var warningText = document.createElement('span');
+                warningText.textContent = text || 'Unsupported request. Enter platform names, select tables using the checkboxes, and generate a PowerPoint report.';
+                msgDiv.appendChild(warningIcon);
+                msgDiv.appendChild(warningText);
             } else {
-                msgDiv.innerHTML = renderIssueDescriptionText(text || '');
+                msgDiv.innerHTML = text ? renderIssueDescriptionText(text) : '';
 
                 if (chartPayload && chartPayload.Categories && chartPayload.Categories.length > 0 && typeof echarts !== 'undefined') {
                     window._cmfPulseChartCounter = (window._cmfPulseChartCounter || 0) + 1;
@@ -26352,14 +26814,17 @@ td:nth-child(odd), th:nth-child(odd) {
                 }
 
                 if (pptxUrl) {
+                    msgDiv.className += ' is-pptx';
                     var pptxCard = document.createElement('div');
                     pptxCard.className = 'cmf-pulse-pptx-card';
-                    pptxCard.innerHTML = '<div class="cmf-pulse-pptx-meta">&#128202; Executive 16:9 PowerPoint Deck Ready<br/><span style="font-weight:500;font-size:10.5px;">' + escapeHtml(pptxFileName || 'CMF_Pulse_Executive_Deck.pptx') + ' (4 Slides: KPIs, AI Highlights, Vector Charts &amp; Matrix)</span></div>' +
+                    var actualSlideCount = Number(slideCount);
+                    var slideCountLabel = Number.isInteger(actualSlideCount) && actualSlideCount > 0 ? ' (' + actualSlideCount + ' Slides)' : '';
+                    pptxCard.innerHTML = '<div class="cmf-pulse-pptx-meta">&#128202; PowerPoint Deck Ready<br/><span style="font-weight:500;font-size:10.5px;">' + escapeHtml(pptxFileName || 'CMF_Pulse_Executive_Deck.pptx') + slideCountLabel + '</span></div>' +
                         '<a class="cmf-pulse-pptx-dl" href="' + escapeHtml(pptxUrl) + '" download="' + escapeHtml(pptxFileName || 'CMF_Pulse_Executive_Deck.pptx') + '" target="_blank" rel="noopener noreferrer">&#11015; Download PPTX</a>';
                     msgDiv.appendChild(pptxCard);
                 }
 
-                if (promptContext) {
+                if (promptContext && feature !== 'ppt' && !pptxUrl) {
                     window._cmfPulseFeedbackSeq = (window._cmfPulseFeedbackSeq || 0) + 1;
                     var fbId = window._cmfPulseFeedbackSeq;
                     window._cmfPulseFeedbackPrompts = window._cmfPulseFeedbackPrompts || {};
@@ -26381,6 +26846,7 @@ td:nth-child(odd), th:nth-child(odd) {
             }
 
             container.appendChild(msgDiv);
+            if (pptxUrl && pptxCard) prepareCmfPulsePptxDownload(pptxCard, pptxUrl);
             container.scrollTop = container.scrollHeight;
             return msgDiv;
         }
@@ -26391,7 +26857,8 @@ td:nth-child(odd), th:nth-child(odd) {
         }
 
         function submitCmfPulseFeedback(fbId, helpful) {
-            var meta = (window._cmfPulseFeedbackPrompts && window._cmfPulseFeedbackPrompts[fbId]) || {};
+            var meta = window._cmfPulseFeedbackPrompts && window._cmfPulseFeedbackPrompts[fbId];
+            if (!meta) return;
             var noteNode = document.getElementById('cmfPulseFbNote_' + fbId);
             var statusNode = document.getElementById('cmfPulseFbStatus_' + fbId);
             var note = noteNode ? String(noteNode.value || '').trim() : '';
@@ -26423,62 +26890,101 @@ td:nth-child(odd), th:nth-child(odd) {
 
         function toggleCmfPulseTemplatePanel() {
             var panel = document.getElementById('cmfPulseTemplateEditor');
-            if (panel) panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+            var trigger = document.getElementById('cmfPulseTemplateUploadToggle');
+            if (!panel) return Promise.resolve();
+            panel.hidden = !panel.hidden;
+            if (trigger) trigger.setAttribute('aria-expanded', String(!panel.hidden));
+            if (panel.hidden) {
+                if (trigger) trigger.focus();
+                return Promise.resolve();
+            }
+            var heading = document.getElementById('cmfPulseTemplateGuideTitle');
+            if (heading) heading.focus();
+            return loadCmfPulseTemplateUploadInfo();
         }
 
-        function handleCmfPulseTemplateFileUpload(input) {
-            if (!input || !input.files || !input.files[0]) return;
-            var file = input.files[0];
-            var nameInput = document.getElementById('cmfPulseCustomTemplateName');
-            var blueprintInput = document.getElementById('cmfPulseCustomTemplateBlueprint');
-            if (nameInput && !nameInput.value) {
-                nameInput.value = file.name.replace(/\.[^.]+$/, '');
-            }
-            var reader = new FileReader();
-            reader.onload = function (e) {
-                if (blueprintInput) blueprintInput.value = String((e && e.target && e.target.result) || '').substring(0, 1500);
-            };
-            reader.readAsText(file);
+        function setCmfPulseTemplateUploadStatus(message, state) {
+            var status = document.getElementById('cmfPulseTemplateUploadStatus');
+            if (!status) return;
+            status.textContent = message || '';
+            status.className = 'cmf-pulse-template-upload-status' + (state ? ' is-' + state : '');
         }
 
-        function saveCustomCmfPulseTemplate() {
-            var nameInput = document.getElementById('cmfPulseCustomTemplateName');
-            var blueprintInput = document.getElementById('cmfPulseCustomTemplateBlueprint');
-            var selectNode = document.getElementById('cmfPulseTemplateSelect');
-            var statusNode = document.getElementById('cmfPulseTemplateStatus');
-            var name = nameInput ? String(nameInput.value || '').trim() : '';
-            var blueprint = blueprintInput ? String(blueprintInput.value || '').trim() : '';
-            if (!name || !blueprint) {
-                if (statusNode) statusNode.textContent = 'Enter template name and slide blueprint (or upload a file).';
-                return;
+        function loadCmfPulseTemplateUploadInfo() {
+            if (window._cmfPulseTemplateUploadBusy) return Promise.resolve();
+            window._cmfPulseTemplateUploadToken = '';
+            var button = document.getElementById('cmfPulseTemplateUploadButton');
+            if (button) button.disabled = true;
+            return fetch('CMF_Web_portal.aspx/GetPulsePptxTemplateUploadInfo', {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: '{}'
+            }).then(function (response) {
+                if (!response.ok) throw new Error('Upload access unavailable');
+                return response.json();
+            }).then(function (data) {
+                var result = data && data.d ? data.d : data;
+                if (!result || !result.Success || !result.UploadToken) throw new Error('Upload access unavailable');
+                window._cmfPulseTemplateUploadToken = result.UploadToken;
+                var active = document.getElementById('cmfPulseTemplateActiveFile');
+                if (active) active.textContent = 'Active template: ' + result.ActiveTemplate;
+                if (button) button.disabled = false;
+            }).catch(function () {
+                setCmfPulseTemplateUploadStatus('Upload access could not be loaded. Reopen the guide or reload the portal.', 'error');
+            });
+        }
+
+        function uploadCmfPulsePptxTemplate() {
+            if (window._cmfPulseTemplateUploadBusy) return Promise.resolve();
+            var input = document.getElementById('cmfPulseTemplatePath');
+            var path = input ? String(input.value || '').trim().replace(/^"|"$/g, '') : '';
+            if (!path || !/\.pptx$/i.test(path)) {
+                setCmfPulseTemplateUploadStatus('Upload failed. Enter the full path of a .pptx file. The active template was not changed.', 'error');
+                if (input) input.focus();
+                return Promise.resolve();
             }
-            fetch('CMF_Web_portal.aspx/SaveCustomPulseTemplate', {
-                method: 'POST',
+            if (!window._cmfPulseTemplateUploadToken) {
+                setCmfPulseTemplateUploadStatus('Upload failed. Reopen the guide to verify upload access.', 'error');
+                return Promise.resolve();
+            }
+            var button = document.getElementById('cmfPulseTemplateUploadButton');
+            var label = document.getElementById('cmfPulseTemplateUploadLabel');
+            window._cmfPulseTemplateUploadBusy = true;
+            if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+            if (input) input.disabled = true;
+            if (label) label.textContent = 'Validating...';
+            setCmfPulseTemplateUploadStatus('Validating the two-slide template...', 'busy');
+            return fetch('CMF_Web_portal.aspx/UploadPulsePptxTemplate', {
+                method: 'POST', credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json; charset=utf-8' },
-                body: JSON.stringify({ name: name, blueprint: blueprint, focusMode: 'auto' })
-            })
-            .then(function (r) { return r.json(); })
-            .then(function (data) {
-                var tpl = data && data.d ? data.d : data;
-                if (tpl && tpl.TemplateId && selectNode) {
-                    var opt = document.createElement('option');
-                    opt.value = tpl.TemplateId;
-                    opt.textContent = 'Custom: ' + tpl.Name;
-                    selectNode.appendChild(opt);
-                    selectNode.value = tpl.TemplateId;
+                body: JSON.stringify({ filePath: path, uploadToken: window._cmfPulseTemplateUploadToken })
+            }).then(function (response) {
+                if (!response.ok) throw new Error('Upload status unknown');
+                return response.json();
+            }).then(function (data) {
+                var result = data && data.d ? data.d : data;
+                if (!result || typeof result.Success !== 'boolean') throw new Error('Upload status unknown');
+                var details = result.Errors && result.Errors.length ? '\n' + result.Errors.join('\n') : '';
+                setCmfPulseTemplateUploadStatus((result.Message || (result.Success ? 'Template uploaded successfully.' : 'Upload failed.')) + details, result.Success ? 'success' : 'error');
+                if (result.Success) {
+                    var active = document.getElementById('cmfPulseTemplateActiveFile');
+                    if (active) active.textContent = 'Active template: ' + result.FileName + ' | Updated just now';
                 }
-                if (statusNode) statusNode.textContent = 'Template saved & selected!';
-                setTimeout(function () {
-                    var panel = document.getElementById('cmfPulseTemplateEditor');
-                    if (panel) panel.style.display = 'none';
-                }, 800);
+            }).catch(function () {
+                setCmfPulseTemplateUploadStatus('Upload status could not be confirmed. Reopen the guide to check the active template before retrying.', 'error');
+            }).finally(function () {
+                window._cmfPulseTemplateUploadBusy = false;
+                if (button) { button.disabled = false; button.setAttribute('aria-busy', 'false'); }
+                if (input) input.disabled = false;
+                if (label) label.textContent = 'Upload template';
             });
         }
 
         function renderCmfPulseInlineChart(domId, chartPayload) {
             var dom = document.getElementById(domId);
             if (!dom || typeof echarts === 'undefined') return;
-            var chart = echarts.init(dom);
+            dom._cmfPulseChartPayload = chartPayload;
+            if (!dom.clientWidth) return;
+            var chart = echarts.getInstanceByDom(dom) || echarts.init(dom);
             var seriesList = (chartPayload.Series || []).map(function (s) {
                 return {
                     name: s.Name,
@@ -26535,69 +27041,109 @@ td:nth-child(odd), th:nth-child(odd) {
 
         function sendCmfPulsePrompt(promptOverride) {
             var input = document.getElementById('cmfPulseInput');
-            var sendBtn = document.getElementById('cmfPulseSendBtn');
+            var feature = window._cmfPulseFeature || 'general';
+            var state = getCmfPulseFeatureState(feature);
+            if (state.busy) return Promise.resolve();
             var promptText = typeof promptOverride === 'string' && promptOverride.trim()
                 ? promptOverride.trim()
                 : (input ? String(input.value || '').trim() : '');
-            if (!promptText) return;
 
-            if (input) input.value = '';
-            appendCmfPulseMessage('user', promptText);
-
-            var loadingNode = appendCmfPulseMessage('assistant', 'Analyzing live HSDES & CMF database metrics...');
-            if (sendBtn) {
-                sendBtn.disabled = true;
-                sendBtn.textContent = 'Working...';
+            var contentSections = feature === 'ppt' ? getCmfPulseSelectedContent() : null;
+            if (contentSections && !contentSections.length) {
+                var selectionError = document.getElementById('cmfPulseContentError');
+                if (selectionError) {
+                    selectionError.textContent = 'Select at least one PowerPoint content section.';
+                    selectionError.hidden = false;
+                    selectionError.focus();
+                }
+                return Promise.resolve();
             }
+            if (!promptText) {
+                if (feature !== 'ppt') return Promise.resolve();
+                promptText = 'Generate a CMF report for the current platform using the selected content sections.';
+            }
+
+            if (feature === 'ppt' && state.requestError && state.requestErrorPrompt === promptText) {
+                syncCmfPulseSubmitButton();
+                if (input) input.focus();
+                return Promise.resolve();
+            }
+            var submittedDraft = input ? String(input.value || '') : '';
+            state.requestError = '';
+            state.requestErrorPrompt = '';
+            if (input) input.value = '';
+            state.draft = '';
+            state.busy = true;
+            syncCmfPulseComposer();
+            appendCmfPulseMessage('user', promptText, null, '', '', '', '', feature);
+
+            var loadingNode = appendCmfPulseMessage('assistant', feature === 'ppt' ? 'Generating your PowerPoint report...' : 'Analyzing live HSDES & CMF database metrics...', null, '', '', '', '', feature);
 
             var activeTabNode = document.getElementById('<%= lblActiveViewTitle.ClientID %>');
             var activeTab = activeTabNode ? (activeTabNode.textContent || 'Dashboard').trim() : 'Dashboard';
             var currentPlatform = typeof getIssuePendingPlatformValue === 'function' ? getIssuePendingPlatformValue() : '';
             var liveDomContext = collectLiveDashboardContext();
-            var templateSelect = document.getElementById('cmfPulseTemplateSelect');
-            var selectedTemplateId = templateSelect ? String(templateSelect.value || 'none') : 'none';
+            var requestPrompt = feature === 'ppt' ? 'Create a PowerPoint presentation for this request: ' + promptText
+                : feature === 'trend' ? 'Create a trend graph for this request: ' + promptText : promptText;
 
-            fetch('CMF_Web_portal.aspx/AskGlobalPortalAssistant', {
+            return fetch('CMF_Web_portal.aspx/AskGlobalPortalAssistant', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json; charset=utf-8' },
                 body: JSON.stringify({
-                    prompt: promptText,
+                    prompt: requestPrompt,
                     platform: currentPlatform || '',
                     activeTab: activeTab,
-                    history: (window._cmfPulseHistory || []).slice(-6),
+                    history: state.history.slice(-6),
                     dashboardContext: liveDomContext || '',
-                    templateId: selectedTemplateId
+                    contentSections: contentSections
                 })
             })
-            .then(function (r) { return r.json(); })
+            .then(function (response) {
+                if (!response.ok) throw new Error('CMF Pulse request failed');
+                return response.json();
+            })
             .then(function (data) {
                 var res = data && data.d ? data.d : data;
                 if (loadingNode && loadingNode.parentNode) loadingNode.parentNode.removeChild(loadingNode);
                 if (!res || res.Success !== true) {
-                    appendCmfPulseMessage('assistant', (res && res.Message) ? res.Message : 'Unable to complete Ask CMF Pulse analysis.');
+                    if (feature === 'ppt' && res && res.UnsupportedRequest) {
+                        state.requestErrorPrompt = promptText;
+                        state.requestError = res.Message || 'Unsupported request. Enter platform names, select tables using the checkboxes, and generate a PowerPoint report.';
+                        var rejectedDraft = submittedDraft.trim() === promptText ? submittedDraft : promptText;
+                        if (window._cmfPulseFeature === feature) {
+                            if (input && !input.value) input.value = rejectedDraft;
+                            state.draft = input ? input.value : rejectedDraft;
+                            syncCmfPulseSubmitButton();
+                            if (input && String(input.value || '').trim() === promptText) input.focus();
+                        } else if (!state.draft) {
+                            state.draft = rejectedDraft;
+                        }
+                    }
+                    appendCmfPulseMessage('assistant', (res && res.Message) ? res.Message : (feature === 'ppt' && state.requestError ? state.requestError : 'Unable to complete Ask CMF Pulse analysis.'), null, '', '', '', '', feature, null, !!(res && res.UnsupportedRequest));
                     return;
                 }
-                window._cmfPulseHistory.push({ Role: 'user', Text: promptText });
-                window._cmfPulseHistory.push({ Role: 'assistant', Text: res.Answer || '' });
+                var deckOnly = feature === 'ppt' || res.HasPptx;
+                state.history.push({ Role: 'user', Text: promptText });
+                state.history.push({ Role: 'assistant', Text: deckOnly ? '' : (res.Answer || '') });
                 appendCmfPulseMessage(
                     'assistant',
-                    res.Answer || 'Completed.',
-                    res.HasChart ? res.Chart : null,
+                    deckOnly ? '' : (res.Answer || 'Completed.'),
+                    !deckOnly && res.HasChart ? res.Chart : null,
                     res.HasPptx ? res.PptxUrl : '',
                     res.PptxFileName || '',
-                    promptText,
-                    res.ScopeLabel || ''
+                    deckOnly ? '' : promptText,
+                    deckOnly ? '' : (res.ScopeLabel || ''),
+                    feature,
+                    res.SlideCount
                 );
             })
             .catch(function () {
                 if (loadingNode && loadingNode.parentNode) loadingNode.parentNode.removeChild(loadingNode);
-                appendCmfPulseMessage('assistant', 'Error communicating with CMF Pulse AI service.');
+                appendCmfPulseMessage('assistant', 'Error communicating with CMF Pulse AI service.', null, '', '', '', '', feature);
             })
             .finally(function () {
-                if (sendBtn) {
-                    sendBtn.disabled = false;
-                    sendBtn.textContent = 'Send';
-                }
+                state.busy = false;
+                if (window._cmfPulseFeature === feature) syncCmfPulseComposer();
             });
         }
 
@@ -28209,11 +28755,14 @@ Submit
                                                         <option value="bar">WEEKLY ISSUE FLOW</option>
                                                     </select>
                                                 </h4>
-                                                <div class='overall-trend-range<%= ddlDashboardDateMode.SelectedValue == "all" ? string.Empty : " d-none" %>'>
-                                                    <select id="homeOverallTrendRange" class="overall-trend-range-select" aria-label="Issue trend time range" <%= ddlDashboardDateMode.SelectedValue == "all" ? string.Empty : "disabled=\"disabled\"" %>>
-                                                        <option value="6" selected="selected">Last 6 Weeks</option>
-                                                        <option value="12">Last 12 Weeks</option>
-                                                    </select>
+                                                <div class="overall-oem-record-type-toggles overall-trend-controls">
+                                                    <label class="overall-oem-duplicates-toggle" for="homeOverallTrendUniqueOnly"><input type="checkbox" id="homeOverallTrendUniqueOnly" checked="checked" autocomplete="off" aria-controls="homeOverallTrendChart" />Unique only</label>
+                                                    <div class='overall-trend-range<%= ddlDashboardDateMode.SelectedValue == "all" ? string.Empty : " d-none" %>'>
+                                                        <select id="homeOverallTrendRange" class="overall-trend-range-select" aria-label="Issue trend time range" <%= ddlDashboardDateMode.SelectedValue == "all" ? string.Empty : "disabled=\"disabled\"" %>>
+                                                            <option value="6" selected="selected">Last 6 Weeks</option>
+                                                            <option value="12">Last 12 Weeks</option>
+                                                        </select>
+                                                    </div>
                                                 </div>
                                             </div>
                                             <div id="homeOverallTrendChart" class="overall-trend-chart"></div>
@@ -28313,11 +28862,14 @@ Submit
                                                             <option value="bar">WEEKLY ISSUE FLOW</option>
                                                         </select>
                                                     </h4>
-                                                    <div class='overall-trend-range<%= ddlDashboardDateMode.SelectedValue == "all" ? string.Empty : " d-none" %>'>
-                                                        <select id="homeSpecificTrendRange" class="overall-trend-range-select" aria-label="Issue trend time range" <%= ddlDashboardDateMode.SelectedValue == "all" ? string.Empty : "disabled=\"disabled\"" %>>
-                                                            <option value="6" selected="selected">Last 6 Weeks</option>
-                                                            <option value="12">Last 12 Weeks</option>
-                                                        </select>
+                                                    <div class="overall-oem-record-type-toggles overall-trend-controls">
+                                                        <label class="overall-oem-duplicates-toggle" for="homeSpecificTrendUniqueOnly"><input type="checkbox" id="homeSpecificTrendUniqueOnly" checked="checked" autocomplete="off" aria-controls="homeTrendChart" />Unique only</label>
+                                                        <div class='overall-trend-range<%= ddlDashboardDateMode.SelectedValue == "all" ? string.Empty : " d-none" %>'>
+                                                            <select id="homeSpecificTrendRange" class="overall-trend-range-select" aria-label="Issue trend time range" <%= ddlDashboardDateMode.SelectedValue == "all" ? string.Empty : "disabled=\"disabled\"" %>>
+                                                                <option value="6" selected="selected">Last 6 Weeks</option>
+                                                                <option value="12">Last 12 Weeks</option>
+                                                            </select>
+                                                        </div>
                                                     </div>
                                                 </div>
                                                 <div id="homeTrendChart" class="overall-trend-chart"></div>
@@ -29147,45 +29699,116 @@ Submit
                             <button type="button" class="cmf-pulse-icon-btn" onclick="closeCmfPulseDrawer()" title="Close Ask CMF Pulse" aria-label="Close">&times;</button>
                         </div>
                     </div>
-                    <div class="cmf-pulse-chips" aria-label="Quick executive prompts">
-                        <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulsePrompt('Create me a PPT with NVL-H vs NVL-S to understand the trend of CMF pending issues, cmf_ok, cmf_incomplete, and cmf_duplicate')">&#128202; PPT: NVL-H vs NVL-S Trend</button>
-                        <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulsePrompt('How many CMF_DUPLICATE issues are reported in graphics component vs other components?')">&#128269; Graphics vs Other Components: CMF_DUPLICATE</button>
-                        <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulsePrompt('Compare NVL-H vs NVL-S vs PTL CMF pending and approved status trend')">&#128200; NVL-H vs NVL-S vs PTL Trend</button>
-                        <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulsePrompt('Provide an executive summary of the current platform CMF health and top component bottlenecks')">&#9889; Executive Platform Summary</button>
-                    </div>
-                    <div class="cmf-pulse-template-bar" style="padding:6px 14px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11px;">
-                        <label for="cmfPulseTemplateSelect" style="font-weight:700;color:#1e3a60;">&#128203; PPT Report Template:</label>
-                        <select id="cmfPulseTemplateSelect" style="padding:3px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;max-width:210px;">
-                            <option value="none">Prompt-Only (Auto-detect PPT)</option>
-                            <option value="default_executive">Executive Platform Comparison (4-Slide)</option>
-                            <option value="oem_freeze_readiness">OEM &amp; SW Image Freeze Readiness</option>
-                            <option value="component_owner_triage">Component &amp; Owner Bottleneck Triage</option>
-                        </select>
-                        <button type="button" class="cmf-pulse-chip" style="padding:2px 8px;font-size:10.5px;" onclick="toggleCmfPulseTemplatePanel()">+ Upload / Save Template</button>
-                        <div id="cmfPulseTemplateEditor" style="display:none;width:100%;margin-top:6px;padding:8px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;">
-                            <div style="margin-bottom:4px;font-weight:700;color:#0f355c;">Upload Template File (.txt/.md) or Define Slide Blueprint:</div>
-                            <input type="file" id="cmfPulseTemplateFile" accept=".txt,.md,.json" onchange="handleCmfPulseTemplateFileUpload(this)" style="font-size:10.5px;margin-bottom:6px;display:block;" />
-                            <input type="text" id="cmfPulseCustomTemplateName" placeholder="Template Name (e.g. Weekly OEM Executive Deck)" style="width:100%;padding:4px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;margin-bottom:4px;" />
-                            <textarea id="cmfPulseCustomTemplateBlueprint" rows="2" placeholder="Slide 1: Title | Slide 3: Chart/Table focus (e.g. OEM Freeze or Owners) | Slide 4: Component focus..." style="width:100%;padding:4px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;"></textarea>
-                            <div style="margin-top:4px;display:flex;align-items:center;gap:8px;">
-                                <button type="button" class="cmf-pulse-chip" style="background:#0f5ea8;color:#fff;padding:3px 10px;" onclick="saveCustomCmfPulseTemplate()">Save &amp; Use Template</button>
-                                <span id="cmfPulseTemplateStatus" style="font-size:10.5px;color:#059669;font-weight:600;"></span>
+                    <div class="cmf-insights cmf-pulse-feature-navigation">
+                        <div class="ci-controls">
+                            <div class="ci-tabs ci-panel-tabs" role="tablist" aria-label="Ask CMF Pulse features" onkeydown="handleCmfPulseFeatureKeydown(event)">
+                                <button type="button" role="tab" id="cmfPulseTab_general" aria-controls="cmfPulsePanel_general" aria-selected="true" tabindex="0" onclick="setCmfPulseFeature('general')"><i class="fas fa-comments" aria-hidden="true"></i><span>General Query</span></button>
+                                <button type="button" role="tab" id="cmfPulseTab_ppt" aria-controls="cmfPulsePanel_ppt" aria-selected="false" tabindex="-1" onclick="setCmfPulseFeature('ppt')"><i class="fas fa-file-powerpoint" aria-hidden="true"></i><span>PPT Generation</span></button>
+                                <button type="button" role="tab" id="cmfPulseTab_trend" aria-controls="cmfPulsePanel_trend" aria-selected="false" tabindex="-1" onclick="setCmfPulseFeature('trend')"><i class="fas fa-chart-line" aria-hidden="true"></i><span>Trend Graph</span></button>
                             </div>
                         </div>
                     </div>
-                    <div id="cmfPulseMessages" class="cmf-pulse-messages" aria-live="polite">
-                        <div class="cmf-pulse-msg">
-                            <strong>Welcome to Ask CMF Pulse.</strong> Ask me anything across all platforms and tabs:
-                            <ul>
-                                <li><strong>Executive PowerPoint Decks:</strong> <em>"Create me a PPT with NVL-H vs NVL-S to understand the trend of CMF pending, cmf_ok, cmf_incomplete"</em></li>
-                                <li><strong>Component &amp; Platform Trends:</strong> <em>"How many CMF_DUPLICATE issues are reported in Graphics vs other components?"</em></li>
-                                <li><strong>Live HSDES &amp; Portal Q&amp;A:</strong> Ask for platform summaries, pending bottlenecks, or RVP repro statistics.</li>
-                            </ul>
+                    <section id="cmfPulsePanel_general" class="cmf-pulse-feature-panel" role="tabpanel" aria-labelledby="cmfPulseTab_general">
+                        <div class="cmf-pulse-chips" aria-label="General query suggestions">
+                            <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Provide an executive summary of the current platform CMF health and top risks')"><i class="fas fa-file-alt" aria-hidden="true"></i> Executive Summary</button>
+                            <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize the current CMF pending review backlog and top components awaiting assessment')"><i class="fas fa-clock" aria-hidden="true"></i> Pending Review</button>
+                            <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Identify the top component bottlenecks using current CMF pending, incomplete and duplicate counts')"><i class="fas fa-microchip" aria-hidden="true"></i> Component Bottlenecks</button>
+                            <details class="cmf-pulse-suggestion-menu">
+                                <summary><i class="fas fa-chevron-down" aria-hidden="true"></i> More suggestions</summary>
+                                <div class="cmf-pulse-suggestion-list">
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Compare NVL-H vs NVL-S CMF health, pending review and disposition counts')">Platform Comparison</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('How many CMF_DUPLICATE issues are reported in graphics component vs other components?')">Graphics vs Other Components</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize CMF_OK, CMF_INCOMPLETE, CMF_DUPLICATE and CMF_REJECT disposition counts and rates')">CMF Dispositions</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize open, closed, implemented, verified, complete and official CMF-approved issue counts')">Implementation &amp; Closure</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize CMF pending aging using the 0-3, 4-7, 8-14 and over 14 day age buckets')">Pending Aging</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('List the most recent CMF pending requests with sighting IDs, CMF ask dates, components and owners')">Recent Pending Requests</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize the top customer company and OEM CMF counts, open issues and pending review')">Customers &amp; OEMs</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize customer design CMF counts and available SW image freeze information')">Designs &amp; Image Freeze</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Show the top issue owners by CMF issue counts, open issues and pending review workload')">Owner Workload</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize CMF issue counts by driver and milestone, including open and implemented counts')">Drivers &amp; Milestones</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize current CMF disposition TPT, resolution TPT and active critical TPT in days')">Turnaround Times</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Compare open CMF issues with LOS versus missing LOS and explain the available line of sight metrics')">LOS Coverage</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize CMF priority breakdown and current high-priority or showstopper issue counts')">Priority &amp; Showstoppers</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize current CMF regression issue counts by platform')">Regressions</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize promoted CMF bug counts and available promoted sighting IDs')">Promoted Sightings</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize CMF issues reproducible on RVP using the available RVP repro metrics')">RVP Reproducibility</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize the top CMF closed reasons and their issue counts')">Closure Reasons</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize the available CMF workweek submission breakdown and issue counts')">Workweek Submissions</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('List recent CMF sightings with sighting IDs, promoted IDs, titles, owners, components and statuses')">Recent Sightings</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Show details for CMF sighting ', null, true)">Sighting ID Lookup</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Explain the current CMF scoring rules, weights, approval threshold and review threshold')">Scoring Rules &amp; Thresholds</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('What can you do?')">CMF Pulse Help</button>
+                                </div>
+                            </details>
                         </div>
+                        <div id="cmfPulseMessages" class="cmf-pulse-messages" aria-live="polite"></div>
+                    </section>
+                    <section id="cmfPulsePanel_ppt" class="cmf-pulse-feature-panel" role="tabpanel" aria-labelledby="cmfPulseTab_ppt" hidden="hidden">
+                    <div class="cmf-pulse-template-bar" style="padding:6px 14px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11px;">
+                        <div id="cmfPulseContentOptions" class="cmf-pulse-content-options" onchange="updateCmfPulseContentSelection()">
+                            <fieldset>
+                                <legend>CMF Summary Tables</legend>
+                                <label><input type="checkbox" name="cmfPulseContent" value="component_summary" checked="checked" />CMF Summary by Component &amp; Milestone</label>
+                                <label><input type="checkbox" name="cmfPulseContent" value="design_summary" checked="checked" />Design Summary &amp; SW Image Freeze</label>
+                            </fieldset>
+                            <fieldset>
+                                <legend>CMF Issue Tables</legend>
+                                <label><input type="checkbox" name="cmfPulseContent" value="open_cmf_issues" checked="checked" />Open CMF Issues (incl. Implemented / Future)</label>
+                                <label><input type="checkbox" name="cmfPulseContent" value="pending_cmf_review" checked="checked" />CMF Pending List - Under Review</label>
+                            </fieldset>
+                        </div>
+                        <div id="cmfPulseContentError" class="cmf-pulse-content-error" role="alert" tabindex="-1" hidden="hidden"></div>
+                        <button type="button" id="cmfPulseTemplateUploadToggle" class="cmf-pulse-chip" style="padding:2px 8px;font-size:10.5px;" onclick="toggleCmfPulseTemplatePanel()" aria-controls="cmfPulseTemplateEditor" aria-expanded="false"><i class="fa fa-upload" aria-hidden="true"></i> Upload PPT template</button>
+                        <section id="cmfPulseTemplateEditor" class="cmf-pulse-template-upload-guide" hidden="hidden" aria-labelledby="cmfPulseTemplateGuideTitle">
+                            <div class="cmf-pulse-template-guide-body">
+                                <h3 id="cmfPulseTemplateGuideTitle" tabindex="-1">Two-Slide PowerPoint Template Guide</h3>
+                                <p id="cmfPulseTemplateActiveFile">Loading active template...</p>
+                                <ol id="cmfPulseTemplateUploadRules">
+                                    <li><strong>Exactly 2 slides:</strong> slide 1 is the cover; slide 2 is the content design. Extra slides, including hidden slides, are rejected.</li>
+                                    <li><strong>Cover:</strong> must be blank except for an optional footer. Do not add Title or Subtitle placeholders or text boxes; the report title, workweek, and name placeholder are generated automatically.</li>
+                                    <li><strong>Content page:</strong> must be blank except for an optional footer. Do not add Title or Body/Content placeholders, sample text, charts, or tables; report headings and content are generated automatically.</li>
+                                    <li><strong>Footer:</strong> optional. Use a Footer placeholder or bottom-left text on a slide, layout, or Slide Master. Your footer text and formatting are carried forward unchanged. If absent, no footer is added.</li>
+                                    <li><strong>Report wording:</strong> fixed headings, labels, and cover formats come from metadata inside the template PPTX. A blank upload without this metadata inherits it from the active template; it does not need visible report placeholders.</li>
+                                    <li><strong>Design:</strong> keep the slide background and theme. Remove all slide content except an optional footer, including empty placeholders, logos, pictures, charts, and tables.</li>
+                                    <li><strong>File:</strong> standard <code>.pptx</code> only, up to 20 MB. Non-footer slide content, extra slides, and broken files fail validation. Only optional footer text may be supplied.</li>
+                                </ol>
+                                <p id="cmfPulseTemplatePathHelp">Enter a full local file path on the portal server, for example <code>C:\Templates\weekly-template.pptx</code>. The portal account needs read access. Network paths and URLs are not accepted. A failed validation leaves the active template unchanged.</p>
+                            </div>
+                            <div class="cmf-pulse-template-upload-controls">
+                                <label for="cmfPulseTemplatePath">Template file path</label>
+                                <div class="cmf-pulse-template-upload-row">
+                                    <input type="text" id="cmfPulseTemplatePath" placeholder="C:\Templates\weekly-template.pptx" autocomplete="off" spellcheck="false" aria-describedby="cmfPulseTemplatePathHelp cmfPulseTemplateUploadRules" onkeydown="if (event.key === 'Enter') { event.preventDefault(); uploadCmfPulsePptxTemplate(); }" />
+                                    <button type="button" id="cmfPulseTemplateUploadButton" class="cmf-pulse-chip" onclick="uploadCmfPulsePptxTemplate()" disabled="disabled"><i class="fa fa-upload" aria-hidden="true"></i> <span id="cmfPulseTemplateUploadLabel">Upload template</span></button>
+                                </div>
+                                <div id="cmfPulseTemplateUploadStatus" class="cmf-pulse-template-upload-status" role="status" aria-live="polite" aria-atomic="true"></div>
+                            </div>
+                        </section>
                     </div>
+                        <div id="cmfPulseMessages_ppt" class="cmf-pulse-messages" aria-live="polite"></div>
+                    </section>
+                    <section id="cmfPulsePanel_trend" class="cmf-pulse-feature-panel" role="tabpanel" aria-labelledby="cmfPulseTab_trend" hidden="hidden">
+                        <div class="cmf-pulse-chips" aria-label="Trend graph suggestions">
+                            <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Plot current platform CMF pending, approved, incomplete and duplicate counts')"><i class="fas fa-chart-bar" aria-hidden="true"></i> Platform Status</button>
+                            <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Plot the component breakdown of CMF pending, approved, incomplete and duplicate counts')"><i class="fas fa-microchip" aria-hidden="true"></i> Component Breakdown</button>
+                            <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Compare NVL-H vs NVL-S CMF pending, approved, incomplete and duplicate counts')"><i class="fas fa-chart-line" aria-hidden="true"></i> NVL-H vs NVL-S</button>
+                            <details class="cmf-pulse-suggestion-menu">
+                                <summary><i class="fas fa-chevron-down" aria-hidden="true"></i> More suggestions</summary>
+                                <div class="cmf-pulse-suggestion-list">
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Compare NVL-H vs NVL-S vs PTL CMF pending, approved, incomplete and duplicate counts')">NVL-H vs NVL-S vs PTL</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Compare NovaLake vs PantherLake CMF pending, approved, incomplete and duplicate counts')">NovaLake vs PantherLake</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Compare NVL-H vs NVL-S graphics component CMF pending, approved, incomplete and duplicate counts')">Graphics Across Platforms</button>
+                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Plot the PTL component breakdown of CMF pending, approved, incomplete and duplicate counts')">PTL Component Breakdown</button>
+                                </div>
+                            </details>
+                        </div>
+                        <div id="cmfPulseMessages_trend" class="cmf-pulse-messages" aria-live="polite"></div>
+                    </section>
                     <div class="cmf-pulse-input-bar">
-                        <textarea id="cmfPulseInput" class="cmf-pulse-input" rows="2" placeholder="Ask about platform/component trends, or ask to create an Executive PPT..." aria-label="Ask CMF Pulse" onkeydown="handleCmfPulseKeydown(event)"></textarea>
-                        <button type="button" id="cmfPulseSendBtn" class="cmf-pulse-send-btn" onclick="sendCmfPulsePrompt()">Send</button>
+                        <div class="cmf-pulse-input-shell">
+                            <textarea id="cmfPulseInput" class="cmf-pulse-input" rows="2" placeholder="Ask a CMF question..." aria-label="General query" oninput="syncCmfPulseSubmitButton()" onkeydown="handleCmfPulseKeydown(event)"></textarea>
+                            <div id="cmfPulseInputExamples" class="cmf-pulse-input-examples" role="group" aria-label="Suggested PowerPoint requests"></div>
+                            <button type="button" id="cmfPulseSubmitBtn" class="cmf-pulse-submit-btn" onclick="sendCmfPulsePrompt()">Send</button>
+                        </div>
                     </div>
                 </aside>
 

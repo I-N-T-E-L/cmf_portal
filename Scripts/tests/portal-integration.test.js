@@ -6,6 +6,948 @@ const { test } = require('node:test');
 
 const source = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx'), 'utf8');
 
+function createPulseFeatures() {
+    const elements = new Map();
+    const platforms = [];
+    const content = [...source.matchAll(/<input type="checkbox" name="cmfPulseContent" value="([^"]+)"([^>]*)\/>/g)].map(match => ({ value: match[1], checked: match[2].includes('checked=') }));
+    const context = vm.createContext({ window: {}, document: { createElement: tag => ({ tagName: tag.toUpperCase() }), querySelectorAll: selector => selector.startsWith('.platform-chip') ? platforms : selector.includes(':checked') ? content.filter(checkbox => checkbox.checked) : content, getElementById(id) {
+        if (!elements.has(id)) elements.set(id, { value: '', hidden: false, attributes: {}, children: [], querySelectorAll: () => [],
+            replaceChildren() { this.children = []; }, appendChild(child) { this.children.push(child); return child; },
+            setAttribute(name, value) { this.attributes[name] = value; }, focus() { this.focused = true; } });
+        return elements.get(id);
+    } } });
+    const start = source.indexOf("        window._cmfPulseFeature = 'general';");
+    const end = source.indexOf('        function openCmfPulseDrawer(', start);
+    assert.ok(start > 0 && end > start);
+    vm.runInContext(source.slice(start, end), context);
+    return { context, elements, content, platforms, element: id => context.document.getElementById(id) };
+}
+
+test('Pulse feature tabs isolate drafts, selection, and PPT controls without issuing requests', () => {
+    const view = createPulseFeatures();
+    view.element('cmfPulseInput').value = 'General draft';
+    view.context.setCmfPulseFeature('ppt');
+    assert.equal(view.element('cmfPulsePanel_general').hidden, true);
+    assert.equal(view.element('cmfPulsePanel_ppt').hidden, false);
+    assert.equal(view.element('cmfPulseTab_ppt').attributes['aria-selected'], 'true');
+    assert.equal(view.element('cmfPulseSubmitBtn').textContent, 'Generate');
+    assert.equal(view.element('cmfPulseSubmitBtn').hidden, true);
+    view.element('cmfPulseInput').value = 'PPT draft';
+    view.context.setCmfPulseFeature('trend');
+    assert.equal(view.element('cmfPulseSubmitBtn').textContent, 'Generate Graph');
+    view.context.setCmfPulseFeature('general');
+    assert.equal(view.element('cmfPulseInput').value, 'General draft');
+    view.context.setCmfPulseFeature('ppt');
+    assert.equal(view.element('cmfPulseInput').value, 'PPT draft');
+    const pptStart = source.indexOf('<section id="cmfPulsePanel_ppt"');
+    const trendStart = source.indexOf('<section id="cmfPulsePanel_trend"');
+    const content = source.indexOf('id="cmfPulseContentOptions"', pptStart);
+    assert.ok(pptStart < content && content < trendStart);
+    assert.doesNotMatch(source, /cmfPulseTemplateSelect|PPT Report Template:/);
+    assert.deepEqual(view.content.map(checkbox => checkbox.value), ['component_summary', 'design_summary', 'open_cmf_issues', 'pending_cmf_review']);
+    assert.ok(view.content.every(checkbox => checkbox.checked));
+    assert.match(source, /\.cmf-pulse-feature-panel \.cmf-pulse-template-bar\s*\{[^}]*flex:\s*0 0 auto;[^}]*max-height:\s*65%/);
+    assert.match(source, /\.cmf-pulse-pptx-card\s*\{[^}]*flex-wrap:\s*wrap/);
+    assert.match(source, /\.cmf-pulse-msg\.is-pptx\s*\{[^}]*align-self:\s*center;[^}]*width:\s*92%/);
+    assert.match(source, /\.cmf-pulse-pptx-card\s*\{[^}]*margin:\s*0 auto;[^}]*flex-direction:\s*column;[^}]*justify-content:\s*center/);
+    assert.match(source, /\.cmf-pulse-pptx-meta\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere/);
+    assert.match(source, /\.cmf-pulse-pptx-meta\s*\{[^}]*text-align:\s*center/);
+    assert.match(source, /class="cmf-insights cmf-pulse-feature-navigation"/);
+    assert.match(source, /\.cmf-pulse-drawer \.cmf-pulse-feature-navigation\s*\{[^}]*flex:\s*0 0 auto;[^}]*min-height:\s*52px;[^}]*overflow:\s*visible/);
+});
+
+test('Pulse feature tabs support arrow keys, Home and End with roving keyboard focus', () => {
+    const view = createPulseFeatures();
+    let prevented = 0;
+    for (const [key, feature] of [['ArrowLeft', 'trend'], ['Home', 'general'], ['ArrowRight', 'ppt'], ['End', 'trend']]) {
+        view.context.handleCmfPulseFeatureKeydown({ key, preventDefault() { prevented++; } });
+        assert.equal(view.context.window._cmfPulseFeature, feature);
+        assert.equal(view.element('cmfPulseTab_' + feature).attributes.tabindex, '0');
+        assert.equal(view.element('cmfPulseTab_' + feature).focused, true);
+    }
+    view.context.handleCmfPulseFeatureKeydown({ key: 'Tab' });
+    assert.equal(prevented, 4);
+    view.context.setCmfPulseFeature('invalid');
+    assert.equal(view.context.window._cmfPulseFeature, 'trend');
+});
+
+test('Pulse feature tabs keep busy state local to the submitting feature', () => {
+    const view = createPulseFeatures();
+    view.context.getCmfPulseFeatureState('ppt').busy = true;
+    view.context.setCmfPulseFeature('ppt');
+    assert.equal(view.element('cmfPulseSubmitBtn').disabled, true);
+    view.context.setCmfPulseFeature('general');
+    assert.equal(view.element('cmfPulseSubmitBtn').disabled, false);
+    assert.equal(view.element('cmfPulseSubmitBtn').textContent, 'Send');
+});
+
+test('Pulse dashboard tooltips stay hidden while the drawer is open without hiding drawer chart tooltips', () => {
+    assert.match(source, /body:has\(#cmfPulseDrawer\.show\) \.cmf-dashboard-chart-tooltip\s*\{\s*display:\s*none !important;\s*pointer-events:\s*none !important;/);
+    assert.equal([...source.matchAll(/className: 'cmf-dashboard-chart-tooltip'/g)].length, 3);
+    assert.match(source, /tooltip: \{ className: 'cmf-dashboard-chart-tooltip', trigger: 'axis'/);
+    for (const chart of ['homeOverallPendingPieChart', 'homeMilestoneSummaryPieChart']) {
+        const start = source.indexOf('window.CMF_PORTAL.' + chart + '.setOption({');
+        assert.ok(start > 0);
+        assert.match(source.slice(start, start + 300), /tooltip:\s*\{\s*className: 'cmf-dashboard-chart-tooltip'/);
+    }
+    const start = source.indexOf('        function renderCmfPulseInlineChart(');
+    assert.ok(start > 0);
+    const inlineChart = source.slice(start, source.indexOf('\n        function ', start + 20));
+    assert.doesNotMatch(inlineChart, /cmf-dashboard-chart-tooltip/);
+});
+
+function createPulseConversation() {
+    const view = createPulseFeatures();
+    const requests = [];
+    const pending = [];
+    const messages = [];
+    view.context.collectLiveDashboardContext = () => 'Dashboard context';
+    view.context.getIssuePendingPlatformValue = () => 'NVL';
+    view.context.appendCmfPulseMessage = (...args) => {
+        const message = { role: args[0], text: args[1], chart: args[2], pptxUrl: args[3], feedbackPrompt: args[5], feedbackScope: args[6], feature: args[7], slideCount: args[8], isWarning: args[9] };
+        messages.push(message);
+        return { parentNode: { removeChild() { message.removed = true; } } };
+    };
+    view.context.fetch = (url, options) => {
+        requests.push({ url, payload: JSON.parse(options.body) });
+        return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+    };
+    const definition = source.match(/        function sendCmfPulsePrompt\(promptOverride\) \{[\s\S]*?\r?\n        \}/);
+    assert.ok(definition);
+    vm.runInContext(definition[0], view.context);
+    return { ...view, requests, messages, pending, complete(index, result) {
+        pending[index].resolve({ ok: true, json: async () => ({ d: result }) });
+    } };
+}
+
+test('Pulse suggestions cover supported query, table-export, and comparison features in bounded catalogs', () => {
+    for (const [feature, minimum] of [['general', 20], ['trend', 6]]) {
+        const start = source.indexOf('<section id="cmfPulsePanel_' + feature + '"');
+        const end = source.indexOf('<div id="cmfPulseMessages', start);
+        const panel = source.slice(start, end);
+        const suggestions = [...panel.matchAll(/onclick="(sendCmfPulseSuggestion\([^"]+\))"/g)];
+        assert.ok(suggestions.length >= minimum, feature + ' does not cover its supported suggestion categories');
+        assert.match(panel, /<details class="cmf-pulse-suggestion-menu">/);
+        const labels = new Set();
+        for (const match of suggestions) {
+            let captured;
+            vm.runInNewContext(match[1], { sendCmfPulseSuggestion(prompt, sections) { captured = { prompt, sections }; } });
+            assert.ok(captured.prompt.length > 10);
+            assert.ok(!labels.has(captured.prompt), 'Duplicate prompt in ' + feature);
+            labels.add(captured.prompt);
+            if (captured.sections) {
+                assert.equal(feature, 'ppt');
+                assert.ok(captured.sections.length > 0);
+                assert.ok(captured.sections.every(key => ['component_summary', 'design_summary', 'open_cmf_issues', 'pending_cmf_review'].includes(key)));
+            }
+        }
+    }
+    assert.match(source, /\.cmf-pulse-feature-panel \.cmf-pulse-chips\s*\{[^}]*max-height:\s*32%;[^}]*overflow-y:\s*auto/);
+    assert.match(source, /\.cmf-pulse-suggestion-list\s*\{[^}]*minmax\(0, 1fr\)/);
+});
+
+test('Pulse PPT examples replace the chip strip with platform-aware generation buttons', () => {
+    const view = createPulseFeatures();
+    function button(platform, name, visible = true) {
+        return { hidden: false, disabled: false, getAttribute: () => platform, querySelector: () => ({ textContent: name }), getClientRects: () => visible ? [{}] : [] };
+    }
+    view.platforms.push(button('CMF_OVERALL_ALL_COMPONENTS_TABLE', 'Overall'), button('hidden', 'Hidden', false), button('first', 'NVL-H'), button('second', 'NVL-Hx'), button('current', 'PTL'));
+    view.context.window.CMF_PORTAL = { currentDashboardPlatform: 'current', overallPlatformTable: 'CMF_OVERALL_ALL_COMPONENTS_TABLE' };
+    view.context.setCmfPulseFeature('ppt');
+    const input = view.element('cmfPulseInput');
+    assert.equal(input.placeholder, 'Type your message . . .');
+    assert.equal(input.value, '');
+    assert.equal(input.rows, 3);
+    assert.equal(input.attributes['data-feature'], 'ppt');
+    const examples = view.element('cmfPulseInputExamples');
+    assert.deepEqual(examples.children.map(pill => pill.textContent), ['PTL', 'NVL-H', 'NVL-H vs NVL-Hx']);
+    assert.ok(examples.children.every(pill => pill.tagName === 'BUTTON' && pill.type === 'button' && pill.className === 'cmf-pulse-input-example' && typeof pill.onclick === 'function' && !pill.disabled));
+    input.value = 'Keep this typed report draft';
+    view.context.syncCmfPulseComposer();
+    assert.equal(input.value, 'Keep this typed report draft');
+    view.context.window.CMF_PORTAL.currentDashboardPlatform = 'first';
+    view.context.syncCmfPulseComposer();
+    assert.equal(input.placeholder, 'Type your message . . .');
+    assert.deepEqual(examples.children.map(pill => pill.textContent), ['NVL-H', 'NVL-H vs NVL-Hx']);
+    view.platforms.splice(2, 1);
+    view.context.syncCmfPulseComposer();
+    assert.equal(input.placeholder, 'Type your message . . .');
+    assert.deepEqual(examples.children.map(pill => pill.textContent), ['NVL-Hx', 'NVL-Hx vs PTL']);
+    view.context.setCmfPulseFeature('general');
+    assert.equal(input.rows, 2);
+    assert.equal(input.placeholder, 'Ask a CMF question...');
+    assert.equal(examples.children.length, 0);
+    view.context.setCmfPulseFeature('ppt');
+    assert.equal(input.value, 'Keep this typed report draft');
+    assert.deepEqual(examples.children.map(pill => pill.textContent), ['NVL-Hx', 'NVL-Hx vs PTL']);
+    const start = source.indexOf('<section id="cmfPulsePanel_ppt"');
+    const panel = source.slice(start, source.indexOf('<section id="cmfPulsePanel_trend"', start));
+    assert.doesNotMatch(panel, /cmf-pulse-chips|sendCmfPulseSuggestion|More suggestions/);
+    assert.doesNotMatch(source, /cmf-pulse-input-example-prefix|Suggestions: |\.cmf-pulse-input\[data-feature="ppt"\]::placeholder\s*\{\s*color:\s*transparent/);
+    assert.match(source, /\.cmf-pulse-input-examples\s*\{[^}]*flex-wrap:\s*wrap;[^}]*pointer-events:\s*none;[^}]*visibility:\s*hidden/);
+    assert.match(source, /\.cmf-pulse-input-example\s*\{[^}]*border-radius:\s*999px/);
+    assert.match(source, /\.cmf-pulse-input\[data-feature="ppt"\]:placeholder-shown\s*\+\s*\.cmf-pulse-input-examples\s*\{\s*visibility:\s*visible/);
+    assert.match(source, /id="cmfPulseInputExamples" class="cmf-pulse-input-examples" role="group" aria-label="Suggested PowerPoint requests"/);
+    const open = source.slice(source.indexOf('        function openCmfPulseDrawer('), source.indexOf('        function closeCmfPulseDrawer('));
+    assert.match(open, /input && window\._cmfPulseFeature !== 'ppt'/);
+});
+
+test('Pulse PPT typing hint stays at the typing origin and compact platform pills align bottom right', () => {
+    assert.match(source, /\.cmf-pulse-input-shell\s*\{[^}]*--cmf-pulse-input-padding-y:\s*8px;[^}]*--cmf-pulse-input-padding-x:\s*11px;[^}]*font-size:\s*12px;[^}]*line-height:\s*1\.45;/);
+    assert.match(source, /\.cmf-pulse-input\s*\{[^}]*font-size:\s*inherit;[^}]*line-height:\s*inherit;/);
+    assert.match(source, /\.cmf-pulse-input\s*\{[^}]*padding:\s*var\(--cmf-pulse-input-padding-y\) var\(--cmf-pulse-input-padding-x\);/);
+    assert.match(source, /\.cmf-pulse-input-examples\s*\{[^}]*align-content:\s*flex-end;[^}]*align-items:\s*center;[^}]*justify-content:\s*flex-end;[^}]*padding:\s*var\(--cmf-pulse-input-padding-y\) var\(--cmf-pulse-input-padding-x\);/);
+    assert.match(source, /\.cmf-pulse-input-example\s*\{[^}]*padding:\s*2px 6px;[^}]*font-size:\s*9px;[^}]*line-height:\s*1\.45;/);
+    assert.match(source, /\.cmf-pulse-input-example\s*\{[^}]*pointer-events:\s*auto;[^}]*cursor:\s*pointer;/);
+    assert.match(source, /button\.cmf-pulse-input-example:focus-visible\s*\{[^}]*outline:/);
+});
+
+test('Pulse PPT suggestion buttons submit immediately, preserve selected tables and respect busy state', async () => {
+    const view = createPulseConversation();
+    view.platforms.push(...['NVL-H', 'NVL-Hx'].map(name => ({ getAttribute: () => name, querySelector: () => ({ textContent: name }), getClientRects: () => [{}] })));
+    const input = view.element('cmfPulseInput');
+    input.value = 'Saved general draft';
+    view.context.setCmfPulseFeature('ppt');
+    view.content[0].checked = false;
+    const selected = Array.from(view.context.getCmfPulseSelectedContent());
+    const examples = view.element('cmfPulseInputExamples');
+    for (const pill of examples.children) {
+        const requestIndex = view.requests.length;
+        const work = pill.onclick();
+        assert.equal(view.requests.length, requestIndex + 1);
+        assert.equal(view.requests[requestIndex].payload.prompt, 'Create a PowerPoint presentation for this request: ' + pill.textContent);
+        assert.deepEqual(view.requests[requestIndex].payload.contentSections, selected);
+        assert.equal(input.value, '');
+        assert.equal(view.element('cmfPulseSubmitBtn').hidden, true);
+        assert.ok(examples.children.every(button => button.disabled));
+        await examples.children[0].onclick();
+        assert.equal(view.requests.length, requestIndex + 1);
+        assert.deepEqual(Array.from(view.context.getCmfPulseSelectedContent()), selected);
+        view.complete(requestIndex, { Success: true, HasPptx: true, PptxUrl: 'report.pptx' });
+        await work;
+    }
+    view.context.setCmfPulseFeature('general');
+    assert.equal(input.value, 'Saved general draft');
+    view.context.setCmfPulseFeature('ppt');
+    assert.equal(input.value, '');
+    assert.ok(examples.children.every(pill => !pill.disabled));
+});
+
+test('Pulse PPT inset Generate follows trimmed input, drafts and local busy state without changing the layout', async () => {
+    const view = createPulseConversation();
+    const input = view.element('cmfPulseInput');
+    const button = view.element('cmfPulseSubmitBtn');
+    view.context.setCmfPulseFeature('ppt');
+    assert.equal(button.hidden, true);
+    assert.equal(button.textContent, 'Generate');
+    for (const [value, hidden] of [['  \n ', true], ['Report for NVL-H', false], ['', true], [' Another report ', false]]) {
+        input.value = value;
+        view.context.syncCmfPulseSubmitButton();
+        assert.equal(button.hidden, hidden);
+    }
+    assert.equal(view.requests.length, 0);
+    const work = view.context.sendCmfPulsePrompt();
+    assert.match(view.requests[0].payload.prompt, /Another report$/);
+    assert.equal(input.value, '');
+    assert.equal(button.hidden, true);
+    input.value = 'Next report';
+    view.context.syncCmfPulseSubmitButton();
+    assert.equal(button.hidden, false);
+    assert.equal(button.disabled, true);
+    await view.context.sendCmfPulsePrompt();
+    assert.equal(view.requests.length, 1);
+    view.context.setCmfPulseFeature('general');
+    assert.equal(button.hidden, false);
+    assert.equal(button.disabled, false);
+    assert.equal(button.textContent, 'Send');
+    view.complete(0, { Success: true, HasPptx: true, PptxUrl: 'report.pptx' });
+    await work;
+    view.context.setCmfPulseFeature('ppt');
+    assert.equal(input.value, 'Next report');
+    assert.equal(button.hidden, false);
+    assert.equal(button.disabled, false);
+    assert.equal(button.textContent, 'Generate');
+    view.context.setCmfPulseFeature('trend');
+    assert.equal(button.hidden, false);
+    assert.equal(button.textContent, 'Generate Graph');
+    assert.doesNotMatch(source, /cmfPulseSendBtn|cmf-pulse-send-btn/);
+    assert.match(source, /<textarea[^>]*id="cmfPulseInput"[^>]*oninput="syncCmfPulseSubmitButton\(\)"/);
+    assert.match(source, /<div class="cmf-pulse-input-shell">\s*<textarea[^>]*>[\s\S]*?id="cmfPulseInputExamples"[^>]*><\/div>\s*<button type="button" id="cmfPulseSubmitBtn"[^>]*onclick="sendCmfPulsePrompt\(\)"/);
+    assert.match(source, /\.cmf-pulse-input-shell\s*\{[^}]*position:\s*relative;[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto;/);
+    assert.match(source, /\.cmf-pulse-submit-btn\[data-feature="ppt"\]\s*\{[^}]*position:\s*absolute;[^}]*right:\s*8px;[^}]*bottom:\s*8px;/);
+    assert.match(source, /\.cmf-pulse-input\[data-feature="ppt"\]\s*\{\s*padding-bottom:\s*46px;/);
+    assert.match(source, /\.cmf-pulse-submit-btn\[hidden\]\s*\{\s*display:\s*none;/);
+});
+
+test('Pulse PPT unsupported requests restore the draft and warn only in the conversation without generating a deck', async () => {
+    const view = createPulseConversation();
+    view.context.setCmfPulseFeature('ppt');
+    const input = view.element('cmfPulseInput');
+    const button = view.element('cmfPulseSubmitBtn');
+    const draft = '  Generate PPT for NVL-H with graphics rows only  ';
+    input.value = draft;
+    const work = view.context.sendCmfPulsePrompt();
+    const message = 'Unsupported request. Enter platform names, select tables using the checkboxes, and generate a PowerPoint report.';
+    view.complete(0, { Success: false, UnsupportedRequest: true, Message: message });
+    await work;
+    assert.equal(input.value, draft);
+    assert.equal(input.focused, true);
+    assert.equal(input.attributes['aria-invalid'], 'true');
+    assert.equal(view.messages.at(-1).text, message);
+    assert.equal(view.messages.at(-1).feature, 'ppt');
+    assert.equal(view.messages.at(-1).isWarning, true);
+    assert.equal(view.messages.filter(item => item.isWarning).length, 1);
+    assert.equal(button.hidden, false);
+    assert.equal(button.disabled, true);
+    assert.equal(view.context.getCmfPulseFeatureState('ppt').history.length, 0);
+    assert.ok(!view.messages.some(item => item.pptxUrl));
+    await view.context.sendCmfPulsePrompt();
+    assert.equal(view.requests.length, 1);
+    view.context.setCmfPulseFeature('general');
+    assert.equal(input.attributes['aria-invalid'], 'false');
+    assert.equal(button.disabled, false);
+    view.context.setCmfPulseFeature('ppt');
+    assert.equal(input.attributes['aria-invalid'], 'true');
+    input.value = 'Generate PPT for NVL-H';
+    view.context.syncCmfPulseSubmitButton();
+    assert.equal(input.attributes['aria-invalid'], 'false');
+    assert.equal(button.disabled, false);
+    const retry = view.context.sendCmfPulsePrompt();
+    view.complete(1, { Success: true, HasPptx: true, PptxUrl: 'report.pptx' });
+    await retry;
+    assert.equal(view.messages.at(-1).pptxUrl, 'report.pptx');
+    assert.ok(!view.messages.at(-1).isWarning);
+    assert.doesNotMatch(source, /cmfPulseRequestFeedback|cmf-pulse-request-feedback|syncCmfPulseRequestFeedback/);
+});
+
+test('Pulse PPT unsupported replies preserve newer drafts and stay isolated from other feature tabs', async () => {
+    for (const leavePpt of [false, true]) {
+        const view = createPulseConversation();
+        view.context.setCmfPulseFeature('ppt');
+        view.element('cmfPulseInput').value = 'Export graphics only';
+        const work = view.context.sendCmfPulsePrompt();
+        if (leavePpt) view.context.setCmfPulseFeature('general');
+        view.element('cmfPulseInput').value = 'Newer draft';
+        const message = 'Unsupported PPT request: <img src=x onerror=alert(1)> No report was generated.';
+        view.complete(0, { Success: false, UnsupportedRequest: true, Message: message });
+        await work;
+        assert.equal(view.element('cmfPulseInput').value, 'Newer draft');
+        assert.equal(view.messages.at(-1).feature, 'ppt');
+        assert.equal(view.messages.at(-1).text, message);
+        assert.equal(view.messages.at(-1).isWarning, true);
+        if (leavePpt) {
+            view.context.setCmfPulseFeature('ppt');
+            assert.equal(view.element('cmfPulseInput').value, 'Export graphics only');
+            assert.equal(view.element('cmfPulseInput').attributes['aria-invalid'], 'true');
+        }
+    }
+    const backend = fs.readFileSync(path.join(__dirname, '..', '..', 'App_Code', 'CmfGlobalAssistantService.cs'), 'utf8');
+    const process = backend.slice(backend.indexOf('public static CmfGlobalAssistantResponse ProcessQuery('));
+    assert.ok(process.indexOf('GetPortalPptRequestError(cleanPrompt)') < process.indexOf('LoadDatabaseSnapshots('));
+    assert.match(process, /Success = false, UnsupportedRequest = true, Message = requestError/);
+});
+
+test('Pulse PPT examples handle an empty or single-platform rail and the active non-dashboard panel', () => {
+    const view = createPulseFeatures();
+    assert.equal(view.context.getCmfPulsePptExamples(), 'Current platform');
+    view.platforms.push({ getAttribute: () => 'only', querySelector: () => ({ textContent: ' WCL ' }), getClientRects: () => [{}] });
+    view.context.window.CMF_PORTAL = { currentDashboardPlatform: 'other' };
+    view.context.getIssuePendingPlatformValue = () => 'only';
+    view.element('<%= lblActiveViewTitle.ClientID %>').textContent = 'Issue List';
+    assert.equal(view.context.getCmfPulsePptExamples(), 'WCL');
+    view.platforms[0].disabled = true;
+    assert.equal(view.context.getCmfPulsePptExamples(), 'Current platform');
+});
+
+test('Pulse suggestions apply exact PPT table presets and cannot change an in-flight selection', async () => {
+    for (const preset of [['component_summary'], ['design_summary'], ['open_cmf_issues'], ['pending_cmf_review'], ['component_summary', 'design_summary'], ['open_cmf_issues', 'pending_cmf_review'], ['component_summary', 'design_summary', 'open_cmf_issues', 'pending_cmf_review']]) {
+        const view = createPulseConversation();
+        view.context.setCmfPulseFeature('ppt');
+        const menu = { open: true };
+        view.element('cmfPulsePanel_ppt').querySelectorAll = () => [menu];
+        const work = view.context.sendCmfPulseSuggestion('Generate the requested CMF tables.', preset);
+        assert.deepEqual(view.requests[0].payload.contentSections, preset);
+        assert.equal(menu.open, false);
+        await view.context.sendCmfPulseSuggestion('Generate a different CMF table.', ['pending_cmf_review']);
+        assert.equal(view.requests.length, 1);
+        assert.deepEqual(Array.from(view.context.getCmfPulseSelectedContent()), preset);
+        view.complete(0, { Success: true, HasPptx: true, PptxUrl: 'report.pptx' });
+        await work;
+    }
+});
+
+test('Pulse suggestions preserve chosen tables for scope shortcuts and never leak presets to other tabs', async () => {
+    for (const feature of ['general', 'ppt', 'trend']) {
+        const view = createPulseConversation();
+        view.content.forEach(checkbox => { checkbox.checked = checkbox.value === 'design_summary'; });
+        view.context.setCmfPulseFeature(feature);
+        const work = view.context.sendCmfPulseSuggestion('Compare NVL-H and NVL-S CMF status counts.', feature === 'ppt' ? undefined : ['component_summary']);
+        assert.deepEqual(view.requests[0].payload.contentSections, feature === 'ppt' ? ['design_summary'] : null);
+        assert.deepEqual(Array.from(view.context.getCmfPulseSelectedContent()), ['design_summary']);
+        view.complete(0, { Success: true, Answer: 'CMF status counts' });
+        await work;
+    }
+});
+
+test('Pulse suggestions prepare sighting lookup drafts without sending incomplete requests', async () => {
+    const view = createPulseConversation();
+    const prompt = 'Show details for CMF sighting ';
+    const menu = { open: true };
+    view.element('cmfPulsePanel_general').querySelectorAll = () => [menu];
+    await view.context.sendCmfPulseSuggestion(prompt, null, true);
+    assert.equal(view.requests.length, 0);
+    assert.equal(view.element('cmfPulseInput').value, prompt);
+    assert.equal(view.element('cmfPulseInput').focused, true);
+    assert.equal(view.context.getCmfPulseFeatureState('general').draft, prompt);
+    assert.equal(menu.open, false);
+    view.context.getCmfPulseFeatureState('general').busy = true;
+    await view.context.sendCmfPulseSuggestion('Replace the current query', null, true);
+    assert.equal(view.element('cmfPulseInput').value, prompt);
+});
+
+test('Pulse feature tabs request checked PPT content only and never leak selections into other views', async () => {
+    for (const feature of ['general', 'ppt', 'trend']) {
+        const view = createPulseConversation();
+        view.context.setCmfPulseFeature(feature);
+        view.content.forEach(checkbox => { checkbox.checked = ['open_cmf_issues', 'design_summary'].includes(checkbox.value); });
+        const work = view.context.sendCmfPulsePrompt('Compare NVL-H and NVL-S');
+        const request = view.requests[0].payload;
+        assert.deepEqual(request.contentSections, feature === 'ppt' ? ['design_summary', 'open_cmf_issues'] : null);
+        assert.equal('templateId' in request, false);
+        if (feature === 'ppt') assert.match(request.prompt, /^Create a PowerPoint presentation/);
+        else if (feature === 'trend') assert.match(request.prompt, /^Create a trend graph/);
+        else assert.equal(request.prompt, 'Compare NVL-H and NVL-S');
+        view.complete(0, { Success: true, Answer: feature + ' answer' });
+        await work;
+        assert.equal(view.messages.at(-1).feature, feature);
+        assert.equal(view.context.getCmfPulseFeatureState(feature).history.length, 2);
+    }
+});
+
+test('Pulse PPT content requests suppress extra AI answers and graph previews, including older server responses', async () => {
+    for (const feature of ['ppt', 'general']) {
+        const view = createPulseConversation();
+        view.context.setCmfPulseFeature(feature);
+        const work = view.context.sendCmfPulsePrompt('Create a PowerPoint');
+        view.complete(0, { Success: true, Answer: 'Unwanted report preview', HasChart: true, Chart: { Categories: ['NVL-H'] }, HasPptx: true, PptxUrl: 'report.pptx', SlideCount: 6 });
+        await work;
+        assert.equal(view.messages.at(-1).text, '');
+        assert.equal(view.messages.at(-1).chart, null);
+        assert.equal(view.messages.at(-1).pptxUrl, 'report.pptx');
+        assert.equal(view.messages.at(-1).slideCount, 6);
+        assert.equal(view.messages.at(-1).feedbackPrompt, '');
+        assert.equal(view.messages.at(-1).feedbackScope, '');
+        assert.equal(view.context.getCmfPulseFeatureState(feature).history.at(-1).Text, '');
+    }
+});
+
+test('Pulse feature tabs preserve AI answers and charts for General Query and Trend Graph', async () => {
+    for (const feature of ['general', 'trend']) {
+        const view = createPulseConversation();
+        view.context.setCmfPulseFeature(feature);
+        const work = view.context.sendCmfPulsePrompt('Compare the platforms');
+        const chart = { Categories: ['NVL-H'] };
+        view.complete(0, { Success: true, Answer: 'Requested analysis', HasChart: true, Chart: chart });
+        await work;
+        assert.equal(view.messages.at(-1).text, 'Requested analysis');
+        assert.equal(view.messages.at(-1).chart, chart);
+        assert.equal(view.messages.at(-1).feedbackPrompt, 'Compare the platforms');
+        assert.equal(view.context.getCmfPulseFeatureState(feature).history.at(-1).Text, 'Requested analysis');
+    }
+});
+
+test('Pulse PPT content backend skips graph generation and limits AI work to selected deck highlights', () => {
+    const backend = fs.readFileSync(path.join(__dirname, '..', '..', 'App_Code', 'CmfGlobalAssistantService.cs'), 'utf8');
+    const chartPolicy = backend.match(/bool showChart = ([^;]+);/)[1];
+    const answerPolicy = backend.match(/bool needsAiAnswer = ([^;]+);/)[1].replace(/\.Contains\(/g, '.includes(');
+    for (const wantsPptx of [false, true]) {
+        for (const selectedContent of [null, ['kpis'], ['highlights'], ['component_summary', 'design_summary'], ['open_cmf_issues', 'implemented_cmf_issues', 'pending_cmf_review']]) {
+            const context = vm.createContext({ wantsPptx, selectedContent, wantsSpecificIssueDetails: false, cleanPrompt: '', platformMetrics: { Count: 2 }, wantsComponentFocus: false, WantsVisualChart: () => true });
+            assert.equal(vm.runInContext(chartPolicy, context), !wantsPptx);
+            assert.equal(vm.runInContext(answerPolicy, context), !wantsPptx || selectedContent === null || selectedContent.includes('highlights'));
+        }
+    }
+    assert.match(backend, /Answer = wantsPptx \? string\.Empty : aiAnswer/);
+    assert.match(backend, /return wantsPptx \? string\.Empty : BuildDeterministicExecutiveSummary\(/);
+    assert.match(backend, /string pulseLearnedFeedback = wantsPptx \? string\.Empty : CmfFeedbackMemoryService\.BuildPulseFewShotFeedbackContext\(/);
+    assert.doesNotMatch(backend, /aiAnswer = [^;]*PowerPoint ready:/);
+});
+
+test('Pulse PPT content sample-table choices use authoritative portal sources and actual continuation counts', () => {
+    const backend = fs.readFileSync(path.join(__dirname, '..', '..', 'App_Code', 'CmfGlobalAssistantService.cs'), 'utf8');
+    const pageBackend = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
+    const start = pageBackend.indexOf('private static List<CmfExecutiveDataSection> BuildPulsePortalTableSections(');
+    const provider = pageBackend.slice(start, pageBackend.indexOf('[WebMethod]', start));
+    assert.ok(start > 0);
+    assert.match(pageBackend, /contentSections, BuildPulsePortalTableSections\)/);
+    assert.match(provider, /portal\.BuildHomeDashboardSnapshot\(table\)/);
+    assert.match(provider, /snapshot\.ComponentSummary : snapshot\.DesignSummary/);
+    assert.match(provider, /GetSummaryCardIssueLinks\(metric, "ingredient", table, true, false\)/);
+    assert.match(provider, /foreach \(string metric in new\[\] \{ "open", "implemented" \}\)/);
+    assert.match(provider, /issueIds\.Distinct\(StringComparer\.OrdinalIgnoreCase\)/);
+    assert.match(provider, /implementedIds\.Contains\(sightingId\) \? "FFFF00" : hasLos \? "FFC000" : "FF0000"/);
+    assert.match(provider, /row\["Los"\][^;]+"yes", StringComparison\.OrdinalIgnoreCase/);
+    assert.match(provider, /section\.MaxColumnsPerSlide = 10/);
+    assert.deepEqual(provider.match(/string\[\] fields = \{ ([^}]+) \}/)[1].match(/"[^"]+"/g).map(field => JSON.parse(field)),
+        ['SightingID', 'PromotedID', 'DaysOpen', 'CustomerDetail', 'ImageFreeze', 'DuplicateDetails', 'Title', 'Component', 'RvpRepro', 'Status']);
+    assert.match(provider, /values\[5\] = HttpUtility\.HtmlDecode\(values\[5\]\)/);
+    assert.match(provider, /GetSummaryMetricIssueDetailsData\(ids, true, false, table, cmfStatusOnly: true\)/);
+    assert.match(provider, /GetDashboardDateFilter\(\)\.BuildPendingPredicate\("d"\)/);
+    assert.match(provider, /PlatformKey = table, ContentKey = key/);
+    assert.match(provider, /section\.Headers = content\.Lines\("headers\.portal_pending"\)\.Take\(14\)\.ToList\(\)/);
+    assert.match(provider, /SELECT CAST\(d\.cp_id AS VARCHAR\(64\)\), d\.title, d\.customer_detail, d\.component, d\.component_group, /);
+    assert.match(provider, /a\.idst, d\.customer_owner, a\.repro_on_rvp, d\.reproducibility, d\.date_cmf_ask, /);
+    assert.match(provider, /d\.cmf_request, d\.why_cmf_change, /);
+    const pendingSql = [...provider.matchAll(/"(?:[^"\\]|\\.)*"/g)].map(match => JSON.parse(match[0])).join(' ');
+    const reasonPattern = /CASE\s+WHEN d\.cmf_request = 'cmf_ask'[\s\S]*?END AS pending_reason/;
+    const gridSource = pageBackend.slice(pageBackend.indexOf('private void BindGridView_cmf_pending()'));
+    const expectedReason = gridSource.match(reasonPattern);
+    const exportedReason = pendingSql.match(reasonPattern);
+    assert.ok(expectedReason && exportedReason, 'Both the grid and PPT must calculate Pending Reason.');
+    assert.equal(exportedReason[0].replace(/\s+/g, ' '), expectedReason[0].replace(/\s+/g, ' '));
+    assert.match(pendingSql, /END AS pending_reason, d\.impact FROM /);
+    assert.doesNotMatch(provider, /\bd\.reason\b/);
+    assert.match(provider, /" LEFT JOIN " \+ table \+ " AS a ON a\.cp_id = d\.cp_id"/);
+    assert.match(provider, /ISNULL\(d\.status, ''\)\)\)\) NOT IN \('complete', 'rejected'\)/);
+    assert.match(provider, /Enumerable\.Range\(0, 14\)\.Select\(index => ReadString\(reader, index\)\)/);
+    assert.doesNotMatch(provider, /\bTOP\s+\d+|section\.Rows[^;]*\.Take\(/);
+    assert.match(backend, /slideCount = CmfExecutivePptxService\.GetSlideCount\(deckSpec\)/);
+});
+
+test('Pulse PPT downloads use the private one-time session handler instead of public static files', () => {
+    const root = path.join(__dirname, '..', '..');
+    const backend = fs.readFileSync(path.join(root, 'App_Code', 'CmfGlobalAssistantService.cs'), 'utf8');
+    assert.match(backend, /string outputDir = CmfPptxDownloadHandler\.ResolveReportsDirectory\(\)/);
+    assert.match(backend, /CmfPptxDownloadHandler\.RegisterDownload\(System\.Web\.HttpContext\.Current, generatedPptxPath\)/);
+    assert.doesNotMatch(backend, /Content\/generated-reports/);
+    assert.match(fs.readFileSync(path.join(root, 'CmfPptxDownload.ashx'), 'utf8'), /Class="CmfPptxDownloadHandler"/);
+    assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^App_Data\/ask-cmf-pulse\/generated-reports\/$/m);
+});
+
+test('Pulse PPT content status uses only cmf_status while legacy drill-down defaults stay unchanged', () => {
+    const pageBackend = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
+    const start = pageBackend.indexOf('private DataTable GetSummaryMetricIssueDetailsData(');
+    const method = pageBackend.slice(start, pageBackend.indexOf('private void BindSummaryMetricIssues(', start));
+    assert.ok(start > 0);
+    assert.match(method, /bool cmfStatusOnly = false\)/);
+    assert.match(method, /string statusFieldSql = cmfStatusOnly\s*\? "issue_src\.cmf_status"\s*:\s*preferCmfStatus/);
+    assert.match(method, /" \+ statusFieldSql \+ @" AS Status/);
+    const strictExpression = method.match(/string statusFieldSql = cmfStatusOnly\s*\? "([^"]+)"/)[1];
+    assert.equal(strictExpression, 'issue_src.cmf_status');
+    assert.doesNotMatch(strictExpression, /ISNULL|COALESCE|NULLIF|issue_src\.status|N\/A/);
+});
+
+test('Pulse unsupported replies use a caution icon and muted yellow box without interpreting the reason as markup', () => {
+    const definition = source.match(/        function appendCmfPulseMessage\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    assert.ok(definition);
+    const view = createPulseFeatures();
+    view.context.document.createElement = tag => ({ tagName: tag.toUpperCase(), attributes: {}, children: [],
+        setAttribute(name, value) { this.attributes[name] = value; }, appendChild(child) { this.children.push(child); } });
+    view.context.renderIssueDescriptionText = text => 'Normal: ' + text;
+    vm.runInContext(definition[0], view.context);
+    const reason = 'Unsupported PPT request: <img src=x onerror=alert(1)> No report was generated.';
+    const warning = view.context.appendCmfPulseMessage('assistant', reason, null, '', '', '', '', 'ppt', null, true);
+    assert.equal(warning.className, 'cmf-pulse-msg is-warning');
+    assert.equal(warning.innerHTML, undefined);
+    assert.equal(warning.children.length, 2);
+    assert.equal(warning.children[0].tagName, 'I');
+    assert.equal(warning.children[0].className, 'fas fa-exclamation-triangle cmf-pulse-warning-icon');
+    assert.equal(warning.children[0].attributes['aria-hidden'], 'true');
+    assert.equal(warning.children[1].tagName, 'SPAN');
+    assert.equal(warning.children[1].textContent, reason);
+    assert.equal(warning.children[1].innerHTML, undefined);
+    const normal = view.context.appendCmfPulseMessage('assistant', 'A normal reply', null, '', '', '', '', 'general');
+    assert.equal(normal.className, 'cmf-pulse-msg');
+    assert.equal(normal.innerHTML, 'Normal: A normal reply');
+    assert.equal(normal.children.length, 0);
+    const fallback = view.context.appendCmfPulseMessage('assistant', '', null, '', '', '', '', 'ppt', null, true);
+    assert.equal(fallback.children[1].textContent, 'Unsupported request. Enter platform names, select tables using the checkboxes, and generate a PowerPoint report.');
+    assert.match(source, /\.cmf-pulse-drawer \.cmf-pulse-msg\.is-warning\s*\{[^}]*border:\s*1px solid #d8c780;[^}]*border-radius:\s*6px;[^}]*background:\s*#f4edcf;[^}]*color:\s*#5c512b;/);
+});
+
+function createPulsePptxDownload(fetchDownload) {
+    const definition = source.match(/        function prepareCmfPulsePptxDownload\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    assert.ok(definition);
+    const listeners = {};
+    const attributes = {};
+    const revoked = [];
+    const blobs = [];
+    let observeRemoval;
+    let disconnected = false;
+    let downloads = 0;
+    const link = {
+        textContent: 'Download PPTX', href: 'CmfPptxDownload.ashx?token=report',
+        setAttribute(name, value) { attributes[name] = value; },
+        removeAttribute(name) { delete attributes[name]; },
+        addEventListener(name, callback) { listeners[name] = callback; },
+        click() {
+            let prevented = false;
+            listeners.click({ preventDefault() { prevented = true; } });
+            if (!prevented) downloads++;
+        }
+    };
+    const card = { isConnected: true, querySelector() { return link; } };
+    const context = vm.createContext({
+        document: { body: {} }, fetch: fetchDownload, AbortController,
+        URL: {
+            createObjectURL(blob) { blobs.push(blob); return 'blob:report'; },
+            revokeObjectURL(url) { revoked.push(url); }
+        },
+        MutationObserver: class {
+            constructor(callback) { observeRemoval = callback; }
+            observe() {}
+            disconnect() { disconnected = true; }
+        }
+    });
+    vm.runInContext(definition[0], context);
+    context.prepareCmfPulsePptxDownload(card, link.href);
+    return { card, link, attributes, revoked, blobs,
+        observeRemoval() { observeRemoval(); },
+        get downloads() { return downloads; },
+        get disconnected() { return disconnected; }
+    };
+}
+
+test('Pulse PPT links download repeatedly from browser memory while their chat cards remain', async () => {
+    const bytes = new Blob(['PK report bytes']);
+    let requests = 0;
+    const view = createPulsePptxDownload(async (url, options) => {
+        requests++;
+        assert.equal(url, 'CmfPptxDownload.ashx?token=report');
+        assert.equal(options.credentials, 'same-origin');
+        assert.equal(options.cache, 'no-store');
+        return { ok: true, blob: async () => bytes };
+    });
+    assert.equal(view.attributes['aria-busy'], 'true');
+    view.link.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(view.downloads, 1);
+    assert.equal(view.link.href, 'blob:report');
+    assert.equal(view.attributes['aria-busy'], undefined);
+    assert.equal(view.blobs[0], bytes);
+    view.observeRemoval();
+    view.link.click();
+    view.link.click();
+    assert.equal(view.downloads, 3);
+    assert.equal(requests, 1);
+    assert.deepEqual(view.revoked, []);
+    view.card.isConnected = false;
+    view.observeRemoval();
+    assert.deepEqual(view.revoked, ['blob:report']);
+    assert.equal(view.disconnected, true);
+    view.link.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(view.downloads, 3);
+    assert.equal(requests, 1);
+});
+
+test('Pulse PPT links retry failed preparation without navigating to a consumed server URL', async () => {
+    let requests = 0;
+    const view = createPulsePptxDownload(async () => {
+        requests++;
+        return requests === 1 ? { ok: false } : { ok: true, blob: async () => new Blob(['retry']) };
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(view.link.textContent, 'Retry Download PPTX');
+    assert.equal(view.downloads, 0);
+    view.link.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests, 2);
+    assert.equal(view.downloads, 1);
+    assert.equal(view.link.textContent, 'Download PPTX');
+});
+
+test('Pulse PPT preparation is cancelled and never retains a blob after its chat card is removed', async () => {
+    let complete;
+    let signal;
+    const view = createPulsePptxDownload((url, options) => {
+        signal = options.signal;
+        return new Promise(resolve => { complete = resolve; });
+    });
+    view.card.isConnected = false;
+    view.observeRemoval();
+    assert.equal(signal.aborted, true);
+    complete({ ok: true, blob: async () => new Blob(['removed']) });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(view.blobs, []);
+    assert.equal(view.downloads, 0);
+});
+
+test('Pulse PPT content rendering creates no feedback controls, handlers or metadata while other responses retain feedback', () => {
+    const definition = source.match(/        function appendCmfPulseMessage\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    assert.ok(definition);
+    for (const feature of ['ppt', 'general', 'trend']) {
+        for (const pptxUrl of ['', 'report.pptx']) {
+            const view = createPulseFeatures();
+            const rendered = [];
+            const container = view.element('cmfPulseMessages' + (feature === 'general' ? '' : '_' + feature));
+            container.appendChild = message => rendered.push(message);
+            view.context.document.createElement = tag => ({ tag, style: {}, innerHTML: '', children: [], appendChild(child) { this.children.push(child); } });
+            view.context.renderIssueDescriptionText = text => text;
+            view.context.escapeHtml = text => String(text);
+            const preparedDownloads = [];
+            view.context.prepareCmfPulsePptxDownload = (card, url) => preparedDownloads.push({ card, url });
+            vm.runInContext(definition[0], view.context);
+            const message = view.context.appendCmfPulseMessage('assistant', 'Result', null, pptxUrl, 'report.pptx', 'Original request', 'NVL-H', feature, 6);
+            const feedback = message.children.filter(child => child.className === 'cmf-pulse-feedback-bar');
+            const isPpt = feature === 'ppt' || !!pptxUrl;
+            assert.equal(rendered.length, 1);
+            assert.equal(feedback.length, isPpt ? 0 : 1);
+            assert.equal(message.children.filter(child => child.className === 'cmf-pulse-pptx-card').length, pptxUrl ? 1 : 0);
+            assert.equal(message.className.includes('is-pptx'), !!pptxUrl);
+            if (pptxUrl) {
+                const card = message.children.find(child => child.className === 'cmf-pulse-pptx-card');
+                assert.equal(preparedDownloads.length, 1);
+                assert.equal(preparedDownloads[0].card, card);
+                assert.equal(preparedDownloads[0].url, pptxUrl);
+                assert.match(card.innerHTML, /&#128202; PowerPoint Deck Ready<br/);
+                assert.doesNotMatch(card.innerHTML, /Executive PowerPoint Deck Ready/);
+            }
+            if (isPpt) {
+                assert.equal(view.context.window._cmfPulseFeedbackPrompts, undefined);
+                assert.equal(view.context.window._cmfPulseFeedbackSeq, undefined);
+                assert.doesNotMatch(message.children.map(child => child.innerHTML).join(''), /submitCmfPulseFeedback|toggleCmfPulseFeedbackEditor|cmfPulseFb/);
+            } else {
+                assert.equal(view.context.window._cmfPulseFeedbackPrompts[1].prompt, 'Original request');
+                assert.match(feedback[0].innerHTML, /submitCmfPulseFeedback\(1, true\)/);
+            }
+        }
+    }
+});
+
+test('Pulse PPT content choices persist across tabs without a selection counter and freeze the submitted selection', async () => {
+    const view = createPulseConversation();
+    view.content.forEach(checkbox => { checkbox.checked = ['open_cmf_issues', 'pending_cmf_review'].includes(checkbox.value); });
+    view.context.setCmfPulseFeature('ppt');
+    assert.doesNotMatch(source, /cmfPulseContentCount|cmf-pulse-content-count/);
+    assert.deepEqual(Array.from(view.context.getCmfPulseSelectedContent()), ['open_cmf_issues', 'pending_cmf_review']);
+    const work = view.context.sendCmfPulsePrompt('Report on NVL-H');
+    view.content.forEach(checkbox => { checkbox.checked = checkbox.value === 'component_summary'; });
+    view.context.setCmfPulseFeature('general');
+    view.context.setCmfPulseFeature('ppt');
+    assert.deepEqual(Array.from(view.context.getCmfPulseSelectedContent()), ['component_summary']);
+    assert.deepEqual(view.requests[0].payload.contentSections, ['open_cmf_issues', 'pending_cmf_review']);
+    view.complete(0, { Success: true, Answer: 'Report ready', HasPptx: true, PptxUrl: 'fixture.pptx', SlideCount: 17 });
+    await work;
+    assert.equal(view.messages.at(-1).slideCount, 17);
+});
+
+test('Pulse PPT content choices generate with selected sections and blank or whitespace-only report text', async () => {
+    for (const text of ['', '   ']) {
+        const view = createPulseConversation();
+        view.context.setCmfPulseFeature('ppt');
+        view.element('cmfPulseInput').value = text;
+        const selected = view.content.filter(checkbox => checkbox.checked).map(checkbox => checkbox.value);
+        const work = view.context.sendCmfPulsePrompt();
+        assert.equal(view.requests.length, 1);
+        assert.deepEqual(view.requests[0].payload.contentSections, selected);
+        assert.match(view.requests[0].payload.prompt, /^Create a PowerPoint presentation.*current platform.*selected content sections/);
+        assert.equal(view.requests[0].payload.platform, 'NVL');
+        assert.equal(view.element('cmfPulseSubmitBtn').disabled, true);
+        assert.equal(view.element('cmfPulseSubmitBtn').textContent, 'Working...');
+        assert.equal(view.messages.at(-1).text, 'Generating your PowerPoint report...');
+        await view.context.sendCmfPulsePrompt();
+        assert.equal(view.requests.length, 1);
+        view.complete(0, { Success: true, Answer: 'Report ready', HasPptx: true, PptxUrl: 'fixture.pptx', SlideCount: selected.length + 1 });
+        await work;
+        assert.equal(view.messages.at(-1).slideCount, selected.length + 1);
+        assert.equal(view.element('cmfPulseSubmitBtn').disabled, false);
+        assert.equal(view.element('cmfPulseSubmitBtn').textContent, 'Generate');
+    }
+});
+
+test('Pulse feature tabs still require report text for General Query and Trend Graph', async () => {
+    for (const feature of ['general', 'trend']) {
+        const view = createPulseConversation();
+        view.context.setCmfPulseFeature(feature);
+        await view.context.sendCmfPulsePrompt();
+        assert.equal(view.requests.length, 0);
+        assert.equal(view.messages.length, 0);
+    }
+});
+
+test('Pulse PPT content choices reject an empty selection even when report text is blank', async () => {
+    const view = createPulseConversation();
+    view.context.setCmfPulseFeature('ppt');
+    view.content.forEach(checkbox => { checkbox.checked = false; });
+    await view.context.sendCmfPulsePrompt();
+    assert.equal(view.requests.length, 0);
+    assert.equal(view.element('cmfPulseContentError').hidden, false);
+    assert.match(view.element('cmfPulseContentError').textContent, /Select at least one/);
+    assert.equal(view.element('cmfPulseContentError').focused, true);
+});
+
+test('Pulse PPT content choices reject an empty selection without clearing the draft or sending a request', async () => {
+    const view = createPulseConversation();
+    view.context.setCmfPulseFeature('ppt');
+    view.content.forEach(checkbox => { checkbox.checked = false; });
+    view.element('cmfPulseInput').value = 'Keep this report draft';
+    await view.context.sendCmfPulsePrompt();
+    assert.equal(view.requests.length, 0);
+    assert.equal(view.messages.length, 0);
+    assert.equal(view.element('cmfPulseInput').value, 'Keep this report draft');
+    assert.equal(view.element('cmfPulseContentError').hidden, false);
+    assert.match(view.element('cmfPulseContentError').textContent, /Select at least one/);
+    assert.equal(view.element('cmfPulseContentError').focused, true);
+    view.content[0].checked = true;
+    view.context.updateCmfPulseContentSelection();
+    assert.equal(view.element('cmfPulseContentError').hidden, true);
+    assert.equal(view.context.getCmfPulseSelectedContent().length, 1);
+});
+
+test('Pulse feature tabs route concurrent out-of-order replies back to their own conversations', async () => {
+    const view = createPulseConversation();
+    view.context.setCmfPulseFeature('ppt');
+    const pptWork = view.context.sendCmfPulsePrompt('PPT request');
+    await view.context.sendCmfPulsePrompt('Duplicate click');
+    assert.equal(view.requests.length, 1);
+    view.context.setCmfPulseFeature('general');
+    const generalWork = view.context.sendCmfPulsePrompt('General request');
+    view.complete(1, { Success: true, Answer: 'General answer' });
+    await generalWork;
+    view.complete(0, { Success: true, Answer: 'PPT answer', HasPptx: true, PptxUrl: 'report.pptx' });
+    await pptWork;
+    assert.equal(view.context.window._cmfPulseFeature, 'general');
+    assert.equal(view.element('cmfPulseSubmitBtn').textContent, 'Send');
+    assert.equal(view.messages.find(message => message.pptxUrl === 'report.pptx').feature, 'ppt');
+    assert.equal(view.messages.find(message => message.text === 'General answer').feature, 'general');
+    const nextWork = view.context.sendCmfPulsePrompt('Follow up');
+    assert.deepEqual(view.requests[2].payload.history.map(message => message.Text), ['General request', 'General answer']);
+    view.complete(2, { Success: true, Answer: 'Follow-up answer' });
+    await nextWork;
+});
+
+test('Pulse feature tabs keep failed requests in their original view and restore its send action', async () => {
+    const view = createPulseConversation();
+    view.context.setCmfPulseFeature('trend');
+    const work = view.context.sendCmfPulsePrompt('Trend request');
+    view.context.setCmfPulseFeature('general');
+    view.pending[0].reject(new Error('Network failed'));
+    await work;
+    assert.match(view.messages.at(-1).text, /Error communicating/);
+    assert.equal(view.messages.at(-1).feature, 'trend');
+    assert.equal(view.context.getCmfPulseFeatureState('trend').history.length, 0);
+    view.context.setCmfPulseFeature('trend');
+    assert.equal(view.element('cmfPulseSubmitBtn').disabled, false);
+    assert.equal(view.element('cmfPulseSubmitBtn').textContent, 'Generate Graph');
+});
+
+function createPulseTemplateUpload() {
+    const elements = new Map();
+    const requests = [];
+    const pending = [];
+    const context = vm.createContext({ window: {}, document: { getElementById(id) {
+        if (!elements.has(id)) elements.set(id, { hidden: id === 'cmfPulseTemplateEditor', value: '', textContent: '', disabled: false, attributes: {},
+            setAttribute(name, value) { this.attributes[name] = value; }, focus() { this.focused = true; } });
+        return elements.get(id);
+    } }, fetch(url, options) {
+        requests.push({ endpoint: url.split('/').pop(), payload: JSON.parse(options.body), credentials: options.credentials });
+        return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+    } });
+    const start = source.indexOf('        function toggleCmfPulseTemplatePanel()');
+    const end = source.indexOf('        function renderCmfPulseInlineChart', start);
+    assert.ok(start > 0 && end > start);
+    vm.runInContext(source.slice(start, end), context);
+    async function complete(result, failure = false) {
+        const request = pending.shift();
+        assert.ok(request);
+        if (failure) request.reject(new Error('Network failed'));
+        else request.resolve({ ok: true, json: async () => ({ d: result }) });
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    async function open() {
+        const work = context.toggleCmfPulseTemplatePanel();
+        await complete({ Success: true, UploadToken: 'session-upload-token', ActiveTemplate: 'template.pptx' });
+        await work;
+    }
+    return { context, elements, requests, pending, complete, open };
+}
+
+test('Pulse PPT template upload opens the two-slide guide and verifies access before enabling upload', async () => {
+    const upload = createPulseTemplateUpload();
+    const open = upload.context.toggleCmfPulseTemplatePanel();
+    assert.equal(upload.elements.get('cmfPulseTemplateEditor').hidden, false);
+    assert.equal(upload.elements.get('cmfPulseTemplateUploadButton').disabled, true);
+    assert.equal(upload.elements.get('cmfPulseTemplateGuideTitle').focused, true);
+    assert.equal(upload.requests[0].endpoint, 'GetPulsePptxTemplateUploadInfo');
+    await upload.complete({ Success: true, UploadToken: 'token', ActiveTemplate: 'template.pptx' });
+    await open;
+    assert.equal(upload.elements.get('cmfPulseTemplateUploadButton').disabled, false);
+    assert.equal(upload.elements.get('cmfPulseTemplateUploadToggle').attributes['aria-expanded'], 'true');
+    assert.match(source, /\.cmf-pulse-drawer\s*\{[^}]*max-width:\s*calc\(100vw - 28px\)/);
+    const guideStart = source.indexOf('<section id="cmfPulseTemplateEditor"');
+    const markup = source.slice(guideStart, source.indexOf('</section>', guideStart));
+    assert.match(markup, /Exactly 2 slides/);
+    assert.match(markup, /Cover:<\/strong> must be blank except for an optional footer/);
+    assert.match(markup, /Content page:<\/strong> must be blank except for an optional footer/);
+    assert.match(markup, /Do not add Title or Subtitle placeholders or text boxes/);
+    assert.match(markup, /Do not add Title or Body\/Content placeholders/);
+    assert.match(markup, /footer text and formatting are carried forward unchanged/);
+    assert.match(markup, /If absent, no footer is added/);
+    assert.match(markup, /Only optional footer text may be supplied/);
+    assert.doesNotMatch(markup, /receives the report scope|separate Title and Subtitle placeholders|Missing required fields|placeholders or text boxes are optional|Content placeholders are optional/);
+    assert.ok(markup.indexOf('cmfPulseTemplateUploadRules') < markup.indexOf('id="cmfPulseTemplatePath"'));
+    assert.ok(markup.indexOf('id="cmfPulseTemplatePath"') < markup.indexOf('id="cmfPulseTemplateUploadButton"'));
+});
+
+test('Pulse PPT template upload reports missing paths and wrong extensions without sending an upload', async () => {
+    const upload = createPulseTemplateUpload();
+    await upload.open();
+    for (const value of ['', 'C:\\Templates\\blueprint.txt']) {
+        upload.context.document.getElementById('cmfPulseTemplatePath').value = value;
+        await upload.context.uploadCmfPulsePptxTemplate();
+        assert.match(upload.elements.get('cmfPulseTemplateUploadStatus').textContent, /Upload failed.*not changed/);
+        assert.match(upload.elements.get('cmfPulseTemplateUploadStatus').className, /is-error/);
+    }
+    assert.equal(upload.requests.length, 1);
+});
+
+test('Pulse PPT template upload keeps validation failures visible and renders server details as text', async () => {
+    const upload = createPulseTemplateUpload();
+    await upload.open();
+    upload.context.document.getElementById('cmfPulseTemplatePath').value = 'C:\\Templates\\three-slides.pptx';
+    const work = upload.context.uploadCmfPulsePptxTemplate();
+    assert.equal(upload.elements.get('cmfPulseTemplateUploadButton').disabled, true);
+    assert.equal(upload.requests[1].payload.uploadToken, 'session-upload-token');
+    assert.equal(upload.requests[1].credentials, 'same-origin');
+    await upload.complete({ Success: false, Message: 'Upload failed. Active template not changed.', Errors: ['Exactly 2 slides are required.', '<img src=x onerror=alert(1)>'] });
+    await work;
+    const status = upload.elements.get('cmfPulseTemplateUploadStatus');
+    assert.match(status.textContent, /Exactly 2 slides/);
+    assert.ok(status.textContent.includes('<img src=x onerror=alert(1)>'));
+    assert.equal(status.innerHTML, undefined);
+    assert.match(status.className, /is-error/);
+    assert.equal(upload.elements.get('cmfPulseTemplateEditor').hidden, false);
+    assert.equal(upload.elements.get('cmfPulseTemplateUploadButton').disabled, false);
+});
+
+test('Pulse PPT template upload prevents duplicate submissions and confirms successful activation', async () => {
+    const upload = createPulseTemplateUpload();
+    await upload.open();
+    upload.context.document.getElementById('cmfPulseTemplatePath').value = 'C:\\Templates\\two-slides.pptx';
+    const work = upload.context.uploadCmfPulsePptxTemplate();
+    await upload.context.uploadCmfPulsePptxTemplate();
+    assert.equal(upload.requests.length, 2);
+    await upload.complete({ Success: true, Message: 'Template uploaded successfully.', Errors: [], FileName: 'template.pptx' });
+    await work;
+    assert.match(upload.elements.get('cmfPulseTemplateUploadStatus').className, /is-success/);
+    assert.match(upload.elements.get('cmfPulseTemplateActiveFile').textContent, /template.pptx.*Updated just now/);
+    assert.equal(upload.elements.get('cmfPulseTemplatePath').disabled, false);
+    assert.equal(upload.elements.get('cmfPulseTemplateUploadButton').attributes['aria-busy'], 'false');
+});
+
+test('Pulse PPT template upload reports an uncertain network outcome without claiming the active file is unchanged', async () => {
+    const upload = createPulseTemplateUpload();
+    await upload.open();
+    upload.context.document.getElementById('cmfPulseTemplatePath').value = 'C:\\Templates\\two-slides.pptx';
+    const work = upload.context.uploadCmfPulsePptxTemplate();
+    await upload.complete(null, true);
+    await work;
+    assert.match(upload.elements.get('cmfPulseTemplateUploadStatus').textContent, /could not be confirmed/);
+    assert.doesNotMatch(upload.elements.get('cmfPulseTemplateUploadStatus').textContent, /not changed/);
+    assert.equal(upload.elements.get('cmfPulseTemplateUploadButton').disabled, false);
+});
+
 function createCmfAnalysis() {
     const elements = new Map();
     const requests = [];
@@ -285,7 +1227,7 @@ test('dashboard pending counts and issue links use only the pending ingredient p
     assert.match(helper[0], /: "idst_mapping_table"/);
 });
 
-test('weekly Closed bars exclude duplicates and use closure dates for complete and rejected records', () => {
+test('weekly Closed bars keep unique and duplicate counts separate and use closure dates for complete and rejected records', () => {
     const server = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
     const closed = server.match(/resolved_issues AS \(([\s\S]*?)\r?\n\),\r?\nimplemented_issues AS/);
     assert.ok(closed);
@@ -293,7 +1235,11 @@ test('weekly Closed bars exclude duplicates and use closure dates for complete a
     assert.doesNotMatch(closed[1], /implemented_date/);
     assert.match(closed[1], /JOIN " \+ weeklyFlowSourceSql \+ @"/);
     assert.match(server, /string weeklyFlowSourceSql = "\(" \+ BuildSummaryIssueComponentSourceSql\(dashboardPlatform\)/);
-    assert.match(server, /string weeklyFlowPredicate = BuildSummaryIssueRecordTypePredicate\("src", true, false\)/);
+    assert.match(server, /string weeklyUniquePredicate = BuildSummaryIssueRecordTypePredicate\("src", true, false\)/);
+    assert.match(server, /string weeklyDuplicatePredicate = BuildSummaryIssueRecordTypePredicate\("src", false, true\)/);
+    assert.match(server, /string weeklyFlowPredicate = BuildSummaryIssueRecordTypePredicate\("src", true, true\)/);
+    assert.match(closed[1], /COUNT\(CASE WHEN " \+ weeklyUniquePredicate \+ @" THEN 1 END\) AS count_value/);
+    assert.match(closed[1], /COUNT\(CASE WHEN " \+ weeklyDuplicatePredicate \+ @" THEN 1 END\) AS duplicate_count_value/);
     const implemented = server.match(/implemented_issues AS \(([\s\S]*?)\r?\n\)\r?\nSELECT/);
     assert.ok(implemented);
     assert.match(implemented[1], /TRY_CAST\(implemented_date AS DATE\)/);
@@ -321,6 +1267,19 @@ test('weekly Accepted bars and details use acceptance-week intake regardless of 
     assert.ok(predicate);
     assert.match(predicate[0], /date_cmf_decided/);
     assert.doesNotMatch(predicate[0], /date_cmf_ask|implemented_date|closed_date|status|cutoff/);
+});
+
+test('trend snapshots expose separate duplicate flow and week-end counts without changing unique balances', () => {
+    const server = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
+    assert.match(server, /string weekEndSourceSql[\s\S]*?WHERE cmf_request = 'cmf_ok'/);
+    assert.match(server, /string weekEndDuplicateSourceSql[\s\S]*?WHERE cmf_request = 'cmf_duplicate'/);
+    for (const [field, ordinal] of [['NewDuplicateIssues', 7], ['ResolvedDuplicateIssues', 8],
+        ['WeekEndOpenDuplicateIssues', 9], ['WeekEndImplementedDuplicateIssues', 10]]) {
+        assert.match(server, new RegExp('public int ' + field + ' \\{ get; set; \\}'));
+        assert.match(server, new RegExp('point\\.' + field + ' = reader\\.IsDBNull\\(' + ordinal + '\\) \\? 0 : reader\\.GetInt32\\(' + ordinal + '\\)'));
+    }
+    assert.match(server, /weekEndDuplicateSourceSql \+ @" WHERE " \+ BuildTrendWeekEndStatusPredicate\("platform_cmf_issues", weekEndCutoffSql, false, "w.week_offset"\)/);
+    assert.match(server, /weekEndDuplicateSourceSql \+ @" WHERE " \+ BuildTrendWeekEndStatusPredicate\("platform_cmf_issues", weekEndCutoffSql, true, "w.week_offset"\)/);
 });
 
 test('one shared Updated timestamp follows Mode outside tab-specific panels', () => {
@@ -983,15 +1942,15 @@ test('AI CMF Assistant drawer places Current Status and Impact Summary between P
     assert.match(source, /\.cmf-score-band-tooltip strong\s*\{[\s\S]*?color:\s*#7dd3fc;/);
 });
 
-test('Ask CMF Pulse global assistant includes pulse orb logo, single bottom-right floating launcher with Analyze. Generate. Assist. tooltip, template selector, and feedback controls', () => {
+test('Ask CMF Pulse global assistant includes pulse orb logo, single bottom-right floating launcher with Analyze. Generate. Assist. tooltip, content choices, and feedback controls', () => {
     assert.doesNotMatch(source, /id="cmfPulseHeaderLauncher"/);
     assert.match(source, /id="cmfPulseFloatingLauncher"[^>]*title="Analyze\. Generate\. Assist\."/);
     assert.match(source, /id="cmfPulseDrawer"/);
     assert.match(source, /class="cmf-pulse-orb"/);
     assert.match(source, /<span>Ask CMF Pulse<\/span>/);
-    assert.match(source, /id="cmfPulseTemplateSelect"/);
+    assert.match(source, /id="cmfPulseContentOptions"/);
     assert.match(source, /function submitCmfPulseFeedback\(/);
-    assert.match(source, /function saveCustomCmfPulseTemplate\(/);
+    assert.match(source, /function uploadCmfPulsePptxTemplate\(/);
     assert.match(source, /ID="fuScoringExcel"/);
     assert.match(source, /ID="btnImportScoringExcel"/);
     assert.match(source, /function openCmfPulseDrawer\(/);

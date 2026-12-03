@@ -6,6 +6,7 @@ using System.Data;
 using System.Data.SqlClient;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -57,6 +58,7 @@ public sealed class CmfGlobalAssistantResponse
     public string PptxFileName { get; set; }
     public int SlideCount { get; set; }
     public string Message { get; set; }
+    public bool UnsupportedRequest { get; set; }
 }
 
 public sealed class CmfPlatformMetricsSnapshot
@@ -265,15 +267,60 @@ public static class CmfGlobalAssistantService
         return false;
     }
 
+    public static string GetPortalPptRequestError(string prompt, IEnumerable<string> platformNames = null)
+    {
+        const string unsupportedMessage = "Unsupported request. Enter platform names, select tables using the checkboxes, and generate a PowerPoint report.";
+        string text = (prompt ?? string.Empty).Trim();
+        if (text.Length > 2000) return unsupportedMessage;
+        var unsupported = new[] {
+            @"\b(filter(?:ed|ing|s)?|remove|exclude|omit|hide|keep|retain|contains?|containing|graphics|igfx|gpu|gfx)\b",
+            @"\b(columns?|fields?|recalculat\w*|subtotal\w*)\b",
+            @"\b(sort(?:ed|ing)?|order(?:ed|ing)?|group(?:ed|ing)?)\b",
+            @"\b(fonts?|colou?rs?|styles?|layout|landscape|portrait|formatting|resize)\b",
+            @"\b(charts?|graphs?|trends?|insights?|recommendations?|analysis|highlights?|summari[sz]e)\b",
+            @"\b(edit|update|modify|overwrite|revise|replace|existing)\b",
+            @"\b(today|yesterday|between|since|dates?|weeks?|months?|years?)\b"
+        };
+        foreach (string pattern in unsupported)
+            if (Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase))
+                return unsupportedMessage;
+
+        IEnumerable<string> names = platformNames;
+        if (names == null)
+        {
+            var available = GetAvailablePlatformTables();
+            var aliases = available.Keys.Concat(available.Values).ToList();
+            aliases.AddRange(CmfPlatformCatalog.GetOrderedPlatforms().SelectMany(platform => platform.PromptAliases));
+            aliases.AddRange(CmfPlatformCatalog.GetGroupAliasToTablesMap().Keys);
+            var config = CmfAssistantConfigService.GetConfig();
+            if (config != null && config.PlatformSkuJargons != null)
+                aliases.AddRange(config.PlatformSkuJargons.Values.Where(values => values != null).SelectMany(values => values));
+            names = aliases;
+        }
+        foreach (string name in names.Where(value => !string.IsNullOrWhiteSpace(value)).OrderByDescending(value => value.Length))
+            foreach (string variant in new[] { name, name.Replace("-", " "), name.Replace("-", "_") })
+                text = Regex.Replace(text, @"(?<![a-z0-9_])" + Regex.Escape(variant) + @"(?![a-z0-9_])", " ", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"\b(?:current|active|selected)\s+(?:platforms?|dashboard|tab)\b|\b(?:all|every)\s+platforms?\b|\b(?:selected|checked)\s+(?:content\s+sections|tables|sections|content)\b", " ", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"\b(?:create|make|generate|build|export|download|powerpoint|pptx?|presentations?|decks?|reports?|slides?|cmf|please|for|of|the|a|an|and|or|vs|versus|compare|comparison|across|with|using|this|request|me|my|only|now|same|them|those|these|it|also|too|as|well|from|on|to|platforms?|dashboard|currently)\b", " ", RegexOptions.IgnoreCase);
+        return Regex.IsMatch(text, @"[^\s.,:;!?/&+()\-]")
+            ? unsupportedMessage
+            : string.Empty;
+    }
+
     public static CmfGlobalAssistantResponse ProcessQuery(
         string prompt,
         string activePlatform,
         string activeTab,
         List<CmfGlobalAssistantTurn> history = null,
         string dashboardContext = null,
-        string templateId = null)
+        string templateId = null,
+        List<string> contentSections = null,
+        Func<List<string>, List<string>, CmfPptxContent, List<CmfExecutiveDataSection>> portalTableProvider = null)
     {
         string cleanPrompt = (prompt ?? string.Empty).Trim();
+        List<string> selectedContent;
+        try { selectedContent = CmfExecutivePptxService.NormalizeContentSelection(contentSections); }
+        catch (ArgumentException ex) { return new CmfGlobalAssistantResponse { Success = false, Message = ex.Message }; }
         if ( string.IsNullOrWhiteSpace(cleanPrompt))
         {
             return new CmfGlobalAssistantResponse
@@ -281,6 +328,14 @@ public static class CmfGlobalAssistantService
                 Success = false,
                 Message = "Please enter a question or PowerPoint request for Ask CMF Pulse."
             };
+        }
+
+        if (selectedContent != null && selectedContent.Any(key => key == "component_summary" || key == "design_summary"
+            || key == "open_cmf_issues" || key == "pending_cmf_review"))
+        {
+            string requestError = GetPortalPptRequestError(cleanPrompt);
+            if (!string.IsNullOrEmpty(requestError))
+                return new CmfGlobalAssistantResponse { Success = false, UnsupportedRequest = true, Message = requestError };
         }
 
         if (cleanPrompt.Length > 2000)
@@ -367,20 +422,21 @@ public static class CmfGlobalAssistantService
         }
         string scopeLabel = platformLabels.Count > 0 ? string.Join(" vs ", platformLabels.ToArray()) : "Current Dashboard";
 
-        CmfPulseReportTemplate activeTemplate = ResolveReportTemplate(templateId, cleanPrompt);
+        CmfPulseReportTemplate activeTemplate = selectedContent == null ? ResolveReportTemplate(templateId, cleanPrompt) : null;
         bool hasExplicitTemplate = !string.IsNullOrWhiteSpace(templateId)
             && !string.Equals(templateId, "none", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(templateId, "auto", StringComparison.OrdinalIgnoreCase);
-        bool wantsPptx = IsPptxRequested(cleanPrompt) || hasExplicitTemplate;
+        bool wantsPptx = selectedContent != null || IsPptxRequested(cleanPrompt) || hasExplicitTemplate;
         bool wantsSpecificIssueDetails = !wantsPptx && (IsSpecificIssueOrPendingItemQuery(cleanPrompt) || IsFocusedTabDimensionQuery(cleanPrompt));
         bool wantsComponentFocus = WantsComponentComparison(cleanPrompt, componentMetrics, platformMetrics.Count);
-        bool showChart = !wantsSpecificIssueDetails && (wantsPptx || WantsVisualChart(cleanPrompt, platformMetrics.Count, wantsComponentFocus));
+        bool showChart = !wantsPptx && !wantsSpecificIssueDetails && WantsVisualChart(cleanPrompt, platformMetrics.Count, wantsComponentFocus);
 
         CmfPulseChartPayload chartPayload = showChart
             ? BuildChartPayload(cleanPrompt, scopeLabel, platformMetrics, componentMetrics, multiTab, wantsComponentFocus)
             : null;
 
-        string aiAnswer = GenerateExecutiveAnswerWithModel(
+        bool needsAiAnswer = !wantsPptx || selectedContent == null || selectedContent.Contains("highlights");
+        string aiAnswer = !needsAiAnswer ? string.Empty : GenerateExecutiveAnswerWithModel(
             cleanPrompt,
             scopeLabel,
             activeTab,
@@ -392,7 +448,8 @@ public static class CmfGlobalAssistantService
             history,
             wantsPptx,
             dashboardContext,
-            activeTemplate);
+            activeTemplate,
+            selectedContent);
 
         string pptxPublicUrl = string.Empty;
         string pptxFileName = string.Empty;
@@ -400,25 +457,49 @@ public static class CmfGlobalAssistantService
 
         if (wantsPptx)
         {
+            string generatedPptxPath = null;
             try
             {
-                CmfExecutiveDeckSpec deckSpec = BuildExecutiveDeckSpec(cleanPrompt, scopeLabel, aiAnswer, platformMetrics, componentMetrics, topIssuesRows, multiTab, activeTemplate);
-                string outputDir = ResolveGeneratedReportsDirectory();
-                string fullPptxPath = CmfExecutivePptxService.GenerateExecutiveDeck(deckSpec, outputDir, "CMF_Pulse_" + string.Join("_", platformLabels.ToArray()));
-                pptxFileName = Path.GetFileName(fullPptxPath);
-                pptxPublicUrl = "Content/generated-reports/" + pptxFileName;
-                slideCount = 4;
+                byte[] templateSnapshot = File.ReadAllBytes(CmfExecutivePptxService.ResolveTemplatePath());
+                CmfPptxContent pptContent = CmfExecutivePptxService.ReadTemplateContent(null, templateSnapshot);
+                CmfExecutiveDeckSpec deckSpec = BuildExecutiveDeckSpec(cleanPrompt, scopeLabel, aiAnswer, platformMetrics, componentMetrics, topIssuesRows, multiTab, activeTemplate, pptContent);
+                deckSpec.CoverPlatform = scopeLabel;
+                deckSpec.GeneratedAt = DateTime.Now;
+                deckSpec.SelectedContent = selectedContent;
+                if (selectedContent != null)
+                {
+                    var portalKeys = selectedContent.Where(key => key == "component_summary" || key == "design_summary"
+                        || key == "open_cmf_issues" || key == "implemented_cmf_issues" || key == "pending_cmf_review").ToList();
+                    deckSpec.DataSections = BuildSelectedContentSections(selectedContent.Except(portalKeys).ToList(), platformMetrics, multiTab, pendingIssues, pptContent);
+                    if (portalKeys.Count > 0)
+                    {
+                        if (portalTableProvider == null) throw new InvalidOperationException("Portal table export data is unavailable.");
+                        var reportTables = platformMetrics.Select(item => item.TableName).Where(table => !string.IsNullOrWhiteSpace(table)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                        deckSpec.DataSections.AddRange(portalTableProvider(reportTables.Count > 0 ? reportTables : targetTables, portalKeys, pptContent));
+                    }
+                }
+                string outputDir = CmfPptxDownloadHandler.ResolveReportsDirectory();
+                generatedPptxPath = CmfExecutivePptxService.GenerateExecutiveDeck(deckSpec, outputDir, "CMF_Pulse_" + string.Join("_", platformLabels.ToArray()), null, templateSnapshot);
+                pptxFileName = Path.GetFileName(generatedPptxPath);
+                slideCount = CmfExecutivePptxService.GetSlideCount(deckSpec);
+                pptxPublicUrl = CmfPptxDownloadHandler.RegisterDownload(System.Web.HttpContext.Current, generatedPptxPath);
             }
             catch (Exception ex)
             {
+                if (generatedPptxPath != null)
+                {
+                    try { File.Delete(generatedPptxPath); }
+                    catch (IOException) { System.Diagnostics.Trace.TraceWarning("An unsuccessful CMF Pulse PowerPoint export could not be removed immediately."); }
+                }
                 System.Diagnostics.Trace.TraceWarning("CMF Pulse PPTX generation failed: {0}", ex.Message);
+                return new CmfGlobalAssistantResponse { Success = false, Message = "The PowerPoint could not be generated. Check the active visual template and try again." };
             }
         }
 
         return new CmfGlobalAssistantResponse
         {
             Success = true,
-            Answer = aiAnswer,
+            Answer = wantsPptx ? string.Empty : aiAnswer,
             ScopeLabel = scopeLabel,
             HasChart = chartPayload != null && chartPayload.Categories != null && chartPayload.Categories.Count > 0,
             Chart = chartPayload,
@@ -427,7 +508,7 @@ public static class CmfGlobalAssistantService
             PptxFileName = pptxFileName,
             SlideCount = slideCount,
             Message = wantsPptx && !string.IsNullOrWhiteSpace(pptxPublicUrl)
-                ? "Executive PowerPoint deck and analysis generated."
+                ? "Executive PowerPoint deck generated."
                 : "CMF Pulse AI analysis generated."
         };
     }
@@ -1690,7 +1771,8 @@ public static class CmfGlobalAssistantService
         List<CmfGlobalAssistantTurn> history,
         bool wantsPptx,
         string dashboardContext = null,
-        CmfPulseReportTemplate activeTemplate = null)
+        CmfPulseReportTemplate activeTemplate = null,
+        List<string> selectedContent = null)
     {
         StringBuilder dataContext = new StringBuilder();
         dataContext.AppendLine("Scope: " + scopeLabel + " | Active Tab: " + (string.IsNullOrWhiteSpace(activeTab) ? "Dashboard" : activeTab));
@@ -1796,7 +1878,7 @@ public static class CmfGlobalAssistantService
             dataContext.AppendLine(dashboardContext.Trim());
         }
 
-        string pulseLearnedFeedback = CmfFeedbackMemoryService.BuildPulseFewShotFeedbackContext(prompt, activeTab);
+        string pulseLearnedFeedback = wantsPptx ? string.Empty : CmfFeedbackMemoryService.BuildPulseFewShotFeedbackContext(prompt, activeTab);
         if (!string.IsNullOrWhiteSpace(pulseLearnedFeedback))
         {
             dataContext.AppendLine(pulseLearnedFeedback);
@@ -1828,9 +1910,11 @@ public static class CmfGlobalAssistantService
         llmPrompt.AppendLine("2. ZERO DATA MANIPULATION: Use ONLY the exact numbers, dates, and IDs from the Verified SQL Database Metrics and Live Dashboard UI Snapshot below. Never invent, round, or alter any count or date.");
         llmPrompt.AppendLine("3. SIMPLE HUMAN LANGUAGE: Explain findings in clear, friendly everyday English (3 to 5 bullet points starting with '- ' and a **bold** lead-in label). Translate codes naturally (for example, 'Approved as Must-Fix (CMF_OK)', 'Pending Review (CMF_ASK)', 'Needs More Info (CMF_INCOMPLETE)', 'Duplicate (CMF_DUPLICATE)').");
         llmPrompt.AppendLine("4. Note that 'iGFX (Graphics)' is the graphics component group in the database.");
+        if (selectedContent != null)
+            llmPrompt.AppendLine("The user selected these PowerPoint content sections: " + string.Join(", ", selectedContent.ToArray()).Replace("_", " ") + ". Write highlights about the selected topics only. Do not claim that a file has been generated or state a slide count; the export result confirms that separately.");
         if (wantsPptx)
         {
-            llmPrompt.AppendLine("5. The user requested a PowerPoint presentation: state in the final bullet that a 4-slide widescreen Executive PowerPoint (.pptx) deck with KPI scorecards, executive highlights, vector comparison charts, and top sightings has been generated and is ready to download below.");
+            llmPrompt.AppendLine("5. Generate only the concise analytical findings needed inside the PowerPoint's Executive Highlights slide. Return 3 to 5 findings as plain bullets. Do not write a separate chat answer, report introduction, slide outline, section headings, chart preview, or download announcement. The application creates the selected report sections and confirms the file separately.");
         }
         llmPrompt.AppendLine("\nLive Context:\n" + dataContext.ToString());
         llmPrompt.AppendLine("\nUser Request: " + prompt);
@@ -1841,7 +1925,7 @@ public static class CmfGlobalAssistantService
             return modelReply.Trim();
         }
 
-        return BuildDeterministicExecutiveSummary(prompt, scopeLabel, platformMetrics, componentMetrics, pendingIssues, multiTab, wantsPptx, dashboardContext);
+        return wantsPptx ? string.Empty : BuildDeterministicExecutiveSummary(prompt, scopeLabel, platformMetrics, componentMetrics, pendingIssues, multiTab, wantsPptx, dashboardContext);
     }
 
     private static void AppendDimensionSection(StringBuilder sb, string title, List<CmfPortalDimensionItem> items, bool includeExtraAsFreeze)
@@ -2317,7 +2401,7 @@ public static class CmfGlobalAssistantService
 
         if (wantsPptx)
         {
-            sb.AppendLine("- **Executive PowerPoint ready:** A 4-slide widescreen **Executive PowerPoint (`.pptx`)** presentation with KPI scorecards, plain-English highlights, vector comparison charts, and data tables has been generated below.");
+            sb.AppendLine("- **Executive PowerPoint ready:** A " + CmfExecutivePptxService.SlideCount + "-slide widescreen **Executive PowerPoint (`.pptx`)** presentation using the CMF cover/content template, with KPI scorecards, plain-English highlights, vector comparison charts, and data tables, has been generated below.");
         }
 
         return sb.ToString().Trim();
@@ -2501,8 +2585,10 @@ public static class CmfGlobalAssistantService
         List<CmfComponentMetricsSnapshot> componentMetrics,
         List<string[]> topIssuesRows,
         CmfPortalMultiTabContext multiTab = null,
-        CmfPulseReportTemplate activeTemplate = null)
+        CmfPulseReportTemplate activeTemplate = null,
+        CmfPptxContent content = null)
     {
+        content = content ?? new CmfPptxContent();
         int total = 0, ask = 0, ok = 0, inc = 0, dup = 0, openCount = 0;
         foreach (CmfPlatformMetricsSnapshot p in platformMetrics)
         {
@@ -2516,11 +2602,11 @@ public static class CmfGlobalAssistantService
 
         List<CmfExecutiveKpiItem> kpis = new List<CmfExecutiveKpiItem>
         {
-            new CmfExecutiveKpiItem { Label = "TOTAL CMF SIGHTINGS", Value = total.ToString(), Subtext = openCount + " currently active/open", AccentHex = "0F5EA8" },
-            new CmfExecutiveKpiItem { Label = "CMF PENDING (ASK)", Value = ask.ToString(), Subtext = "Awaiting CMF disposition", AccentHex = "F59E0B" },
-            new CmfExecutiveKpiItem { Label = "CMF APPROVED (OK)", Value = ok.ToString(), Subtext = "Approved must-fix items", AccentHex = "10B981" },
-            new CmfExecutiveKpiItem { Label = "CMF INCOMPLETE", Value = inc.ToString(), Subtext = "Needs missing repro/impact info", AccentHex = "3B82F6" },
-            new CmfExecutiveKpiItem { Label = "CMF DUPLICATE", Value = dup.ToString(), Subtext = "Linked to primary sightings", AccentHex = "8B5CF6" }
+            new CmfExecutiveKpiItem { Label = content["kpi.total.label"], Value = total.ToString(), Subtext = content.Format("kpi.total.detail", openCount), AccentHex = "0F5EA8" },
+            new CmfExecutiveKpiItem { Label = content["kpi.pending.label"], Value = ask.ToString(), Subtext = content["kpi.pending.detail"], AccentHex = "F59E0B" },
+            new CmfExecutiveKpiItem { Label = content["kpi.approved.label"], Value = ok.ToString(), Subtext = content["kpi.approved.detail"], AccentHex = "10B981" },
+            new CmfExecutiveKpiItem { Label = content["kpi.incomplete.label"], Value = inc.ToString(), Subtext = content["kpi.incomplete.detail"], AccentHex = "3B82F6" },
+            new CmfExecutiveKpiItem { Label = content["kpi.duplicate.label"], Value = dup.ToString(), Subtext = content["kpi.duplicate.detail"], AccentHex = "8B5CF6" }
         };
 
         List<string> bullets = new List<string>();
@@ -2533,27 +2619,27 @@ public static class CmfGlobalAssistantService
         List<string> highlights = new List<string>();
         if (platformMetrics.Count >= 2)
         {
-            highlights.Add(platformMetrics[0].PlatformLabel + " carries " + platformMetrics[0].PendingAskCount + " pending asks & " + platformMetrics[0].ApprovedOkCount + " approved CMFs vs. " + platformMetrics[1].PlatformLabel + " (" + platformMetrics[1].PendingAskCount + " pending, " + platformMetrics[1].ApprovedOkCount + " approved).");
+            highlights.Add(content.Format("highlight.comparison", platformMetrics[0].PlatformLabel, platformMetrics[0].PendingAskCount, platformMetrics[0].ApprovedOkCount, platformMetrics[1].PlatformLabel, platformMetrics[1].PendingAskCount, platformMetrics[1].ApprovedOkCount));
         }
         else if (platformMetrics.Count == 1)
         {
-            highlights.Add(platformMetrics[0].PlatformLabel + " has " + platformMetrics[0].PendingAskCount + " pending CMF asks and " + platformMetrics[0].IncompleteCount + " incomplete tickets requiring submitter follow-up.");
+            highlights.Add(content.Format("highlight.platform", platformMetrics[0].PlatformLabel, platformMetrics[0].PendingAskCount, platformMetrics[0].IncompleteCount));
         }
 
         if (componentMetrics.Count > 0)
         {
-            highlights.Add("Top component driver is " + componentMetrics[0].ComponentName + " (" + componentMetrics[0].TotalCount + " total, " + componentMetrics[0].DuplicateCount + " CMF_DUPLICATE, " + componentMetrics[0].PendingAskCount + " pending).");
+            highlights.Add(content.Format("highlight.component", componentMetrics[0].ComponentName, componentMetrics[0].TotalCount, componentMetrics[0].DuplicateCount, componentMetrics[0].PendingAskCount));
         }
-        highlights.Add("Prioritize disposition of the " + ask + " CMF_ASK items and resolve evidence gaps on the " + inc + " CMF_INCOMPLETE tickets to accelerate milestone sign-off.");
+        highlights.Add(content.Format("highlight.focus", ask, inc));
 
         List<CmfExecutiveChartSeriesItem> chartItems = new List<CmfExecutiveChartSeriesItem>();
         List<string[]> matrixRows = new List<string[]>();
-        List<string> tableHeaders = new List<string> { "Platform", "Total", "CMF_ASK", "CMF_OK", "Incomp", "Duplicate" };
+        List<string> tableHeaders = content.Lines("headers.platform");
         string focusMode = activeTemplate != null && !string.IsNullOrWhiteSpace(activeTemplate.FocusMode) ? activeTemplate.FocusMode : "platform_comparison";
 
         if (string.Equals(focusMode, "oem_freeze_readiness", StringComparison.OrdinalIgnoreCase) && multiTab != null && multiTab.TopDesigns != null && multiTab.TopDesigns.Count > 0)
         {
-            tableHeaders = new List<string> { "Customer Design", "SW Freeze", "Total", "Open", "CMF_ASK", "CMF_OK" };
+            tableHeaders = content.Lines("headers.design_freeze");
             for (int i = 0; i < multiTab.TopDesigns.Count && i < 6; i++)
             {
                 CmfPortalDimensionItem d = multiTab.TopDesigns[i];
@@ -2567,7 +2653,7 @@ public static class CmfGlobalAssistantService
                 matrixRows.Add(new[]
                 {
                     d.Name,
-                    string.IsNullOrWhiteSpace(d.ExtraInfo) ? "N/A" : d.ExtraInfo,
+                    string.IsNullOrWhiteSpace(d.ExtraInfo) ? content["data.missing"] : d.ExtraInfo,
                     d.TotalCount.ToString(),
                     d.OpenCount.ToString(),
                     d.PendingAskCount.ToString(),
@@ -2577,7 +2663,7 @@ public static class CmfGlobalAssistantService
         }
         else if (string.Equals(focusMode, "component_owner_triage", StringComparison.OrdinalIgnoreCase) && multiTab != null && multiTab.TopOwners != null && multiTab.TopOwners.Count > 0)
         {
-            tableHeaders = new List<string> { "Owner", "Total", "Open", "CMF_ASK", "CMF_OK", "Impl/Ver" };
+            tableHeaders = content.Lines("headers.owner_backlog");
             for (int i = 0; i < multiTab.TopOwners.Count && i < 6; i++)
             {
                 CmfPortalDimensionItem o = multiTab.TopOwners[i];
@@ -2635,37 +2721,59 @@ public static class CmfGlobalAssistantService
             });
         }
 
-        string deckTitle = (activeTemplate != null && !string.IsNullOrWhiteSpace(activeTemplate.Slide1Title))
-            ? activeTemplate.Slide1Title + ": " + scopeLabel
-            : "CMF Executive Trend & Disposition Review: " + scopeLabel;
-        string slide3ChartTitle = (activeTemplate != null && !string.IsNullOrWhiteSpace(activeTemplate.Slide3Title))
-            ? activeTemplate.Slide3Title + " (" + scopeLabel + ")"
-            : "Platform CMF Disposition Comparison (" + scopeLabel + ")";
-        string slide4Title = (activeTemplate != null && !string.IsNullOrWhiteSpace(activeTemplate.Slide4Title))
-            ? activeTemplate.Slide4Title + " (" + scopeLabel + ")"
-            : "Component Breakdown & Top Priority Sightings (" + scopeLabel + ")";
+        string deckTitle = content.Format("report.title", scopeLabel);
+        string slide3ChartTitle = content.Format("report.comparison_title", scopeLabel);
+        string slide4Title = content.Format("report.components_title", scopeLabel);
 
         return new CmfExecutiveDeckSpec
         {
             Title = deckTitle,
-            Subtitle = (activeTemplate != null ? "[" + activeTemplate.Name + "] " : "") + "Query: \"" + (prompt.Length > 75 ? prompt.Substring(0, 72) + "..." : prompt) + "\"  |  Generated " + DateTime.UtcNow.ToString("dd MMM yyyy"),
+            Subtitle = content.Format("report.subtitle", prompt, DateTime.UtcNow),
             ScopeSummary = scopeLabel,
-            ExecutiveTakeaway = bullets.Count > 0 ? bullets[0].Replace("**", string.Empty).TrimStart('-', ' ') : "Executive comparison of CMF pending, approved, incomplete, and duplicate trends.",
+            ExecutiveTakeaway = bullets.Count > 0 ? bullets[0].Replace("**", string.Empty).TrimStart('-', ' ') : string.Empty,
             Kpis = kpis,
             ExecutiveBullets = bullets,
             HighlightBoxes = highlights,
             ChartTitle = slide3ChartTitle,
-            PrimarySeriesName = "CMF_ASK (Pending)",
-            SecondarySeriesName = "CMF_OK (Approved)",
-            TertiarySeriesName = "Incomplete + Duplicate",
+            PrimarySeriesName = content["series.pending"],
+            SecondarySeriesName = content["series.approved"],
+            TertiarySeriesName = content["series.other"],
             ChartItems = chartItems,
             ComparisonTableHeaders = tableHeaders,
             ComparisonTableRows = matrixRows,
             Slide4Title = slide4Title,
             ComponentChartItems = compChartItems,
-            TopIssuesTableHeaders = new List<string> { "Platform", "Sighting ID", "Component", "CMF Tag", "Status", "Issue Title" },
+            TopIssuesTableHeaders = content.Lines("headers.sightings"),
             TopIssuesTableRows = topIssuesRows
         };
+    }
+
+    private static List<CmfExecutiveDataSection> BuildSelectedContentSections(List<string> selectedContent, List<CmfPlatformMetricsSnapshot> platforms, CmfPortalMultiTabContext context, List<CmfPendingIssueRecord> pending, CmfPptxContent content = null)
+    {
+        content = content ?? new CmfPptxContent();
+        var sections = new List<CmfExecutiveDataSection>();
+        context = context ?? new CmfPortalMultiTabContext();
+        if (selectedContent.Contains("design_freeze")) sections.Add(new CmfExecutiveDataSection {
+            ContentKey = "design_freeze", Title = content["section.design_freeze"], Headers = content.Lines("headers.design_freeze"),
+            Rows = (context.TopDesigns ?? new List<CmfPortalDimensionItem>()).Select(item => new[] { item.Name, string.IsNullOrWhiteSpace(item.ExtraInfo) ? content["data.missing"] : item.ExtraInfo, item.TotalCount.ToString(CultureInfo.InvariantCulture), item.OpenCount.ToString(CultureInfo.InvariantCulture), item.PendingAskCount.ToString(CultureInfo.InvariantCulture), item.ApprovedOkCount.ToString(CultureInfo.InvariantCulture) }).ToList()
+        });
+        if (selectedContent.Contains("oem_readiness")) sections.Add(new CmfExecutiveDataSection {
+            ContentKey = "oem_readiness", Title = content["section.oem_readiness"], Headers = content.Lines("headers.oem_readiness"),
+            Rows = (context.TopCustomersOem ?? new List<CmfPortalDimensionItem>()).Select(item => new[] { item.Name, item.TotalCount.ToString(CultureInfo.InvariantCulture), item.OpenCount.ToString(CultureInfo.InvariantCulture), item.PendingAskCount.ToString(CultureInfo.InvariantCulture), item.ApprovedOkCount.ToString(CultureInfo.InvariantCulture), item.ImplementedCount.ToString(CultureInfo.InvariantCulture) }).ToList()
+        });
+        if (selectedContent.Contains("owner_backlog")) sections.Add(new CmfExecutiveDataSection {
+            ContentKey = "owner_backlog", Title = content["section.owner_backlog"], Headers = content.Lines("headers.owner_backlog"),
+            Rows = (context.TopOwners ?? new List<CmfPortalDimensionItem>()).Select(item => new[] { item.Name, item.TotalCount.ToString(CultureInfo.InvariantCulture), item.OpenCount.ToString(CultureInfo.InvariantCulture), item.PendingAskCount.ToString(CultureInfo.InvariantCulture), item.ApprovedOkCount.ToString(CultureInfo.InvariantCulture), item.ImplementedCount.ToString(CultureInfo.InvariantCulture) }).ToList()
+        });
+        if (selectedContent.Contains("turnaround_time")) sections.Add(new CmfExecutiveDataSection {
+            ContentKey = "turnaround_time", Title = content["section.turnaround_time"], Headers = content.Lines("headers.turnaround_time"),
+            Rows = (platforms ?? new List<CmfPlatformMetricsSnapshot>()).Select(item => new[] { item.PlatformLabel, item.DispTptDays.ToString(CultureInfo.InvariantCulture), item.ResolveTptDays.ToString(CultureInfo.InvariantCulture), item.CritTptDays.ToString(CultureInfo.InvariantCulture) }).ToList()
+        });
+        if (selectedContent.Contains("pending_triage")) sections.Add(new CmfExecutiveDataSection {
+            ContentKey = "pending_triage", Title = content["section.pending_triage"], Headers = content.Lines("headers.pending_triage"),
+            Rows = (pending ?? new List<CmfPendingIssueRecord>()).Select(item => new[] { item.PlatformLabel, item.SightingId, string.IsNullOrWhiteSpace(item.Owner) ? content["data.unassigned"] : item.Owner, item.Component, string.IsNullOrWhiteSpace(item.DateCmfAsk) ? content["data.missing"] : item.DateCmfAsk, item.Title }).ToList()
+        });
+        return sections;
     }
 
     public static List<CmfPulseReportTemplate> GetPulseReportTemplates()
@@ -2828,23 +2936,6 @@ public static class CmfGlobalAssistantService
             return Path.Combine(baseDir, "cmf_portal", "App_Data", "reports-assistant", "pulse-templates.json");
         }
         return Path.Combine(baseDir, "App_Data", "reports-assistant", "pulse-templates.json");
-    }
-
-    private static string ResolveGeneratedReportsDirectory()
-    {
-        try
-        {
-            string mapped = HostingEnvironment.MapPath("~/Content/generated-reports");
-            if (!string.IsNullOrWhiteSpace(mapped)) return mapped;
-        }
-        catch { }
-
-        string baseDir = AppDomain.CurrentDomain.BaseDirectory ?? Environment.CurrentDirectory ?? string.Empty;
-        if (Directory.Exists(Path.Combine(baseDir, "cmf_portal")))
-        {
-            return Path.Combine(baseDir, "cmf_portal", "Content", "generated-reports");
-        }
-        return Path.Combine(baseDir, "Content", "generated-reports");
     }
 
     private static string HumanizeReproForPulse(string value)
