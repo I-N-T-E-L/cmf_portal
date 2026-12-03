@@ -1872,14 +1872,9 @@ public static class CmfRecommendationService
 
     private static bool IsVagueMetricFactor(string factor)
     {
-        string text = SafeText(factor).Trim().TrimEnd('.', ';', ':');
+        string text = SafeText(factor).Trim();
         if (text.Length < 4) return true;
-        if (string.Equals(text, "customer impact", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(text, "issue impact", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-        return ContainsAny(text, new string[] { "available signal", "workflow-visible trigger", "business validation risk", "visible user disruption", "manual recovery path", "functional failure impact", "platform issue", "specific factor unavailable", "multiple projects affected", "moderate feature malfunction", "evidence reviewed", "limited business milestone risk", "severe system or feature failure", "minor functional impact" });
+        return ContainsAny(text, new string[] { "available signal", "workflow-visible trigger", "business validation risk", "visible user disruption", "manual recovery path", "functional failure impact", "issue impact", "customer impact", "platform issue", "specific factor unavailable", "multiple projects affected", "moderate feature malfunction", "evidence reviewed", "limited business milestone risk", "severe system or feature failure", "minor functional impact" });
     }
 
     private static string BuildReviewerMetricFactor(string ruleId, string factor, string evidence, string evaluation, int score)

@@ -230,10 +230,8 @@ public static class CmfAssistantConfigService
                 config.GnaiAnthropicEndpoint = ReadString(gnai, "anthropicEndpoint", config.GnaiAnthropicEndpoint);
                 config.PrimaryModel = ReadString(gnai, "primaryModel", config.PrimaryModel);
                 config.FastSummaryModel = ReadString(gnai, "fastSummaryModel", config.FastSummaryModel);
-                if (gnai.Contains("fallbackModels"))
-                {
-                    config.FallbackModels = ReadStringList(gnai, "fallbackModels");
-                }
+                List<string> fallbackModels = ReadStringList(gnai, "fallbackModels");
+                if (fallbackModels.Count > 0) config.FallbackModels = fallbackModels;
             }
 
             IDictionary hsd = root["hsd"] as IDictionary;
