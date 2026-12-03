@@ -4,133 +4,38 @@ This repository contains an ASP.NET Web Forms CMF portal demo that runs locally 
 
 ## What's New in `updated_recommendation`
 
-1. **Modular JSON Configuration (`App_Data/cmf-assistant-config.json` & `App_Code/CmfAssistantConfigService.cs`):**
-   - Keeps SQL and portal-wide GNAI API key/proxy/timeout settings in `Web.config`. GNAI endpoints, unified primary/fast model (`claude-sonnet-5-5`, no silent fallback downgrade), HSD enrichment, Reports Python path, scoring rules, guardrails, feedback, and jargon mappings live in the hot-reloading `App_Data/cmf-assistant-config.json`.
-   - **Why Dashboard AI Insights uses a separate `App_Data/dashboard-ai-config.json`:** Dashboard AI Insights runs multi-batch generation and independent semantic verification with its own provider-bound cache signature (`BuildDashboardAiProviderSignature`), allowing independent model upgrades and cache invalidation.
-   - **Required Files to Run:** Ensure **`App_Data/cmf-assistant-config.json`**, **`App_Data/dashboard-ai-config.json`**, and **`Web.config`** are present. Legacy `cmf-recommendation-rules.txt` and empty seed feedback files have been removed.
+1. **Redesigned AI Debug Summary (`docs/ai-skills/Dbg_sum_Skill.md`):**
+   - Replaced the old multi-bullet/chat drawer implementation with a crisp **1–2 sentence plain-text executive Debug Summary** (≤ 360 chars, no bullets, no `[Suggestion]` lines, no attribution prefixes like `"Per WW49.2:"`).
+   - Extracts **both** `sysdebug_forum` (latest 5–6 WW entries, capped at 1,500 chars) and the **latest 10 comments** each from the current sighting and linked promoted ticket (skipping image OCR); falls back cleanly to comments when `sysdebug_forum` is empty.
+   - Deterministically computes a **5-day staleness note** in C# when the latest comment or `sysdebug_forum` WW entry is older than 5 days.
+   - Moved the button to the **Status** column (paired with **AI Issue Details** in the **Title** column) as compact `26×26` top-right icon buttons with native tooltips and zero hover reflow/overlap.
+   - Opens in a **compact centered modal card** (`#aiDebugSummaryModal`) with Sighting ID + HSD link, Status pill, CMF Ask Date, **Refresh** (`forceRefresh: true`), and **Copy** icon buttons (follow-up chat removed).
 
-2. **5-Category / 4-Point Scoring Mechanism, 6 Priority Guardrails & `Low Confidence` Calibration (`App_Code/CmfRecommendationService.cs`):**
-   - **4-Point Scale (`1` to `4`):** `Overall Score = (S * 0.30) + (O * 0.15) + (D * 0.10) + (B * 0.30) + (RVP * 0.15)` (`Severity`, `Occurrence`, `Detection / Trigger Scope`, `Business Impact`, `RVP Repro Status`).
-   - **5-Tag Disposition Model:**
-     - `CMF_OK` (`Approve`): Priority 1 (`S >= 3` AND (`B >= 3` OR `RVP = Yes`)) OR Priority 2 (`Score >= 3.50`).
-     - `CMF_REVIEW` (`Review`): Priority 3 (`S >= 3`), Priority 4 (`B >= 3`), Priority 5 (`Score >= 2.75`), or when a decision-critical metric (`S` or `B`) is flagged as **`Low Confidence`** (internal `Borderline` — unlisted scenario in active scoring guidelines).
-     - `CMF_REJECT` (`Reject`): Priority 6 (otherwise; `RVP = Yes` alone does not qualify).
-     - `CMF_INCOMPLETE` (`Incomplete`): Missing core metric / SQA evidence (hybrid SQA: 7 deterministic fields + LLM check of HSD description for `Steps to Reproduce` when `to_reproduce` is blank).
-     - `CMF_DUPLICATE` (`Duplicate`): Merge ID points to a target sighting under the `client_platf` tenant with `customer_must_fix` / CMF status. Non-`client_platf` merge IDs display a clear `Duplicate check` note in AI Recommendation instead of falsely marking `CMF_DUPLICATE`.
-   - **`Low Confidence` Badge & Styled Tooltip (`CMF_Web_portal.aspx`):** Displays a **`Low Confidence`** pill on any metric where the LLM could not find a direct match in the active scoring guidelines, with a styled dark popover tooltip showing the exact LLM-generated reason.
+2. **HSD Live API Hardening & Auth Resilience (`App_Code/HsdPortalService.cs`, `CMF_Web_portal.aspx.cs`):**
+   - Configured `hsd.providerOrder = ["rest"]`, `timeoutSeconds = 25`, `skipCommentEndpointsWhenHistoryPresent = false` in `App_Data/cmf-assistant-config.json`, and removed the hardcoded 6s timeout clamp.
+   - Added automatic Kerberos ticket refresh (`klist.exe get`) on `HTTP 401` for local IIS Express, optional `HSD:ApiToken` support (`Web.config.example`) for central IIS hosting, proper `HttpWebResponse` cleanup, normalized 250-char prefix comment deduplication, and actionable 401/403/timeout error messages across all AI CMF Assistant endpoints (with 8s negative cache evicted on Refresh).
 
-3. **3-Tab Admin "CMF Qualification Rules" Workspace (`Config/CMF Rules` Tab):**
-   - Replaced the raw single-textbox rules editor with a structured 3-tab Admin UI backed directly by `App_Data/cmf-assistant-config.json` (with automatic cache invalidation on save):
-     - **Tab 1 — Scoring Rubrics & Symptoms:** Quick-Add bar (`Dimension` + `Score 4–1` + `Symptom/Condition`), dimension selector pills (`S`, `O`, `D`, `B`, `RVP`), and per-score cards (`Score 4`–`1`) for editing definitions, adding/editing/removing individual symptom items, and saving live to JSON.
-     - **Tab 2 — Guardrails & Thresholds:** Editable `CMF_OK Min Score`, `CMF_REVIEW Min Score`, mandatory requirement checkboxes, and editable/addable/deletable `gatingGuardrails` table saved live to JSON.
-     - **Tab 3 — Excel Import & Jargon Manager:** One-click `.xlsx` Scoring Guidelines bulk importer (replaces `scoringRules` in JSON via `EPPlus.dll`, preserving `jargonMappings`) plus Platform/SKU/Component Jargon Synonym manager.
+3. **CMF Analysis & Config Calibration (`App_Code/CmfRecommendationService.cs`, `App_Code/CmfAssistantConfigService.cs`):**
+   - Fixed `IsVagueMetricFactor` so `"customer impact"` / `"issue impact"` are only flagged as vague on exact match rather than substring match, preserving specific factors (e.g., `"P1-showstopper with 1-critical customer impact"`).
+   - Fixed `CmfAssistantConfigService.LoadConfigFromFile` so an explicit empty `fallbackModels: []` in `App_Data/cmf-assistant-config.json` is respected without falling back to `claude-4-5-haiku`.
+   - Full scoring rubrics, 5-category / 4-point weights, guardrails, and 5-tag disposition rules are documented in **`docs/ai-skills/CMF_Analysis_Skill.md`** and driven by **`App_Data/cmf-assistant-config.json`** (editable via the 3-tab **Config/CMF Rules** admin tab).
 
-4. **Cohesive Single-Call 3-Chapter Sighting Story Brief & HSD Enrichment (`App_Code/AiSummaryService.cs` & `App_Code/HsdPortalService.cs`):**
-   - Generates **Problem Description** (Chapter 1), **Current Status** (Chapter 2), and **Impact Summary** (Chapter 3) in a single Sonnet call (`sighting-story-brief-v8`) with zero cross-chapter duplication and no hard word-count caps on Chapters 2 & 3 (guided by a strict 2-bullet structure).
-   - Scopes Chapters 1 & 3 strictly to the Primary Sighting fields (preventing promoted/merged ticket leakage), while Chapter 2 incorporates promoted bug fix/validation updates without contradicting the primary sighting's `RVP repro` status.
-   - Displays `Sighting ID`, `Promoted ID`, and `Merge ID` links in the AI CMF Assistant header, and uses lightweight reference fetches for promoted/merged tickets to speed up HSD enrichment.
+4. **Dedicated AI Feature Skill Docs (`docs/ai-skills/`):**
+   - `docs/ai-skills/Dbg_sum_Skill.md` — AI Debug Summary specification.
+   - `docs/ai-skills/CMF_Analysis_Skill.md` — CMF Analysis (AI CMF Assistant) specification.
+   - `docs/ai-skills/Issue_Details_Skill.md` — AI Issue Details specification.
 
-5. **Portal-Wide `"Intel Clear"` Typography, Security Hardening & One-Click Launcher:**
-   - Updated `--portal-font-ui` in `Content/cmf-portal-theme.css` to `"Intel Clear", sans-serif;` across all tabs, modals, and drawers while keeping all existing sizes, weights, and layout unchanged.
-   - Hardened popup snapshot sanitization in `Scripts/cmf-portal-main.js` (DOM template stripping of unsafe tags/event handlers) and switched async popup dispatch arguments to JSON serialization.
-   - Added `Start_CMF_Portal.bat` for one-click local launch on IIS Express (`http://localhost:8080/CMF_Web_portal.aspx`).
+5. **Portal-Wide `"Intel Clear"` Typography, Global `Ask CMF Pulse` & One-Click Launcher:**
+   - Global `--portal-font-ui: "Intel Clear", sans-serif;` across all tabs, modals, and drawers (`Content/cmf-portal-theme.css`).
+   - Global **`Ask CMF Pulse`** cross-tab assistant with native 16:9 `.pptx` export (`App_Code/CmfGlobalAssistantService.cs`, `App_Code/CmfExecutivePptxService.cs`).
+   - One-click local IIS Express launcher (`Start_CMF_Portal.bat` on port `8080`).
 
-6. **Global `Ask CMF Pulse` Assistant & Native Executive PowerPoint (`.pptx`) Generator (`App_Code/CmfGlobalAssistantService.cs` & `App_Code/CmfExecutivePptxService.cs`):**
-   - Accessible across all portal tabs via the bottom-right **`Ask CMF Pulse`** button (`Analyze. Generate. Assist.`).
-  - Supports multi-tab Q&A, Family/SKU rollups, 3-layer hybrid jargon scaling, individual report-content checkboxes, and native `.pptx` generation via `DocumentFormat.OpenXml`.
-  - All generated decks use the active Ask CMF Pulse cover/content template, including its master artwork, embedded logos, slide dimensions, and theme font. The supplied Intel template is installed by default and can be replaced without code changes.
+### Configuration vs. Code Ownership
 
-Ask CMF Pulse has three feature tabs using the AI Summary page-tab styling: **General Query**, **PPT Generation**, and **Trend Graph**. Each preserves its own draft, messages, history, and in-flight request state. Switching tabs does not send a request. Content checkboxes and visual-template upload appear only in PPT Generation; chart views resize when revisited. Arrow keys, Home, and End navigate the tabs.
-
-### PowerPoint Template
-
-The dedicated [App_Data/ask-cmf-pulse/ppt-template/README.md](App_Data/ask-cmf-pulse/ppt-template/README.md) folder contains the active visual template, initially [App_Data/ask-cmf-pulse/ppt-template/template.pptx](App_Data/ask-cmf-pulse/ppt-template/template.pptx). Deploy this folder with the portal. It is separate from Reports Assistant content templates. The original source presentation is not required at runtime.
-
-To swap designs, open **Ask CMF Pulse > PPT Generation > Upload PPT template**. The guide opens above a **Template file path** field and **Upload template** button. Enter a full local path on the portal server, not a path on a remote browser's computer. The portal account needs read access to that file and write access to the template folder. Network paths and URLs are not accepted.
-
-The upload requires a standard `.pptx` of at most 20 MB with **exactly two slides**, including hidden slides. Both source slides **must be blank except for an optional footer**. Title, Subtitle, and Body/Content placeholders, token text boxes, sample text, pictures, charts, and tables are not allowed on either source slide; even empty report placeholders must be removed. The generator adds report titles and content automatically. Optional footer text, formatting, and position are carried forward from the slide, layout, or master; use a Footer placeholder or bottom-left text. If absent, no footer is added. Backgrounds and themes are retained. Both slides need valid layouts, masters, and a theme. Non-footer slide content, extra slides, invalid packages, and unusable footer geometry fail with a visible explanation. Validation and a report-generation preflight complete before atomic replacement; rejected uploads leave the active template unchanged.
-
-Keep exactly one active `.pptx` in the folder; its filename can vary and Office lock files are ignored. Each export reads the current file, so no restart or extraction step is needed. Missing or ambiguous templates produce an export error instead of silently choosing another design.
-
-The PPT content checkboxes mirror the portal tables represented in the sample [NVL CMFs_WW45.pptx](NVL%20CMFs_WW45.pptx):
-
-| Checkbox | Existing Portal Source |
-| --- | --- |
-| CMF Summary by Component & Milestone | Dashboard Component Summary matrix, with Open/LOS, duplicates, implemented counts and dynamic milestone columns |
-| Design Summary & SW Image Freeze | Dashboard Design Summary, including Support Model, milestone counts and Impl/Verified |
-| Open CMF Issues (incl. Implemented / Future) | Combined Open and Implemented/Future summary-card drill-downs, unique issues only; linked duplicates appear in each unique issue's duplicate-details cell |
-| CMF Pending List - Under Review | Platform CMF_ASK pending records: ID, Title, Customer Detail, Component |
-
-PPT Generation shows clickable platform suggestion pills inside its empty request field: the active panel's platform, the first available platform button, and the first versus second platform buttons. Selecting a pill immediately starts generation using the checked tables. The full-width request field shows an inset Generate button only when it contains text. Pills support keyboard activation, are disabled while the PPT request is busy, wrap on narrow screens, and omit duplicate examples. Suggestions follow the current platform-button order and disappear while the field has focus or contains text without resizing it. General Query and Trend Graph keep their suggestion menus.
-
-The four-table export accepts platform selection, not arbitrary report-editing instructions. Unsupported row filters (including graphics-only matching), custom columns, recalculated totals, sorting/grouping, formatting, charts/narrative slides, date filters in text, and existing-deck edits are rejected before export data/model/report work. Unrecognized instructions or platform names are also rejected rather than silently ignored. On rejection, the request field restores the draft and the conversation displays a red warning reply with a caution icon explaining the limitation and confirming that no report was generated. No warning appears below the request field. Generate stays disabled for that exact rejected request until it is edited; the warning is isolated to PPT Generation. Choose tables with the checkboxes and date scope with the portal date controls. Legacy non-table export paths are unchanged.
-
-All four tables are initially checked. Choices persist across feature tabs and are captured when submitted. Reports contain a cover plus the checked tables for each resolved platform. The issue table lists unique issues only and keeps these ten columns together: Sighting ID, Promoted ID, Days Open, Customer Detail, Image Freeze, Duplicate ID | Customer Detail | ImageFreezeDate, Title, Component, RVP Repro, Status. Customer Company is not exported. The duplicate-details column follows Image Freeze and contains comma-separated entries for linked duplicates in `ID | Customer Detail | ImageFreezeDate` format, blank when there are none. It uses 8-point body text, repeats all ten headings on continuation slides, and preserves full field text. Sighting ID cells are red for no LOS, orange for LOS (`yes`), and yellow for the portal's Implemented/Future population, which takes precedence over LOS. Numeric Sighting, Promoted and Duplicate IDs link to HSD; missing IDs are not given fabricated links. Web URLs in table text and existing template web links remain clickable. The legacy `implemented_cmf_issues` selection maps to this combined table, so selecting both old issue keys cannot duplicate it. This change is PPT-only; portal issue populations and summary counts are unchanged.
-
-CMF Summary numeric cells use the component table's compact display rules: `0(0)+0(0)`, `0(0)+0`, and `0+0` display as `0`; zero LOS parentheses and trailing zero duplicates are hidden. Nonzero LOS and duplicate-only counts such as `0+3` remain visible. This formatting applies before table sizing, does not alter source counts or component labels, and does not change other exported tables.
-
-PPT CMF Issues `Status` uses only the matching sighting's `cmf_status`, with no substitution from workflow `status`. SQL null/empty values display blank. For all four exported tables, an entire cell equal to `N/A`, `NA`, `Unknown`, or `Unassigned` also displays blank, ignoring case and surrounding whitespace. This is a PPT-only display rule applied before sizing and rendering; it does not change database values, portal tables, or source snapshots. Numeric zeros, real text, and narrative phrases containing those words remain intact. Other portal drill-downs retain their existing status-source behavior. Workflow `status` still controls the issue populations and summary counts; it no longer supplies the exported Status cell.
-
-PPT column-source audit (the four selectable portal tables):
-
-| Table / column | Value source and missing-value behavior |
-| --- | --- |
-| CMF Issues / Sighting ID | `cp_id`; no alternate field |
-| CMF Issues / Promoted ID | For `cmf_duplicate`, `merge_id`; otherwise `promoted_id`. This is a conditional mapping, not a fallback from one ID to the other. Missing selected ID displays blank. |
-| CMF Issues / Days Open | `days_active`, immediately after Promoted ID; null/missing values display blank and numeric zero is preserved. |
-| CMF Issues / Customer Detail, Title, Component, RVP Repro | Respectively `customer_detail`, `title`, `component`, `repro_on_rvp`; missing values display blank. |
-| CMF Issues / Image Freeze | Matching design table's `sw_image_freeze`, joined by `customer_detail`; missing metadata displays blank. |
-| CMF Issues / Status | Only `cmf_status`; null/empty or an exact missing-value label displays blank; other text is preserved verbatim. |
-| CMF Summary / Ingredient | `component_group`; missing values display blank. Counts are computed from workflow status, CMF request, LOS, and driver fields; absent metric cells are zero. |
-| Design Summary / Design Name | `customer_detail`; missing-name label displays blank. |
-| Design Summary / SW Image Freeze | Design table's `sw_image_freeze`; missing metadata displays blank. |
-| Design Summary / Support Model | Design table's `support_model`; missing metadata stays blank. |
-| Design Summary / milestone and Impl/Verified counts | Computed from issue `drivers` and workflow `status`; absent counts are zero, not values borrowed from other fields. |
-| Pending / ID, Title, Customer Detail, Component | Direct `cp_id`, `title`, `customer_detail`, `component`; SQL null or an exact missing-value label becomes blank. No alternate source fields. |
-| Pending / Component Group, Customer Owner, Reproducibility, Date CMF Ask, CMF Request | Direct pending-record `component_group`, `customer_owner`, `reproducibility`, `date_cmf_ask`, `cmf_request`, respectively. |
-| Pending / iDST, RVP Repro | Matching platform issue's `idst` and `repro_on_rvp`, left-joined by `cp_id`; missing issue metadata stays blank without removing the pending request. |
-| Pending / Why CMF Change, Pending Reason | Direct pending-record `why_cmf_change` and `reason`; no request-type-derived labels or alternate-field fallback. |
-| Pending / Justification | Pending-record `impact`, labeled Justification to match the supplied screenshot; no separate justification database field is assumed. |
-
-Design metadata deduplication groups by trimmed `customer_detail` and selects `MAX` of nonblank/non-`NA`/non-`N/A` Image Freeze and Support Model values separately. One metadata row per design prevents an issue-to-design join from multiplying issue rows and inflating counts: for example, three issues joined to two matching metadata rows would otherwise yield six rows. Deduplication is needed for that join; `MAX` is the existing selection policy, not the only possible policy. Each column's selected value can come from a different source row, so the resulting pair need not have existed together. For text columns, `MAX` uses SQL collation order, not update time, and does not guarantee the latest metadata. This aggregation remains unchanged. No other column in these four exports has a sequential alternate-field fallback; source mappings, populations, and filters remain unchanged.
-
-Each populated selected table/platform has a dedicated 34-point section-title slide followed by table-only pages. Empty sections are skipped entirely, including their titles, legends, and no-data pages. Valid zero-count summary rows remain visible. The issue section's red/orange/yellow legend appears only at the bottom right of its title slide. Data pages have no section heading or legend, giving the table the full usable vertical area above the template footer. Column headings repeat and are centered. Pending-list IDs also link to HSD.
-
-CMF Summary and Design Summary cells are vertically centered throughout, including their leftmost columns, headers, and totals. Body cells after the leftmost column are horizontally centered as well. Leftmost body-column text remains left-aligned, and the already-centered header row keeps its existing alignment. Issue and pending table body alignment is unchanged.
-
-Platforms form contiguous blocks, each ordered CMF Summary, Design Summary, CMF Issues, then Pending Review, omitting unchecked or empty sections. Every table keeps all of its columns together; wide summary tables are never split into repeated-row column groups. Widths are fitted across the slide and remain fixed across row continuation pages; very wide tables use a shared measured/rendered font adjustment. Rows continue only when needed for height or the 50-row safety cap, retaining every field exactly once.
-
-Pending Review exports all fourteen screenshot columns in order: ID, Title, Customer Detail, Component, Component Group, iDST, Customer Owner, RVP Repro, Reproducibility, Date CMF Ask, CMF Request, Why CMF Change, Pending Reason, Justification. Pending Reason matches the CMF Pending tab: `cmf_ask` gives `iDST`, `cmf_incomplete` gives `CE`, and `cmf_ok` without `customer_must_fix` in sysdebug gives `CMF CHAIR`; other cases remain blank. It is calculated from request state rather than the stored reason field. All columns repeat on row continuation pages; complete text, issue links, and blank missing values are retained. The pending status/date filters and other exported table schemas are unchanged.
-
-Table headers use the sample's blue `#3659AE` with white text, body rows use light blues `#E6F1FA` and `#CDE0F5`, and applicable total rows use gold `#E7A737` with bold black text. Issue-ID cells retain their red/orange/yellow risk colors.
-
-Issue rows are ordered red, then orange, then yellow, with case-insensitive alphabetical Component grouping within each color and Sighting ID as a tie-breaker. All tables preserve row order across pages. Pagination first minimizes the number of pages using measured wrapped row heights, then minimizes height imbalance among those pages. Component/Milestone Summary and Design Summary tables always expand proportionally to fill the usable page height, including when they fit on a single data page. Single-page Issues and Pending tables retain only the measured height needed by their headers and row contents, leaving unused space below. For tables spanning multiple data pages, remaining height is still distributed proportionally to row heights so every continuation page fills its usable area without clipping. There is never more than one table per slide. Full field text is retained. The download count includes only retained section-title and table pages plus the cover. At least one table must be selected; if every selected table is empty, the report contains only the cover. Values, date scope, duplicates, and status populations come from the current portal, not the historical sample. Pending export filters still use workflow status and ask date; Date CMF Ask is now displayed. Generated tables remain editable. Callers without an explicit selection retain the original five-slide layout; older section keys remain supported.
-
-PowerPoint requests return the download result only: no extra AI chat summary or standalone trend-chart preview is generated or displayed. PPT results do not create feedback controls, correction editors, submission handlers, or feedback prompt/scope metadata, including when a PPT is requested from another feature tab. Saved Pulse feedback is not injected into PPT generation. The four table exports do not call AI. Legacy Highlights selections/presets retain their in-deck AI findings and charts. General Query and Trend Graph retain their own responses, charts, and feedback controls. Their shared feedback endpoints and storage remain in use. Export failures remain visible in the originating conversation.
-
-Generated PPTs are stored privately in `App_Data/ask-cmf-pulse/generated-reports/`, not under the public Content folder. The initial transfer uses `CmfPptxDownload.ashx` and belongs to the portal session that generated it. Each chat download card immediately retrieves a browser-memory copy and uses that copy for repeated downloads while the card remains in the current page's chat history, including when switching features or closing and reopening the drawer. Removing the card releases its browser-memory URL; reloading or leaving the page also discards the in-page chat and its downloads. After the server sends and flushes the complete file while the client remains connected, it deletes the server copy and consumes the initial transfer token. Direct reuse of that server token returns HTTP 410, but the chat link uses its retained browser copy. HEAD requests do not consume reports, and detected interrupted transfers retain them for retry. The server cannot verify whether the browser saves or cancels the file after receiving it. Reports not transferred within 24 hours are expired and removed during subsequent PPT registration/download requests; this is request-triggered cleanup, not a background timer. The active visual template is never part of report cleanup.
-
-The first slide supplies the cover background and the second supplies the report content background. Supply no visible source content other than an optional footer. Cover formats, the name placeholder, headings, legends, column labels, no-data messages, and metric-summary formats are stored in an embedded Custom XML part inside the template PPTX. This metadata does not add visible placeholders to the two source slides. A plain blank-template upload inherits this wording part from the active template into its staged copy; an uploaded template with its own wording part keeps it. The original upload file is never edited. Missing entries remain empty instead of invoking hardcoded English fallbacks; missing AI findings are not replaced with canned analysis. Each export uses one template snapshot for both wording and design. Footer text is preserved literally without code-based branding replacements. Existing installed/manual templates retain legacy field and design compatibility, but populated templates cannot be newly uploaded. See the template folder's README for the metadata format and manual-replacement requirements.
-
-Alternatively, validate and install a template already inside the workspace with the legacy-named installer:
-
-```powershell
-.\Scripts\Extract-CmfPulsePptxTemplate.ps1 -SourcePath '.\my-template.pptx'
-```
-
-This legacy installer checks the first two slide layouts and atomically replaces the active file; it does not apply the button's strict two-slide/blank-source/package acceptance policy. Direct manual file replacement also bypasses that policy. For backward compatibility, the exporter ignores extra manually installed source slides. Missing text fields are generated for both portal-uploaded and manually installed templates. Prefer the portal upload for full validation. Back up the current template outside the active folder before manual replacement.
-
-The focused `DebugSummaryServiceTests.CheckSamplePptxTableSelection()`, `CheckPortalPptxTablePagination(workspaceRoot)`, `CheckExecutivePptxTemplateContent(workspaceRoot)`, `CheckExecutivePptxCover(workspaceRoot)`, `CheckExecutivePptxContentSelection(workspaceRoot)`, `CheckPulseContentSectionMapping()`, `CheckExecutivePptxTemplate(workspaceRoot)`, `CheckExecutivePptxTemplateSwap(workspaceRoot)`, and `CheckExecutivePptxTemplateUpload(workspaceRoot)` regressions run without database or AI calls. They cover table-key validation, multi-platform row/column pagination, full status text, proportional widths, actual slide counts, template-controlled wording, legacy source mappings, cover/footer fidelity, strict/atomic upload, and unchanged source assets. The `Pulse feature tabs`, `Pulse PPT content`, and `Pulse PPT template upload` tests in `Scripts/tests/portal-integration.test.js` cover exact table choices, provider wiring, selection payloads/counts, empty-selection rejection, tab isolation, guide access, validation feedback, safe rendering, duplicate submissions, and uncertain network outcomes.
-
-### What Is Hardcoded in Code (Not Driven by `cmf-assistant-config.json`)
-
-Everything related to scoring rubrics, symptoms, dimension weights, `cmfOkMinScore` / `cmfReviewMinScore`, mandatory requirement flags, `gatingGuardrails` prompt text, `permutationAnalysis`, GNAI endpoints/models, HSD settings, and jargon synonyms is read dynamically from `App_Data/cmf-assistant-config.json`. Only the following behaviors are hardcoded in C#/CSS/JS:
-
-- **Priority 1–6 Post-Scoring Disposition Gate (`App_Code/CmfRecommendationService.cs`):** The deterministic C# fallback enforces `Priority 1` (`S >= 3 && (B >= 3 || RVP == 4) -> CMF_OK`), `Priority 2` (`Weighted Score >= cmfOkMinScore -> CMF_OK`), `Priority 3` (`S >= 3 -> CMF_REVIEW`), `Priority 4` (`B >= 3 -> CMF_REVIEW`), `Priority 5` (`Weighted Score >= cmfReviewMinScore -> CMF_REVIEW`), and `Priority 6` (`Otherwise -> CMF_REJECT`), plus auto-routing `Borderline` (`Low Confidence`) on `S` or `B` to `CMF_REVIEW`. *(Numeric thresholds `cmfOkMinScore`/`cmfReviewMinScore` and `permutationAnalysis` overrides are still read from JSON.)*
-- **Duplicate Tenant Qualification Rule (`App_Code/HsdPortalService.cs` & `App_Code/CmfRecommendationService.cs`):** `CMF_DUPLICATE` only applies when the merged target sighting belongs to the `client_platf` / `client_plat` / `client_platform` tenant and carries `customer_must_fix` / CMF status.
-- **3-Chapter Sighting Story Brief Template & Cache Version (`App_Code/AiSummaryService.cs`):** The 3-chapter layout (`===PROBLEM_DESCRIPTION===`, `===CURRENT_STATUS===`, `===IMPACT_SUMMARY===`), 2-bullet cap per chapter, primary-sighting context scoping, and cache version key (`sighting-story-brief-v8`) are defined in code.
-- **Hybrid SQA Field Rules (`App_Code/CmfRecommendationService.cs`):** The 7 deterministic SQA fields and the LLM fallback check for `Steps to Reproduce` when `to_reproduce` is blank are defined in code.
-- **UI Font, Badge Label & Local Launcher Port:** `--portal-font-ui: "Intel Clear", sans-serif;` (`Content/cmf-portal-theme.css`), the `Low Confidence` UI pill label (`CMF_Web_portal.aspx`), and local IIS Express port `8080` (`Start_CMF_Portal.bat`).
+- **Driven by `App_Data/cmf-assistant-config.json`:** GNAI endpoints & models, HSD REST settings, Reports Python path, scoring rubrics/symptoms, dimension weights, `cmfOkMinScore` / `cmfReviewMinScore`, mandatory requirement flags, `gatingGuardrails`, `permutationAnalysis`, feedback memory, and jargon synonyms.
+- **Driven by `Web.config`:** SQL connection string (`gfxitt`), shared `GNAI:ApiKey`, `GNAI:Proxy`, `GNAI:RequestTimeoutSeconds`, and optional `HSD:ApiToken`.
+- **Driven by `App_Data/dashboard-ai-config.json`:** Dashboard AI Insights model override and cache signature.
+- **Fixed in C#/CSS/JS:** Priority 1–6 post-scoring disposition gate and hybrid 7-point SQA rules (`CmfRecommendationService.cs`), duplicate `client_platf` tenant qualification (`HsdPortalService.cs`), 3-chapter Story Brief layout and 1–2 line Debug Summary validator/5-day staleness rule (`AiSummaryService.cs`), and UI theme (`cmf-portal-theme.css`).
 
 ## Prerequisites
 
@@ -161,8 +66,9 @@ Web.config                           SQL, shared GNAI token/proxy/timeout plus A
 Web.config.example                   Deployment template for infrastructure and runtime settings
 App_Code/                            Server-side services for AI, CMF recommendations, Ask CMF Pulse, HSD, reports
 App_Data/                            Configuration JSONs, feedback memory logs, and generated report artifacts
+docs/ai-skills/                      Feature specifications for AI Debug Summary, CMF Analysis, and AI Issue Details
 Content/                             CSS and generated report content
-Scripts/                             JavaScript and Python analytics scripts
+Scripts/                             JavaScript, unit tests (`Scripts/tests/`), and Python analytics scripts
 bin/                                 Runtime assemblies required by the Web Forms app
 ```
 
@@ -898,7 +804,7 @@ their combined total; there is no separate line between the two areas.
 The line tooltip lists Open above Implemented and shows their combined
 total to the right of the work-week heading.
 Each historical point is a balance at the end of a Monday-Sunday work week, not
-the number of changes during that week. With **Unique only** selected, the current point uses the summary
+the number of changes during that week. The current point uses the summary
 cards' current-status counts minus their duplicate counts. Open follows the
 card's broad definition: statuses other than complete, rejected, or implemented;
 Implemented uses status implemented only. Dashboard charts and their weekly
@@ -910,24 +816,19 @@ Historical Open includes CMFs accepted before the cutoff and not yet implemented
 cutoff, with other active statuses retained in the Open bucket. Historical
 Implemented includes implementations before the cutoff that were not yet closed.
 Weekly drilldowns use the same cutoff and lifecycle predicates as the line chart.
-The **Unique only** checkbox sits immediately before the 6/12-week selector and
-is checked by default. Unchecking it includes duplicate CMFs in both the backlog
-and weekly-flow charts. Its checked state is retained when switching the range
-or chart view. Chart drilldowns inherit that population selection; summary cards
-and other dashboard tables are unchanged.
 Each dashboard's title dropdown selects **OPEN BACKLOG TREND BY WORK WEEK**
 (line) or **WEEKLY ISSUE FLOW** (clustered bars). Both support 6- and 12-week
 ranges. Clustered bars retain their weekly activity counts.
 Weekly Closed bars and their click-through details group complete/rejected CMFs
-by `closed_date`, not `implemented_date`. With **Unique only** selected, both bar series count unique accepted
-CMFs only (`cmf_ok`), excluding duplicate CMFs; when unchecked they also count `cmf_duplicate` records. Accepted is grouped by acceptance
+by `closed_date`, not `implemented_date`. Both bar series count unique accepted
+CMFs only (`cmf_ok`), excluding duplicate CMFs. Accepted is grouped by acceptance
 week using `date_cmf_decided` and counts all acceptances in that week, including those implemented or closed
 within the same week or later. It is an intake count, not the current Open status
 or the entire week-end backlog. Missing, invalid and future acceptance dates are
 excluded; request dates do not control this count. A same-week accepted/closed CMF contributes to both bars but is listed
 only once in combined details. The chart and details share these date rules;
-details inherit the chart's **Unique only** state,
-and the popup record-type filters can further adjust that selection.
+details default to unique CMFs only,
+with duplicate records available only through the explicit popup filter.
 Missing or invalid implementation/closure dates do not suppress a valid Accepted
 intake entry. Missing or invalid closure dates are
 excluded from Closed rather than assigned to an implementation week. Summary seven-day
@@ -970,50 +871,20 @@ Pending-card popups omit these controls: active pending requests use pending
 request states such as `cmf_ask` and `cmf_incomplete`, rather than the approved
 Unique/Duplicates classification. Their counts remain unfiltered by record type.
 These popup filters do not change dashboard cards or chart counts.
+ & AI Issue Details
 
-### Issue List: AI Debug Summary
-
-AI Debug Summary drafts a brief update that a reviewer, owner, or iDST can review
-and copy into the sighting's HSD `sysdebug_forum` field. It does not write to HSD.
-The existing `sysdebug_forum` value is excluded from summary evidence and debug
-follow-up chat; Issue Details and other features retain their existing sources.
-The draft uses the most recent retrieved discussion/engineering activity,
-test results, and fix/validation notes, including clearly attributed linked
-promoted articles. It targets 2-5 simple bullets, at most 20 words per bullet and
-100 words overall, rather than a full investigation history. Relevant next checks are labeled `[Suggestion]`,
-not presented as completed debugging. Planned tests and suspected causes stay distinct
-from completed tests and confirmed results. The draft is written in simple,
-grammatically sound English understandable to a layman or general reviewer,
-explaining technical parameters and firmware settings in plain words while
-remaining technically accurate. It contains only debugging activity, results,
-and supported technical uncertainty; it does not append source-coverage
-disclaimers or commentary about retrieval or the feature.
-
-If the model returns an invalid bullet list or exceeds the validated length limit,
-the server allows one fresh generation with explicit format feedback and the same
-original evidence and the specific format/length failure. Only drafts that pass
-the existing plain-bullet validator are shown or cached. Provider failures receive no extra
-format-correction attempt, and no fabricated fallback summary is used.
-
-The summary uses retrieved HSD text, not attachment contents, and discussion
-history may be partial. Debug retrieval keeps the newest five dated comments
-among the returned entries without the shared 600-character comment truncation.
-REST discussion retrieval examines up to 100 returned entries; plugin retrieval
-requests the newest five entries and their own timestamps. Article modification
-dates do not establish when tests occurred, and undated/omitted history cannot
-guarantee the latest overall activity. These limits constrain factual claims
-internally and must not be filled with assumptions. If the AI provider
-fails or returns an invalid output format, the feature shows a retryable error
-instead of a heuristic summary. The existing summary window is unchanged.
+- **AI Debug Summary** (top-right sparkle icon in the **Status** column): Opens a compact floating modal showing a crisp **1–2 sentence** executive debug summary (with **Refresh**, **Copy**, Sighting ID/HSD link, Status, CMF Ask Date, and a deterministic **5-day staleness note** when latest activity is older than 5 days). Full retrieval, prompt, and validation rules are documented in **`docs/ai-skills/Dbg_sum_Skill.md`**.
+- **AI Issue Details** (top-right document icon in the **Title** column): Opens the slide-over drawer with a structured plain-language issue brief and sighting-scoped follow-up chat. Full specification is in **`docs/ai-skills/Issue_Details_Skill.md`**.
 
 ### Issue List: columns and export
 
 The Issue List follows the reference portal's column order. Progress displays the
 issue status against the database progress color, with black or white text chosen
 for contrast. Title and Status show their full wrapped text in a horizontally
-scrollable table. Debug Summary, Issue Details, and Edit appear as icons beneath
-each title, with clickable labels on hover or keyboard focus (always labelled on
-touch devices). Save/Cancel appear there while editing. There is no separate
+scrollable table. Inline **Edit** lives in the **S.No** column (with Save/Cancel while editing),
+**AI Issue Details** appears as a compact `26×26` top-right icon button in the **Title** column,
+and **AI Debug Summary** appears as a compact `26×26` top-right icon button in the **Status** column
+(both with native hover tooltips). There is no separate Actions column; exports contain dataere while editing. There is no separate
 Actions column; exports contain title text only, not action labels.
 Short-value columns use compact widths; the filter row wraps
 on smaller screens, keeping the Platform selector accessible.
@@ -1193,139 +1064,31 @@ The local-only test page also provides fixed synthetic end-to-end cases. The har
 (Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:8080/others/test_scripts/cmf_recommendation_contract.aspx?scenario=oem' -Method POST).Content
 ```
 
-These fixtures test policy behavior, not real-world accuracy. The earlier six historical examples must be re-evaluated with reviewer-confirmed ownership findings and decision-time evidence before claiming historical agreement or expanding reliance on recommendations. The earlier four-sighting comparison report describes the previous score-led implementation and is not an accuracy result for this policy. A broader, adjudicated, unseen evaluation set is needed to compare GPT, Gemini and Claude reliably. Provider/model configuration, SQA logic, database decisions and normal decision workflows are not changed by this recommendation policy.
+TheCMF Analysis & AI Feature Specifications
+
+Detailed retrieval rules, prompts, scoring mechanics, and UI specifications are maintained in dedicated skill documents under `docs/ai-skills/` (and active scoring rubrics/thresholds/models are read dynamically from `App_Data/cmf-assistant-config.json`):
+
+- **`docs/ai-skills/CMF_Analysis_Skill.md`** — CMF Pending List 3-chapter Story Brief, 7-point SQA completeness gate, 5-category / 4-point weighted scoring, borderline `Low Confidence` calibration, and feedback memory.
+- **`docs/ai-skills/Dbg_sum_Skill.md`** — Issue List 1–2 sentence AI Debug Summary, `sysdebug_forum` + latest 10 current/promoted comments retrieval (no OCR), and 5-day staleness note.
+- **`docs/ai-skills/Issue_Details_Skill.md`** — Issue List structured AI Issue Details brief and sighting-scoped follow-up chat.
 
 ## Configuration Notes
 
-> **Required Configuration Files:** Keep **`Web.config`** for SQL, the portal-wide GNAI API key/proxy/timeout and ASP.NET/IIS configuration. Keep **`App_Data/cmf-assistant-config.json`** for GNAI endpoints, primary/fast/fallback models, HSD settings, Reports Python, UI integration settings, scoring rules, guardrails, feedback and jargon.
+> **Required Configuration Files:** Keep **`Web.config`** (see `Web.config.example` for template) for SQL, portal-wide GNAI credentials/proxy/timeout, optional `HSD:ApiToken`, and ASP.NET/IIS runtime settings. Keep **`App_Data/cmf-assistant-config.json`** for GNAI endpoints/models, HSD REST settings, Reports Python path, scoring rules, guardrails, feedback, and jargon. Keep **`App_Data/dashboard-ai-config.json`** for Dashboard AI Insights model overrides.
 
 ### Database (`Web.config`)
 
-The app reads the named SQL connection from `connectionStrings` via `CmfAssistantConfigService.ResolveDatabaseConnectionString()`. `Database:ConnectionName` selects the entry (default `gfxitt`); its `providerName` remains `System.Data.SqlClient`.
+The app reads the named SQL connection from `connectionStrings` via `CmfAssistantConfigService.ResolveDatabaseConnectionString()`. `Database:ConnectionName` selects the entry (default `gfxitt`; provider `System.Data.SqlClient`). Platform tables are resolved dynamically via `App_Code/CmfPlatformCatalog.cs`.
 
-The dashboard and issue views resolve platform tables from the single source in `App_Code/CmfPlatformCatalog.cs`, and runtime UI lists are generated from that source.
+### AI & HSD Enrichment (`App_Data/cmf-assistant-config.json` & `Web.config`)
 
-### AI (`App_Data/cmf-assistant-config.json` and `Web.config`)
-
-AI features use `CmfAssistantConfigService` to read GNAI endpoints and model settings from the JSON `gnai` object:
-
-```json
-"gnai": {
-  "endpoint": "https://gnai.intel.com/api/providers/anthropic/v1/messages",
-  "anthropicEndpoint": "https://gnai.intel.com/api/providers/anthropic/v1/messages",
-  "primaryModel": "claude-4-5-sonnet",
-  "fastSummaryModel": "claude-4-5-haiku",
-  "fallbackModels": ["claude-4-5-haiku"]
-}
-```
-
-The shared GNAI token, proxy and request timeout remain in XML `appSettings`. Dashboard AI, issue summaries, CMF recommendations, Ask CMF Pulse, HSD AI enrichment and Reports all resolve the same token through `CmfAssistantConfigService.ResolveGnaiToken()`:
-
-```xml
-<add key="GNAI:ApiKey" value="REPLACE_WITH_GNAI_TOKEN" />
-<add key="GNAI:Proxy" value="" />
-<add key="GNAI:RequestTimeoutSeconds" value="30" />
-```
-
-The sighting-only fast model is configured separately as `gnai.fastSummaryModel` in `App_Data/cmf-assistant-config.json`; Dashboard model overrides remain in `App_Data/dashboard-ai-config.json`.
-
-AI-powered features include:
-
-```text
-Dashboard AI Executive Summary
-Dashboard AI Program Health / blocker context
-Issue List AI Summary
-Issue List Issue Details
-CMF Pending AI Recommendation
-AI CMF Assessment / Decision Details
-Ask CMF Pulse (Global Cross-Tab Assistant & Selectable-Content PPTX Generator)
-
-The CMF Assistant checks HSD context on access, with a configurable source cache
-(`hsd.cacheRefreshSeconds` in `App_Data/cmf-assistant-config.json`, bounded to 15-300 seconds). Reopen
-the assistant after that window to pick up changes; an already-open drawer is
-not automatically pushed updates. The combined recommendation context no
-longer adds another ten-minute cache window.
-
-Successful model-generated recommendation, description, impact, and quality
-assessment responses are saved as JSON under `App_Data/cmf-assistant-cache`.
-Their keys include the HSD source fingerprint, database/request context, model
-configuration, and the section's prompt version. Unchanged inputs reuse the
-saved response across application restarts. Changed source data or a supplied
-HSD last-modified timestamp/revision produces a new key and a fresh response.
-The fingerprint covers the full article data returned by the provider, before
-prompt-display truncation; it cannot detect data the provider does not return.
-HSD extraction requests verbatim fields and newest-first comments. Direct
-REST/MCP source data is preferable to model-mediated extraction when available.
-
-Fallback/error results are not persisted and are retried after a short memory
-cache. HSD failures do not replace a verified saved result, but the assistant
-may show a temporary database-only fallback rather than claim HSD is current.
-The application identity needs write permission on this App_Data subfolder;
-disk-cache failures are traced and do not prevent ordinary generation. Files
-contain internal sighting content: apply the same access controls, backup, and
-retention policy as other App_Data content. There is no automatic file expiry;
-delete this subfolder to purge saved responses (and restart the app to clear
-memory caches). Follow-up chat and dashboard caches are unchanged.
-Reports Assistant
-```
-
-### HSD Enrichment (`App_Data/cmf-assistant-config.json`)
-
-Assistant enrichment settings live in the JSON `hsd` object. The active Dashboard Insights path does not retrieve HSD articles:
-
-```json
-"hsd": {
-  "enabled": true,
-  "providerOrder": ["rest", "gnai"],
-  "articleApiBaseUrl": "https://hsdes-api.intel.com/rest/article",
-  "timeoutSeconds": 12,
-  "cacheRefreshSeconds": 120,
-  "skipCommentEndpointsWhenHistoryPresent": true
-}
-```
-
-If HSD access is unavailable, AI features may still work but with less context.
+- **GNAI Endpoints & Models:** Configured under `gnai` in `App_Data/cmf-assistant-config.json` (currently unified on `claude-sonnet-5-5` with `fallbackModels: []`). Shared `GNAI:ApiKey`, `GNAI:Proxy`, and `GNAI:RequestTimeoutSeconds` live in `Web.config` and are resolved via `CmfAssistantConfigService.ResolveGnaiToken()`.
+- **HSD Live REST Enrichment:** Configured under `hsd` in `App_Data/cmf-assistant-config.json` (`providerOrder: ["rest"]`, `articleApiBaseUrl`, `timeoutSeconds`, `cacheRefreshSeconds`, `skipCommentEndpointsWhenHistoryPresent`). Authentication uses Windows Kerberos SSPI (with automatic local `klist` refresh on 401) or optional `HSD:ApiToken` in `Web.config` (documented in `Web.config.example`).
+- **Response Caching:** Successful CMF Analysis responses are cached as JSON under `App_Data/cmf-assistant-cache` keyed by HSD source fingerprint, model config, and prompt version. Failed/error responses are not persisted; click **Refresh** in the modal/drawer to bypass cache and re-fetch live HSD data.
 
 ### Python Reports Assistant
 
-If Reports Assistant needs Python analytics, verify `reports.pythonExecutable` in `App_Data/cmf-assistant-config.json`:
-
-```json
-"reports": {
-  "pythonExecutable": "C:\\Program Files\\Python314\\python.exe"
-}
-```
-
-Update this path if Python is installed elsewhere. `ui.syncfusionLicenseKey` preserves the unused Syncfusion license placeholder; the portal currently has no reader that registers it with Syncfusion.
-
-## Common Development Workflow In VS Code
-
-1. Open the project folder in VS Code.
-2. Edit `.aspx`, `.aspx.cs`, `App_Code`, `Content`, or `Scripts` files as needed.
-3. Keep IIS Express running in a terminal.
-4. Refresh `http://localhost:8080/CMF_Web_portal.aspx` after changes.
-5. Run the curl health check after code-behind or markup changes.
-6. Use the ASP.NET 500 capture command to diagnose compile/runtime errors.
-
-ASP.NET Web Forms compiles dynamically at runtime, so a browser or curl check is often more reliable than editor-only diagnostics for `.aspx` pages.
-
-## Troubleshooting
-
-### IIS Express Is Not Found
-
-Confirm IIS Express is installed and check this path:
-
-```powershell
-Test-Path "C:\Program Files\IIS Express\iisexpress.exe"
-```
-
-If it returns `False`, install IIS Express or adjust the command to the installed location.
-
-### Port Already In Use
-
-Use another port or stop the existing IIS Express process:
-
-```powershell
+Configured via `reports.pythonExecutable` in `App_Data/cmf-assistant-config.json`. Update that path if Python is installed in a different location on your machine
 taskkill /F /IM iisexpress.exe
 ```
 
@@ -1455,3 +1218,14 @@ node --test .\Scripts\tests\portal-integration.test.js
 
 These tests cover drawer-mode visibility, Pending Insights success/error responses,
 and impact details without contacting the AI service.
+
+When merging dashboard changes, also preserve the recommendation service's
+`MatchConfidence` and `BorderlineNote` response fields, guideline-gap review
+reasoning, and SQA evidence handling. The CMF Analysis client depends on them for
+Low Confidence tooltips, AI Recommendation reasoning, and SQA details.
+The following focused checks exercise the serialized confidence data and SQA
+classification as well as drawer navigation, without contacting the AI service:
+
+```powershell
+node --test --test-name-pattern="compiled SQA|CMF Analysis recommendation displays|CMF Analysis exposes low-confidence|SQA details and Back" .\Scripts\tests\debug-summary.test.js .\Scripts\tests\portal-integration.test.js
+```
