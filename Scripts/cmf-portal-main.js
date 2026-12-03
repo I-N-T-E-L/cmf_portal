@@ -83,7 +83,7 @@ else initializeWorkspaceTopScrollbar();
 
 function runIssueRowAiAction(trigger, mode) {
     var row = trigger.closest('tr');
-    var button = row.querySelector(mode === 'details' ? '.field-sightingid .issue-details-ai-btn' : '.field-status .issue-details-ai-btn');
+    var button = row.querySelector(mode === 'details' ? '.field-sightingid .issue-details-ai-btn' : '.field-status .status-debug-summary-btn');
     if (!button) {
         console.error('Issue action is unavailable for this row:', mode);
         showPortalToast('This issue action is unavailable. Refresh the Issue List and try again.');

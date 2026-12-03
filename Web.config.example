@@ -12,6 +12,8 @@
     <add key="GNAI:ApiKey" value="REPLACE_WITH_GNAI_TOKEN" />
     <add key="GNAI:Proxy" value="" />
     <add key="GNAI:RequestTimeoutSeconds" value="30" />
+    <!-- Optional: set HSD:ApiToken (or HSD:Authorization) for central IIS hosting to authenticate to HSDES without per-user Kerberos SSPI -->
+    <!-- <add key="HSD:ApiToken" value="REPLACE_WITH_HSD_API_TOKEN" /> -->
     <add key="Database:ConnectionName" value="gfxitt" />
   </appSettings>
 

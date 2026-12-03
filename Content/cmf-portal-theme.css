@@ -51,7 +51,7 @@ body .portal-main-workspace [class*="label"] {
     letter-spacing: 0 !important;
 }
 
-html body :is(form, #portalLayoutShell, .portal-app-header, .ai-summary-drawer, .modal) :not(i):not(.fa):not(.fas):not(.far):not(.fab):not(.fa-solid):not(.fa-regular):not(.fa-brands),
+html body :is(form, #portalLayoutShell, .portal-app-header, .ai-summary-drawer, .ai-debug-modal, .modal) :not(i):not(.fa):not(.fas):not(.far):not(.fab):not(.fa-solid):not(.fa-regular):not(.fa-brands),
 html body #pendingTabShell #cmfPendingExternalLinks .issue-external-links a,
 html body #issueTabShell #issueExternalLinks .issue-external-links a {
     font-family: var(--portal-font-ui) !important;
@@ -1897,10 +1897,10 @@ body #issueTabShell .issue-grid-inner #overall_request_details.table-primary :is
 }
 
 body #issueTabShell .issue-grid-inner #overall_request_details.table-primary :is(th, td).field-status {
-    --issue-column-width: 140px;
-    width: 140px !important;
-    min-width: 140px !important;
-    max-width: 140px !important;
+    --issue-column-width: 200px;
+    width: 200px !important;
+    min-width: 200px !important;
+    max-width: 200px !important;
 }
 
 body #issueTabShell .issue-grid-inner #overall_request_details.table-primary :is(th, td).field-idst {
@@ -1956,10 +1956,10 @@ body #issueTabShell .issue-grid-inner #overall_request_details.table-primary td.
 }
 
 body #issueTabShell .issue-grid-inner #overall_request_details.table-primary :is(th, td).field-title {
-    --issue-column-width: 260px;
-    width: 260px !important;
-    min-width: 260px !important;
-    max-width: 260px !important;
+    --issue-column-width: 280px;
+    width: 280px !important;
+    min-width: 280px !important;
+    max-width: 280px !important;
 }
 
 body #issueTabShell #overall_request_details :is(.field-title, .field-status) :is(.pending-cell-text, .status-one-line) {
@@ -2225,19 +2225,50 @@ body #issueTabShell #overall_request_details .issue-details-ai-btn {
     box-shadow: none !important;
 }
 
-body #issueTabShell #overall_request_details .status-cell-wrap,
-body #issueTabShell #overall_request_details .status-row,
-body #issueTabShell #overall_request_details .status-label-group {
-    min-width: 0 !important;
-    max-width: 100% !important;
-    flex-wrap: wrap !important;
-    gap: 4px !important;
-    align-items: center !important;
-    justify-content: center !important;
+body #issueTabShell #overall_request_details td.field-status {
+    vertical-align: top !important;
+    overflow: visible !important;
 }
 
-body #issueTabShell #overall_request_details td :is(.pending-cell-content, .pending-cell-text, .issue-cell-stack, .status-one-line) {
+body #issueTabShell #overall_request_details .status-cell-wrap {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: flex-start !important;
+    justify-content: space-between !important;
+    flex-wrap: nowrap !important;
+    gap: 8px !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+}
+
+body #issueTabShell #overall_request_details .status-row,
+body #issueTabShell #overall_request_details .status-label-group {
+    position: relative !important;
+    flex: 0 0 26px !important;
+    width: 26px !important;
+    min-width: 26px !important;
+    max-width: 26px !important;
+    height: 26px !important;
+    overflow: visible !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+}
+
+body #issueTabShell #overall_request_details td :is(.pending-cell-content, .pending-cell-text, .issue-cell-stack) {
     text-align: center !important;
+}
+
+body #issueTabShell #overall_request_details .status-one-line {
+    flex: 1 1 0% !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    text-align: left !important;
+    overflow-wrap: break-word !important;
+    word-break: normal !important;
 }
 
 body #issueTabShell #overall_request_details .issue-cell-stack .pending-customer-label {
@@ -2245,86 +2276,115 @@ body #issueTabShell #overall_request_details .issue-cell-stack .pending-customer
     width: fit-content;
 }
 
-body #issueTabShell #overall_request_details :is(.field-sightingid, .field-status) .issue-details-ai-btn {
+body #issueTabShell #overall_request_details .field-sightingid .issue-details-ai-btn {
+    display: none !important;
+}
+
+/* Option C: Top-right subtle 26x26 icon-only buttons with native tooltip on hover (no expand animation) */
+body #issueTabShell #overall_request_details :is(.issue-details-chip-btn, .issue-debug-chip-btn) {
+    position: relative !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 26px !important;
+    min-width: 26px !important;
+    max-width: 26px !important;
+    height: 26px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border-radius: 6px !important;
+    font-family: var(--portal-font-ui) !important;
+    text-decoration: none !important;
+    cursor: pointer !important;
+    box-shadow: none !important;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+body #issueTabShell #overall_request_details .issue-details-chip-btn {
+    border: 1px solid #dde4ee !important;
+    background: #f8fafc !important;
+    color: #475569 !important;
+}
+
+body #issueTabShell #overall_request_details .issue-details-chip-btn:is(:hover, :focus, :active) {
+    border-color: #94a3b8 !important;
+    background: #e2e8f0 !important;
+    color: #0f172a !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12) !important;
+    outline: none !important;
+}
+
+body #issueTabShell #overall_request_details .issue-debug-chip-btn {
+    border: 1px solid #cfe2fb !important;
+    background: #f0f7ff !important;
+    color: #0069d0 !important;
+}
+
+body #issueTabShell #overall_request_details .issue-debug-chip-btn:is(:hover, :focus, :active) {
+    border-color: #60a5fa !important;
+    background: #dbeafe !important;
+    color: #0052a3 !important;
+    box-shadow: 0 1px 4px rgba(0, 105, 208, 0.18) !important;
+    outline: none !important;
+}
+
+body #issueTabShell #overall_request_details .issue-chip-icon {
+    font-size: 12px !important;
+    line-height: 1 !important;
+    flex-shrink: 0 !important;
+}
+
+body #issueTabShell #overall_request_details .issue-chip-label {
     display: none !important;
 }
 
 body #issueTabShell #overall_request_details td.field-title {
-    display: flex !important;
-    flex-direction: column !important;
-    justify-content: space-between !important;
-    align-items: center !important;
-    text-align: center !important;
-    height: 100% !important;
+    vertical-align: top !important;
+    text-align: left !important;
     box-sizing: border-box !important;
-    vertical-align: middle !important;
+    overflow: visible !important;
+}
+
+body #issueTabShell #overall_request_details .issue-title-cell-row {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: flex-start !important;
+    justify-content: space-between !important;
+    flex-wrap: nowrap !important;
+    gap: 8px !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    overflow: visible !important;
 }
 
 body #issueTabShell #overall_request_details .issue-title-text {
-    display: block;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    flex-grow: 0;
-    margin: auto 0;
-    text-align: center;
-    width: 100%;
+    display: block !important;
+    flex: 1 1 0% !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    height: auto !important;
+    white-space: pre-wrap !important;
+    overflow-wrap: break-word !important;
+    word-break: normal !important;
+    margin: 0 !important;
+    text-align: left !important;
 }
 
 body #issueTabShell #overall_request_details .issue-title-actions {
+    position: relative !important;
     display: flex !important;
+    flex: 0 0 26px !important;
+    width: 26px !important;
+    min-width: 26px !important;
+    max-width: 26px !important;
+    height: 26px !important;
+    overflow: visible !important;
     align-items: center !important;
-    justify-content: center !important;
-    gap: 6px !important;
-    margin-top: 0 !important;
-    margin-bottom: 0 !important;
-    padding-top: 0 !important;
+    justify-content: flex-end !important;
+    margin: 0 !important;
+    padding: 0 !important;
     border-top: none !important;
-    width: 100% !important;
-}
-
-body #issueTabShell #overall_request_details .issue-title-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0;
-    min-width: 30px;
-    min-height: 30px;
-    padding: 5px 8px;
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: #375472;
-    text-decoration: none !important;
-    cursor: pointer;
-}
-
-body #issueTabShell #overall_request_details .issue-action-label {
-    max-width: 0;
-    opacity: 0;
-    overflow: hidden;
-    white-space: nowrap;
-}
-
-body #issueTabShell #overall_request_details .issue-title-action:is(:hover, :focus) {
-    gap: 6px;
-    background: #edf5fd;
-    color: #005fc7;
-}
-
-body #issueTabShell #overall_request_details .issue-title-action:is(:hover, :focus) .issue-action-label {
-    max-width: 150px;
-    opacity: 1;
-}
-
-@media (hover: none) {
-    body #issueTabShell #overall_request_details .issue-title-action {
-        gap: 6px;
-    }
-
-    body #issueTabShell #overall_request_details .issue-action-label {
-        max-width: 150px;
-        opacity: 1;
-    }
 }
 
 body #issueTabShell #overall_request_details .status-pill {
@@ -2588,80 +2648,239 @@ body a:focus-visible {
     }
 }
 
-/* AI Debug Summary & Actionable Suggestions Modern Styling */
-.debug-summary-wrapper {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+/* AI Debug Summary Compact Modal Card */
+.ai-debug-modal-bg {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.38);
+    backdrop-filter: blur(2px);
+    z-index: 1600;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease;
 }
 
-.debug-findings-list {
-    margin: 0;
-    padding-left: 18px;
-    color: #1a202c;
-    line-height: 1.55;
-    font-size: 13px;
+.ai-debug-modal-bg.show {
+    opacity: 1;
+    pointer-events: auto;
 }
 
-.debug-findings-list li {
-    margin-bottom: 8px;
+.ai-debug-modal {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -48%) scale(0.97);
+    width: min(540px, calc(100vw - 32px));
+    max-height: calc(100vh - 48px);
+    overflow-y: auto;
+    background: #ffffff;
+    border: 1px solid #dbe4ef;
+    border-radius: 12px;
+    box-shadow: 0 18px 42px rgba(15, 23, 42, 0.22);
+    z-index: 1610;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+    font-family: inherit;
 }
 
-.debug-suggestions-card {
-    background: linear-gradient(135deg, rgba(238, 246, 255, 0.95) 0%, rgba(240, 253, 250, 0.95) 100%);
-    border: 1px solid #bfdbfe;
-    border-left: 4px solid #0284c7;
-    border-radius: 8px;
-    padding: 12px 14px;
-    box-shadow: 0 2px 8px rgba(2, 132, 199, 0.08);
+.ai-debug-modal.show {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate(-50%, -50%) scale(1);
 }
 
-.debug-suggestions-header {
+.ai-debug-modal-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 8px;
+    gap: 12px;
+    padding: 13px 16px;
+    border-bottom: 1px solid #e6edf5;
+    background: linear-gradient(135deg, #f8fbff 0%, #f1f7fe 100%);
+    border-radius: 12px 12px 0 0;
 }
 
-.debug-suggestions-badge {
+.ai-debug-modal-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    color: #0f2942;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.ai-debug-modal-actions {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+}
+
+.ai-debug-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid #d5e1ee;
+    border-radius: 7px;
+    background: #ffffff;
+    color: #36506b;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.ai-debug-icon-btn:hover:not(:disabled) {
+    background: #eff6ff;
+    border-color: #7cb5ec;
+    color: #005fc7;
+}
+
+.ai-debug-icon-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.ai-debug-icon-btn.is-spinning svg {
+    animation: aiDebugSpin 0.85s linear infinite;
+}
+
+@keyframes aiDebugSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+.ai-debug-modal-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: #5c7087;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.ai-debug-modal-close:hover {
+    background: #e9eff6;
+    color: #0f2942;
+}
+
+.ai-debug-modal-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    padding: 10px 16px;
+    background: #f9fbfd;
+    border-bottom: 1px solid #edf2f7;
+    font-size: 12px;
+    color: #475569;
+}
+
+.ai-debug-meta-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.ai-debug-meta-label {
+    font-weight: 600;
+    color: #64748b;
+}
+
+.ai-debug-hsd-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: #005fc7;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.ai-debug-hsd-link:hover {
+    text-decoration: underline;
+    color: #004494;
+}
+
+.ai-debug-status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
     font-size: 11px;
     font-weight: 700;
-    color: #0369a1;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
+    background: #e2e8f0;
+    color: #334155;
+    text-transform: capitalize;
 }
 
-.debug-suggestions-badge i {
-    color: #f59e0b;
+.ai-debug-status-pill.status-open { background: #dbeafe; color: #1d4ed8; }
+.ai-debug-status-pill.status-closed { background: #dcfce7; color: #15803d; }
+.ai-debug-status-pill.status-pending { background: #fef3c7; color: #b45309; }
+.ai-debug-status-pill.status-rejected { background: #fee2e2; color: #b91c1c; }
+.ai-debug-status-pill.status-progress { background: #e0f2fe; color: #0369a1; }
+
+.ai-debug-modal-content {
+    padding: 16px 18px 18px;
+}
+
+.ai-debug-summary-text {
+    font-size: 14px;
+    line-height: 1.6;
+    color: #0f172a;
+    margin: 0;
+}
+
+.ai-debug-staleness-note {
+    margin-top: 12px;
+    padding: 8px 11px;
+    border-radius: 8px;
+    border: 1px solid #fcd34d;
+    background: #fffbeb;
+    color: #92400e;
+    font-size: 12px;
+    line-height: 1.45;
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+}
+
+.ai-debug-staleness-note i {
+    margin-top: 2px;
+    color: #d97706;
+    flex-shrink: 0;
+}
+
+.ai-debug-error-box {
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid #fecaca;
+    background: #fef2f2;
+    color: #991b1b;
     font-size: 13px;
+    line-height: 1.5;
 }
 
-.debug-suggestions-body {
+.ai-debug-loading {
     display: flex;
     flex-direction: column;
     gap: 8px;
 }
 
-.debug-suggestion-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
+.ai-debug-loading-label {
     font-size: 12.5px;
-    line-height: 1.5;
-    color: #0f172a;
-}
-
-.debug-suggestion-bullet {
-    color: #0284c7;
-    font-size: 13px;
-    font-weight: bold;
-    flex-shrink: 0;
-    line-height: 1.4;
-}
-
-.debug-suggestion-text {
-    flex: 1;
+    font-weight: 600;
+    color: #5c7087;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
 }
