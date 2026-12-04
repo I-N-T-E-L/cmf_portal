@@ -11,6 +11,13 @@ public sealed class CmfPptxDownloadHandler : IHttpHandler, IRequiresSessionState
     private const string SessionPrefix = "CmfPulsePptxDownload:";
     private static readonly TimeSpan ReportLifetime = TimeSpan.FromHours(24);
 
+    [Serializable]
+    private sealed class ReportDownload
+    {
+        public string FileName;
+        public string DownloadFileName;
+    }
+
     public bool IsReusable { get { return false; } }
 
     public static string ResolveReportsDirectory()
@@ -27,16 +34,18 @@ public sealed class CmfPptxDownloadHandler : IHttpHandler, IRequiresSessionState
         return RegisterDownload(context, fullPath, ResolveReportsDirectory());
     }
 
-    internal static string RegisterDownload(HttpContext context, string fullPath, string directory)
+    internal static string RegisterDownload(HttpContext context, string fullPath, string directory, string downloadFileName = null)
     {
         if (context == null || context.Session == null) throw new InvalidOperationException("A portal session is required for PowerPoint downloads.");
         string fileName = Path.GetFileName(fullPath);
         if (!IsReportName(fileName) || !string.Equals(Path.GetDirectoryName(Path.GetFullPath(fullPath)), Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("The report must be in the private PowerPoint output folder.", "fullPath");
+        if (downloadFileName != null && !IsDownloadName(downloadFileName))
+            throw new ArgumentException("The PowerPoint download filename is invalid.", "downloadFileName");
         DeleteExpiredReports(directory);
         if (!File.Exists(fullPath)) throw new FileNotFoundException("The generated PowerPoint is unavailable.");
         string token = Guid.NewGuid().ToString("N");
-        context.Session[SessionPrefix + token] = fileName;
+        context.Session[SessionPrefix + token] = new ReportDownload { FileName = fileName, DownloadFileName = downloadFileName ?? fileName };
         return "CmfPptxDownload.ashx?token=" + token;
     }
 
@@ -61,9 +70,12 @@ public sealed class CmfPptxDownloadHandler : IHttpHandler, IRequiresSessionState
         DeleteExpiredReports(directory);
         string token = context.Request.QueryString["token"] ?? string.Empty;
         Guid parsedToken;
-        string fileName = Guid.TryParseExact(token, "N", out parsedToken) && context.Session != null
-            ? context.Session[SessionPrefix + token] as string : null;
-        string path = IsReportName(fileName) ? Path.Combine(directory, fileName) : null;
+        object entry = Guid.TryParseExact(token, "N", out parsedToken) && context.Session != null
+            ? context.Session[SessionPrefix + token] : null;
+        ReportDownload download = entry as ReportDownload;
+        string fileName = download != null ? download.FileName : entry as string;
+        string downloadFileName = download != null ? download.DownloadFileName : fileName;
+        string path = IsReportName(fileName) && IsDownloadName(downloadFileName) ? Path.Combine(directory, fileName) : null;
         if (path == null || !File.Exists(path))
         {
             if (context.Session != null && Guid.TryParseExact(token, "N", out parsedToken)) context.Session.Remove(SessionPrefix + token);
@@ -75,7 +87,7 @@ public sealed class CmfPptxDownloadHandler : IHttpHandler, IRequiresSessionState
         }
 
         response.ContentType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-        response.AddHeader("Content-Disposition", "attachment; filename=\"" + fileName + "\"");
+        response.AddHeader("Content-Disposition", "attachment; filename=\"" + downloadFileName + "\"");
         response.AddHeader("Content-Length", new FileInfo(path).Length.ToString(CultureInfo.InvariantCulture));
         response.AddHeader("Accept-Ranges", "none");
         if (context.Request.HttpMethod == "HEAD")
@@ -130,5 +142,11 @@ public sealed class CmfPptxDownloadHandler : IHttpHandler, IRequiresSessionState
     private static bool IsReportName(string fileName)
     {
         return !string.IsNullOrEmpty(fileName) && Regex.IsMatch(fileName, @"\ACMF_Pulse_[A-Za-z0-9_-]+\.pptx\z", RegexOptions.CultureInvariant);
+    }
+
+    private static bool IsDownloadName(string fileName)
+    {
+        return IsReportName(fileName) || (!string.IsNullOrEmpty(fileName)
+            && Regex.IsMatch(fileName, @"\A(?:[A-Za-z0-9_-]+_)?CMFs_WW[0-9]{2}\.[1-7]\.pptx\z", RegexOptions.CultureInvariant));
     }
 }
