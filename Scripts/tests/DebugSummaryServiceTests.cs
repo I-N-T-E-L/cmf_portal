@@ -12,6 +12,252 @@ using P = DocumentFormat.OpenXml.Presentation;
 
 public static class DebugSummaryServiceTests
 {
+    public static void CheckGeneralQueryEvidenceAndFailures()
+    {
+        var previous = System.Web.HttpContext.Current;
+        try
+        {
+            var request = new System.Web.HttpContext(new System.Web.HttpRequest("", "http://localhost/", ""), new System.Web.HttpResponse(new StringWriter()));
+            request.Items["CMF_DiscoveredHsdPlatforms"] = typeof(CmfPlatformCatalog).GetField("KnownPlatformMetadata", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+            System.Web.HttpContext.Current = request;
+            CheckGeneralQueryEvidenceAndFailuresCore();
+        }
+        finally { System.Web.HttpContext.Current = previous; }
+    }
+
+    private static void CheckGeneralQueryEvidenceAndFailuresCore()
+    {
+        foreach (string question in new[] { "How many CMF_DUPLICATE issues are reported in graphics component vs other components?", "Count CMF_OK", "What about 14028713965?", "What about CMF-42?" })
+            Check(CmfGeneralQueryService.NeedsRecordEvidence(question), "Rich question routing must include field names, component comparisons and explicit record references: " + question);
+        var ticketHistory = new List<CmfGlobalAssistantTurn> {
+            new CmfGlobalAssistantTurn { Role = "user", Text = "Show HSD 14028713965 on NVL-H" },
+            new CmfGlobalAssistantTurn { Role = "assistant", Text = "Related ID 14028739343" }
+        };
+        string followUp = CmfGeneralQueryService.ResolveEvidenceQuestion("What is its exact stored priority?", ticketHistory);
+        Check(followUp.Contains("14028713965") && !followUp.Contains("14028739343"), "Ticket follow-ups must recover user IDs, never assistant-invented references.");
+        Check(CmfGeneralQueryService.ResolveEvidenceQuestion("Show HSD 14028739343", ticketHistory) == "Show HSD 14028739343", "An explicit new ticket must override conversation context.");
+        Check(CmfGeneralQueryService.ResolveEvidenceQuestion("Show priority counts by platform", ticketHistory) == "Show priority counts by platform", "Unrelated questions must not inherit a ticket filter.");
+        ticketHistory.Add(new CmfGlobalAssistantTurn { Role = "user", Text = "Who is its owner?" });
+        Check(CmfGeneralQueryService.ResolveEvidenceQuestion("Does its title mention HDR?", ticketHistory).Contains("14028713965"), "Consecutive ticket follow-ups must retain the user-supplied reference.");
+        ticketHistory.Add(new CmfGlobalAssistantTurn { Role = "user", Text = "Show pending counts for WCL" });
+        Check(CmfGeneralQueryService.ResolveEvidenceQuestion("What is its priority?", ticketHistory) == "What is its priority?", "A topic change must stop ticket-reference inheritance.");
+        Check(CmfGeneralQueryService.ResolveEvidenceQuestion("Show HSD14028713965", null) == "Show HSD 14028713965", "Compact HSD references must route to exact numeric ticket evidence.");
+        var liveContext = new CmfGeneralQueryContext();
+        var liveCalls = new List<string>();
+        CmfGeneralQueryService.AddLiveTicketEvidence(liveContext, "14028713965 14028713965 14028739343 14028739344 14028739345", id => {
+            liveCalls.Add(id);
+            if (id == "14028739343") return new HsdArticleData { FetchSuccess = false, FetchHttpStatusCode = 403, FetchError = "private provider details" };
+            if (id == "14028739344") throw new InvalidOperationException("private transport details");
+            return new HsdArticleData { FetchSuccess = true, FetchSource = "rest", InsightFields = new Dictionary<string, string> {
+                { "description", "Verified description text" }, { "comments", new string('x', 13000) }, { "status", "open" }
+            } };
+        });
+        Check(liveCalls.SequenceEqual(new[] { "14028713965", "14028739343", "14028739344" }), "Live lookups must deduplicate and enforce the three-ticket bound.");
+        var liveTicket = liveContext.Sources.Single(source => source.Section == "Live ticket 14028713965").Values;
+        Check(liveTicket["API field: description"] == "Verified description text" && liveTicket["API field: comments"].EndsWith("[Truncated by General Query]"), "Live source fields and truncation markers must be preserved.");
+        Check(liveTicket["Coverage"].Contains("not establish absence") && liveTicket["Scope"].Contains("not dashboard"), "Live ticket evidence must declare incomplete history and separate dashboard scope.");
+        Check(liveContext.Sources.Single(source => source.Section == "Live ticket 14028739343").Values["HTTP status"] == "403", "Permission failures must remain explicit rather than becoming nonexistent tickets.");
+        Check(!new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(liveContext).Contains("private"), "Live provider errors must not expose internal response bodies or transport details.");
+        var aggregateContext = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddLiveTicketEvidence(aggregateContext, "Show priority counts", id => { throw new Exception("must not fetch"); });
+        Check(aggregateContext.Sources.Count == 0, "Aggregate questions must never trigger live ticket retrieval without numeric IDs.");
+        var requestedFieldContext = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddLiveTicketEvidence(requestedFieldContext, "What is the BKC version for 14028713965?", id =>
+            new HsdArticleData { FetchSuccess = true, InsightFields = new Dictionary<string, string> {
+                { "comments", new string('x', 13000) }, { "description", new string('x', 13000) },
+                { "fix_description", new string('x', 13000) }, { "client_platf.bug.bkc_bsp_version", "BKC-verified-value" }
+            } });
+        Check(requestedFieldContext.Sources.Single().Values["API field: client_platf.bug.bkc_bsp_version"] == "BKC-verified-value",
+            "Requested API fields must precede unrelated long text so the evidence budget cannot hide the requested value.");
+        var aging = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddPendingAgingEvidence(aging, "NVL-H", new int?[] { 0, 3, 4, 7, 8, 14, 15, null, -1 }, 9);
+        var buckets = aging.Sources.Single().Values;
+        Check(new[] { "0-3 days", "4-7 days", "8-14 days", "Over 14 days", "Unknown request date", "Future request date", "Total pending" }
+            .Select(label => buckets[label]).SequenceEqual(new[] { "2", "2", "2", "1", "1", "1", "9" }), "Pending age bucket boundaries, unknowns, future dates and totals must be exact.");
+        var emptyAging = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddPendingAgingEvidence(emptyAging, "Empty", new int?[0], 0);
+        Check(emptyAging.Sources.Single().Values["Total pending"] == "0", "An empty pending queue must have explicit zero-count aging evidence.");
+        bool mismatchRejected = false;
+        try { CmfGeneralQueryService.AddPendingAgingEvidence(aging, "Mismatch", new int?[] { 1 }, 2); }
+        catch (InvalidOperationException) { mismatchRejected = true; }
+        Check(mismatchRejected && aging.Sources.Count == 1, "Aging population mismatches must fail before adding partial evidence.");
+        Func<string, string, string, Dictionary<string, string>> record = (id, status, disposition) => new Dictionary<string, string> {
+            { "cp_id", id }, { "status", status }, { "cmf_request", disposition }, { "sysdebug", "customer_must_fix" },
+            { "customer_owner", "Actual owner" }, { "idst", "Assessment contact" }, { "component_group", "iGFX" },
+            { "customer_company", "OEM" }, { "drivers", "M1" }, { "submitted_date", "2026-12-01" },
+            { "ww_submitted", "WW48" }, { "priority", "p1-showstopper" }, { "los", "Yes" }, { "repro_on_rvp", "" }
+        };
+        var records = new[] { record("10000001", "open", "cmf_ok"), record("10000002", "verified", "cmf_duplicate"),
+            record("10000003", "complete", "cmf_ok"), record("10000004", "future", "cmf_ok"),
+            record("10000005", "open", "cmf_incomplete"), record("10000006", "rejected", "cmf_reject") };
+        var pendingRecord = record("10000007", "open", "cmf_ask");
+        pendingRecord["customer_owner"] = "Pending owner";
+        records[3]["promoted_id"] = "https://jira.example/browse/CMF-42";
+        var rich = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(rich, "Fixture", records, new[] { pendingRecord },
+            "executive customer component owner driver milestone priority workweek submissions closure reasons recent sighting details 10000003", 4, 1);
+        Check(rich.Sources.Single(source => source.Section == "Accepted lifecycle statuses").Values["verified"] == "1", "Verified needs its own accepted lifecycle count.");
+        Check(rich.Sources.Single(source => source.Section == "Disposition distribution" && source.Values["Disposition"] == "cmf_incomplete").Values["Count"] == "1", "Incomplete dispositions must use the full issue population.");
+        var ownerRows = rich.Sources.Where(source => source.Section == "Record breakdown customer_owner").ToList();
+        Check(ownerRows.Single(source => source.Values["Value"] == "Actual owner").Values["Open"] == "1"
+            && ownerRows.Single(source => source.Values["Value"] == "Pending owner").Values["Pending"] == "1"
+            && !ownerRows.Any(source => source.Values["Value"] == "Assessment contact"), "Actual owners must not be replaced by iDST contacts or include verified as Open.");
+        var classification = rich.Sources.Single(source => source.Section == "Issue classifications").Values;
+        Check(classification["regression Unknown"] == "4" && classification["repro_on_rvp Unknown"] == "4", "Missing flags must remain Unknown, not No.");
+        Check(classification["Promoted"] == "1", "Jira promotion references must not be discarded for lacking a numeric HSD ID.");
+        Check(rich.Sources.Single(source => source.Section == "Disposition distribution" && source.Values["Disposition"] == "cmf_ask").Values["Count"] == "0", "Known absent dispositions must have explicit zeros, separate from the pending queue.");
+        Check(rich.Sources.Single(source => source.Section == "Issue detail").Values["cp_id"] == "10000003", "A direct ID lookup must include closed records, not just Open/Pending facts.");
+        Check(rich.Sources.Any(source => source.Section == "Record breakdown ww_submitted" && source.Values["Value"] == "WW48"), "Submission workweek must come from ww_submitted.");
+        var closedDetails = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(closedDetails, "Fixture", records, new[] { pendingRecord }, "Show recent closed sighting details", 4, 1);
+        Check(closedDetails.Sources.Single(source => source.Section == "Issue detail").Values["cp_id"] == "10000003", "Closed lists must filter before sorting and limiting, not return recent open records.");
+        var promotedDetails = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(promotedDetails, "Fixture", records, new[] { pendingRecord }, "Show details for CMF-42", 4, 1);
+        Check(promotedDetails.Sources.Single(source => source.Section == "Issue detail").Values["cp_id"] == "10000004", "Jira promotion lookup must resolve its underlying CMF record.");
+        var recentDetails = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(recentDetails, "Fixture", records, new[] { pendingRecord },
+            "List recent CMF sightings with sighting IDs, promoted IDs, titles, owners, components and statuses", 4, 1);
+        Check(recentDetails.Sources.Count(source => source.Section == "Issue detail") == 4,
+            "Asking for a promoted-ID column must not filter unpromoted recent sightings out of the list.");
+        var onlyPromoted = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(onlyPromoted, "Fixture", records, new[] { pendingRecord },
+            "Summarize promoted CMF bug counts and available promoted sighting IDs", 4, 1);
+        Check(onlyPromoted.Sources.Single(source => source.Section == "Issue detail").Values["cp_id"] == "10000004",
+            "An explicit promoted-CMF request must still filter to promoted records.");
+        var emptyRecords = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(emptyRecords, "Empty", new Dictionary<string, string>[0], new Dictionary<string, string>[0], "dispositions", 0, 0);
+        Check(emptyRecords.Sources.Where(source => source.Section == "Disposition distribution").All(source => source.Values["Count"] == "0"
+            && source.Values["Percent of all issue records"].StartsWith("Undefined")), "Empty scope rates are undefined, not zero percent.");
+        var mismatch = new CmfGeneralQueryContext();
+        bool richMismatch = false;
+        try { CmfGeneralQueryService.AddRecordEvidence(mismatch, "Fixture", records, new[] { pendingRecord }, "owners", 5, 1); }
+        catch (InvalidOperationException) { richMismatch = true; }
+        Check(richMismatch && mismatch.Sources.Count == 0, "Rich evidence must reconcile before publishing partial sources.");
+        var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var platforms = CmfGlobalAssistantService.GetAvailablePlatformTables().Keys.ToList();
+        var context = new CmfGeneralQueryContext { DateScope = "All dates", Guidance = "Fixture evidence" };
+        string[] labels = { "NVL-H", "NVL-Hx", "NVL-S" };
+        int[] counts = { 14, 3, 4 };
+        int[] unique = { 10, 2, 4 };
+        for (int index = 0; index < labels.Length; index++)
+            context.Add(labels[index], "Summary", new Dictionary<string, string> {
+                { "Metric", "Implemented" }, { "Value", counts[index].ToString() }, { "Unique", unique[index].ToString() }
+            });
+        string valid = serializer.Serialize(new { answer = "NVL-H: 14; NVL-Hx: 3; NVL-S: 4.", sources = new[] { "source-1", "source-2", "source-3" } });
+        Func<string, string> approve = text => {
+            Check(text.Contains("\nProposed chart:\n") && (text.Contains("\"ChartType\":\"bar\"") || text.Contains("\nProposed chart:\nnull")), "The exact chart or its absence must be included in the independent evidence review.");
+            string hash = System.Text.RegularExpressions.Regex.Match(text, "\"hash\":\"([a-f0-9]+)\"").Groups[1].Value;
+            return serializer.Serialize(new { hash = hash, supported = true, numbersCorrect = true, scopeCorrect = true,
+                answersQuestion = true, comparisonsCorrect = true, reason = "" });
+        };
+        Func<Func<string, string>, Func<string, string>, CmfGlobalAssistantResponse> run = (generate, verify) =>
+            CmfGeneralQueryService.RunQuery("Compare implemented CMFs in the NVL family", "CMF_NVL_H_ALL_COMPONENTS_TABLE", "Dashboard", null,
+                platforms, (tables, question) => context, generate, verify, true);
+        var result = run(text => {
+            Check(text.Contains("Current assistant mode: Trend Graph, not General Query") && text.Contains("they are already using it"),
+                "Trend generation must identify its active mode rather than redirecting to its own tab.");
+            return valid;
+        }, text => {
+            Check(text.Contains("Current assistant mode: Trend Graph, not General Query"), "The reviewer must receive the active Trend mode.");
+            return approve(text);
+        });
+        Check(result.Success && result.Answer.Contains("NVL-Hx: 3"), "A verified answer must be published without a canned replacement.");
+        Check(result.HasChart && result.Chart.Series.Count == 1 && result.Chart.Series[0].Name == "Implemented"
+            && result.Chart.Series[0].Data.SequenceEqual(counts), "The comparison chart must contain only requested canonical metrics.");
+        var textOnly = CmfGeneralQueryService.RunQuery("Compare implemented CMFs in the NVL family and generate a chart", "CMF_NVL_H_ALL_COMPONENTS_TABLE", "Dashboard", null,
+            platforms, (tables, question) => context, text => {
+                Check(text.Contains("General Query is text-only") && text.Contains("Trend Graph tab"), "General Query must not advertise image/chart generation.");
+                return valid;
+            }, text => {
+                Check(text.Contains("General Query is text-only") && text.Contains("\nProposed chart:\nnull"), "The reviewer must enforce text-only General Query output.");
+                return approve(text);
+            });
+        Check(textOnly.Success && !textOnly.HasChart && textOnly.Chart == null && textOnly.Answer.Contains("NVL-H"),
+            "General Query comparisons retain textual analysis but never generate charts, even when requested.");
+        string ticketQuestion = "What is its exact stored priority?";
+        int ticketFetches = 0;
+        var ticketResult = CmfGeneralQueryService.RunQuery(ticketQuestion, platforms[0], "Dashboard",
+            new List<CmfGlobalAssistantTurn> { new CmfGlobalAssistantTurn { Role = "user", Text = "Show HSD14028713965 on NVL-H" } },
+            platforms, (tables, question) => {
+                Check(question.Contains("14028713965"), "The real context loader must receive the inherited ticket ID, including compact references.");
+                var ticketContext = new CmfGeneralQueryContext { DateScope = "All dates", CapturedAt = "2026-12-04" };
+                ticketContext.Add("NVL-H", "Record detail", new Dictionary<string, string> { { "cp_id", "14028713965" }, { "priority", "p1-showstopper" } });
+                return ticketContext;
+            }, text => {
+                Check(text.EndsWith("\nQuestion:\n" + ticketQuestion) && text.Contains("API field: description"), "Generation must retain the original question while receiving newly fetched live fields.");
+                return serializer.Serialize(new { answer = "Stored portal priority: p1-showstopper.", sources = new[] { "source-1" } });
+            }, approve, fetchArticle: id => {
+                ticketFetches++;
+                Check(id == "14028713965", "Live retrieval must use the inherited user ID.");
+                return new HsdArticleData { FetchSuccess = true, FetchSource = "rest", InsightFields = new Dictionary<string, string> { { "description", "Fresh ticket text" } } };
+            });
+        Check(ticketResult.Success && ticketFetches == 1 && !ticketResult.HasChart, "An ID-less follow-up must complete the original strict General Query pipeline with fresh ticket evidence.");
+        string ambiguous = CmfGeneralQueryService.ResolveEvidenceQuestion("What is its priority?", new List<CmfGlobalAssistantTurn> {
+            new CmfGlobalAssistantTurn { Role = "user", Text = "Compare 14028713965 and 14028739343" }
+        });
+        Check(ambiguous.Contains("14028713965") && ambiguous.Contains("14028739343"), "Ambiguous multiple-ticket context must not silently choose one ticket.");
+        Check(CmfGeneralQueryService.BuildChart("Compare unique implemented counts", context).Series[0].Data.SequenceEqual(unique), "Unique charts must use unique evidence.");
+        Check(CmfGeneralQueryService.BuildChart("How many implemented CMFs?", context) == null, "Simple counts must not invent a chart.");
+        Check(!CmfGeneralQueryService.SupportsSummaryChart("Plot current platform CMF pending, approved, incomplete and duplicate counts"),
+            "Legacy Trend disposition presets must not be narrowed to a pending-only canonical chart.");
+        Check(CmfGeneralQueryService.BuildChart("Compare pending aging across platforms", context) == null, "An aging question must not receive an unrelated total-pending chart.");
+        var openContext = new CmfGeneralQueryContext();
+        openContext.Add("NVL-H", "Summary", new Dictionary<string, string> { { "Metric", "Open" }, { "Value", "22" } });
+        foreach (string question in new[] { "Compare open CMF issues with LOS versus missing LOS", "Compare open issues by components", "Compare open priority and regression counts" })
+            Check(CmfGeneralQueryService.BuildChart(question, openContext) == null, "A dimensional question must not receive an unrelated Open-total chart: " + question);
+        Check(CmfGeneralQueryService.ResolvePlatforms("all platforms", "", null, platforms).Count == platforms.Count && platforms.Count > 6, "All platforms must not be capped at six.");
+        Check(CmfGeneralQueryService.ResolvePlatforms("regression counts by platform", "", null, platforms).Count == platforms.Count, "By-platform breakdowns must load every canonical platform.");
+        Check(CmfGeneralQueryService.ResolvePlatforms("Summarize disposition TPT, resolution TPT and overall TPT in days", "CMF_NVL_H_ALL_COMPONENTS_TABLE", null, platforms).Single()
+            == "CMF_NVL_H_ALL_COMPONENTS_TABLE", "Overall TPT is a metric, not a command to leave the selected platform.");
+        Check(CmfGeneralQueryService.ResolvePlatforms("Show overall TPT for the Overall dashboard", "CMF_NVL_H_ALL_COMPONENTS_TABLE", null, platforms).Single()
+            == CmfPlatformCatalog.OverallPlatformTableName, "An explicit Overall dashboard request must still override the selected platform.");
+        Check(CmfGeneralQueryService.ResolvePlatforms("How many pending?", CmfPlatformCatalog.OverallPlatformTableName, null, platforms).Single()
+            == CmfPlatformCatalog.OverallPlatformTableName, "Overall must not silently become H plus S.");
+        var family = CmfGeneralQueryService.ResolvePlatforms("NVL family", "", null, platforms);
+        Check(family.Count == platforms.Count(table => table.StartsWith("CMF_NVL_", StringComparison.OrdinalIgnoreCase))
+            && family.Any(table => table.IndexOf("Hx", StringComparison.OrdinalIgnoreCase) >= 0), "NVL family must include every available NVL platform, including Hx.");
+        Check(CmfGeneralQueryService.ResolvePlatforms("And pending?", "", new List<CmfGlobalAssistantTurn> {
+            new CmfGlobalAssistantTurn { Role = "user", Text = "Compare NVL family implemented CMFs" }
+        }, platforms).SequenceEqual(family), "A follow-up must retain its explicit family scope and load fresh data.");
+
+        int generated = 0;
+        result = run(text => ++generated == 1 ? "not JSON" : valid, approve);
+        Check(result.Success && generated == 2, "Malformed JSON gets exactly one bounded format repair.");
+        int malformedReviews = 0;
+        result = run(text => valid, text => ++malformedReviews == 1 ? "Checks passed" : approve(text));
+        Check(result.Success && malformedReviews == 2, "A prose reviewer response gets one fresh, independently evaluated JSON-format repair.");
+        malformedReviews = 0;
+        result = run(text => valid, text => { malformedReviews++; return "Checks passed"; });
+        Check(!result.Success && result.Answer == null && result.ErrorCode == "general-verify-format" && malformedReviews == 2,
+            "Persistently invalid review JSON must fail explicitly after one repair, never publish an unverified answer.");
+        result = run(text => "{\"answer\":\"Invented\",\"sources\":[\"unknown-source\"]}", approve);
+        Check(!result.Success && result.Answer == null && result.ErrorCode == "general-answer-format", "Unknown citations must fail explicitly.");
+        foreach (string field in new[] { "supported", "numbersCorrect", "scopeCorrect", "answersQuestion", "comparisonsCorrect", "hash" })
+        {
+            int reviews = 0;
+            result = run(text => valid, text => {
+                reviews++;
+                var review = serializer.Deserialize<Dictionary<string, object>>(approve(text));
+                review[field] = field == "hash" ? (object)"stale-hash" : false;
+                return serializer.Serialize(review);
+            });
+            Check(!result.Success && result.ErrorCode == "general-grounding" && result.Answer == null && reviews == 2,
+                "A failed " + field + " check must remain failed after one bounded revision.");
+        }
+        int revisionReviews = 0;
+        result = run(text => valid, text => ++revisionReviews == 1 ? approve(text).Replace("\"numbersCorrect\":true", "\"numbersCorrect\":false") : approve(text));
+        Check(result.Success && revisionReviews == 2, "A revised answer may publish only after a fresh successful review.");
+        result = run(text => { throw new InvalidOperationException("Provider HTTP 503; bearer do-not-expose-this-secret"); }, approve);
+        Check(!result.Success && result.ErrorCode == "general-generate" && result.Message.Contains("503") && !result.Message.Contains("do-not-expose")
+            && !string.IsNullOrEmpty(result.DiagnosticId) && result.Answer == null, "Provider failures need a safe explicit error and diagnostic reference, never a successful fallback.");
+        result = CmfGeneralQueryService.RunQuery("Count open CMFs", platforms[0], "Dashboard", null, platforms,
+            (tables, question) => { throw new InvalidOperationException("Unavailable database"); }, text => valid, approve);
+        Check(!result.Success && result.ErrorCode == "general-data" && result.Answer == null, "Database failures must not become zero or partial counts.");
+        result = CmfGeneralQueryService.RunQuery("", "", "Dashboard", null, platforms,
+            (tables, question) => { throw new Exception("Must not load data"); }, text => valid, approve);
+        Check(!result.Success && result.ErrorCode == "question-length", "Empty prompts must be rejected before data or model calls.");
+    }
+
     private sealed class PulseDownloadWorkerRequest : System.Web.Hosting.SimpleWorkerRequest
     {
         private readonly string method;
