@@ -1481,6 +1481,10 @@ test('workspace top scrollbar appears only for overflow and synchronizes both di
     update();
     assert.equal(bar.hidden, true);
     const styles = fs.readFileSync(path.join(root, 'Content', 'cmf-portal-theme.css'), 'utf8');
+    const sidebarLayer = styles.match(/body #mainMenuSidebar \{[^}]*z-index:\s*(\d+)/);
+    const scrollbarLayer = styles.match(/body \.portal-workspace-top-scroll \{[^}]*z-index:\s*(\d+)/);
+    assert.ok(sidebarLayer && scrollbarLayer);
+    assert.ok(Number(scrollbarLayer[1]) < Number(sidebarLayer[1]), 'The expanded sidebar must paint above the workspace scrollbar.');
     assert.match(styles, /body \.portal-workspace-top-scroll \{\s*position: fixed;\s*top: 64px;[\s\S]*?overflow-x: scroll;/);
     assert.match(styles, /body \.portal-workspace-top-scroll \{[^}]*height: 11px;/);
     assert.match(styles, /\.portal-workspace-top-scroll::-webkit-scrollbar \{ width: 10px; height: 10px; \}/);
