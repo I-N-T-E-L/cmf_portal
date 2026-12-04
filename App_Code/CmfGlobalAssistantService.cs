@@ -307,6 +307,29 @@ public static class CmfGlobalAssistantService
             : string.Empty;
     }
 
+    private static IEnumerable<string> GetPptxPlatformFamilies(IEnumerable<string> platformLabels)
+    {
+        return platformLabels.Where(label => !string.IsNullOrWhiteSpace(label))
+            .Select(label => label.Split('-')[0].Trim())
+            .Where(family => !string.IsNullOrWhiteSpace(family))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string BuildPptxCoverPlatformLabel(IEnumerable<string> platformLabels)
+    {
+        return string.Join(", ", GetPptxPlatformFamilies(platformLabels).ToArray());
+    }
+
+    private static string BuildPptxDownloadFileName(IEnumerable<string> platformLabels, DateTime generatedAt)
+    {
+        string families = string.Join("_", GetPptxPlatformFamilies(platformLabels)
+            .Select(family => Regex.Replace(family, @"[^A-Za-z0-9_-]", "_")).ToArray());
+        int week = CultureInfo.InvariantCulture.Calendar.GetWeekOfYear(generatedAt, CalendarWeekRule.FirstFourDayWeek, DayOfWeek.Monday);
+        int workday = ((int)generatedAt.DayOfWeek + 6) % 7 + 1;
+        return string.Format(CultureInfo.InvariantCulture, "{0}CMFs_WW{1:D2}.{2}.pptx",
+            families.Length > 0 ? families + "_" : string.Empty, week, workday);
+    }
+
     public static CmfGlobalAssistantResponse ProcessQuery(
         string prompt,
         string activePlatform,
@@ -315,12 +338,22 @@ public static class CmfGlobalAssistantService
         string dashboardContext = null,
         string templateId = null,
         List<string> contentSections = null,
-        Func<List<string>, List<string>, CmfPptxContent, List<CmfExecutiveDataSection>> portalTableProvider = null)
+        Func<List<string>, List<string>, CmfPptxContent, List<CmfExecutiveDataSection>> portalTableProvider = null,
+        List<string> selectedPlatforms = null)
     {
         string cleanPrompt = (prompt ?? string.Empty).Trim();
         List<string> selectedContent;
         try { selectedContent = CmfExecutivePptxService.NormalizeContentSelection(contentSections); }
         catch (ArgumentException ex) { return new CmfGlobalAssistantResponse { Success = false, Message = ex.Message }; }
+        List<string> explicitTables = null;
+        if (selectedPlatforms != null)
+        {
+            var available = GetAvailablePlatformTables();
+            explicitTables = selectedPlatforms.Select(table => (table ?? string.Empty).Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (selectedContent == null || explicitTables.Count == 0 || explicitTables.Any(table => !available.ContainsKey(table)))
+                return new CmfGlobalAssistantResponse { Success = false, Message = "Select valid platforms and at least one PowerPoint content section." };
+        }
         if ( string.IsNullOrWhiteSpace(cleanPrompt))
         {
             return new CmfGlobalAssistantResponse
@@ -395,7 +428,7 @@ public static class CmfGlobalAssistantService
             };
         }
 
-        List<string> targetTables = ResolveTargetPlatforms(cleanPrompt, activePlatform, history);
+        List<string> targetTables = explicitTables ?? ResolveTargetPlatforms(cleanPrompt, activePlatform, history);
 
         List<CmfPlatformMetricsSnapshot> platformMetrics = new List<CmfPlatformMetricsSnapshot>();
         List<CmfComponentMetricsSnapshot> componentMetrics = new List<CmfComponentMetricsSnapshot>();
@@ -404,6 +437,9 @@ public static class CmfGlobalAssistantService
         CmfPortalMultiTabContext multiTab = new CmfPortalMultiTabContext();
 
         LoadDatabaseSnapshots(targetTables, cleanPrompt, platformMetrics, componentMetrics, topIssuesRows, pendingIssues, multiTab);
+
+        if (explicitTables != null && platformMetrics.Count != explicitTables.Count)
+            return new CmfGlobalAssistantResponse { Success = false, Message = "Could not load every selected platform. No PowerPoint was generated; please try again." };
 
         List<string> platformLabels = new List<string>();
         foreach (CmfPlatformMetricsSnapshot pm in platformMetrics)
@@ -463,7 +499,7 @@ public static class CmfGlobalAssistantService
                 byte[] templateSnapshot = File.ReadAllBytes(CmfExecutivePptxService.ResolveTemplatePath());
                 CmfPptxContent pptContent = CmfExecutivePptxService.ReadTemplateContent(null, templateSnapshot);
                 CmfExecutiveDeckSpec deckSpec = BuildExecutiveDeckSpec(cleanPrompt, scopeLabel, aiAnswer, platformMetrics, componentMetrics, topIssuesRows, multiTab, activeTemplate, pptContent);
-                deckSpec.CoverPlatform = scopeLabel;
+                deckSpec.CoverPlatform = platformLabels.Count > 0 ? BuildPptxCoverPlatformLabel(platformLabels) : scopeLabel;
                 deckSpec.GeneratedAt = DateTime.Now;
                 deckSpec.SelectedContent = selectedContent;
                 if (selectedContent != null)
@@ -474,15 +510,15 @@ public static class CmfGlobalAssistantService
                     if (portalKeys.Count > 0)
                     {
                         if (portalTableProvider == null) throw new InvalidOperationException("Portal table export data is unavailable.");
-                        var reportTables = platformMetrics.Select(item => item.TableName).Where(table => !string.IsNullOrWhiteSpace(table)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                        var reportTables = explicitTables ?? platformMetrics.Select(item => item.TableName).Where(table => !string.IsNullOrWhiteSpace(table)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                         deckSpec.DataSections.AddRange(portalTableProvider(reportTables.Count > 0 ? reportTables : targetTables, portalKeys, pptContent));
                     }
                 }
                 string outputDir = CmfPptxDownloadHandler.ResolveReportsDirectory();
                 generatedPptxPath = CmfExecutivePptxService.GenerateExecutiveDeck(deckSpec, outputDir, "CMF_Pulse_" + string.Join("_", platformLabels.ToArray()), null, templateSnapshot);
-                pptxFileName = Path.GetFileName(generatedPptxPath);
+                pptxFileName = BuildPptxDownloadFileName(platformLabels, deckSpec.GeneratedAt.Value);
                 slideCount = CmfExecutivePptxService.GetSlideCount(deckSpec);
-                pptxPublicUrl = CmfPptxDownloadHandler.RegisterDownload(System.Web.HttpContext.Current, generatedPptxPath);
+                pptxPublicUrl = CmfPptxDownloadHandler.RegisterDownload(System.Web.HttpContext.Current, generatedPptxPath, outputDir, pptxFileName);
             }
             catch (Exception ex)
             {

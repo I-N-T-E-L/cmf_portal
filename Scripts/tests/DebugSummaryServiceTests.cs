@@ -16,11 +16,14 @@ public static class DebugSummaryServiceTests
     {
         private readonly string method;
         public readonly MemoryStream Body = new MemoryStream();
+        public readonly Dictionary<string, string> ResponseHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         public PulseDownloadWorkerRequest(string directory, string verb, string query)
             : base("/", directory, "CmfPptxDownload.ashx", query, new StringWriter()) { method = verb; }
         public override string GetHttpVerbName() { return method; }
         public override bool IsClientConnected() { return true; }
+        public override void SendKnownResponseHeader(int index, string value) { ResponseHeaders[System.Web.HttpWorkerRequest.GetKnownResponseHeaderName(index)] = value; }
+        public override void SendUnknownResponseHeader(string name, string value) { ResponseHeaders[name] = value; }
         public override void SendResponseFromMemory(byte[] data, int length) { Body.Write(data, 0, length); }
     }
 
@@ -47,6 +50,7 @@ public static class DebugSummaryServiceTests
             string url = CmfPptxDownloadHandler.RegisterDownload(owner, path, directory);
             Check(url.StartsWith("CmfPptxDownload.ashx?token="), "PowerPoint download bypasses the cleanup handler.");
             string query = url.Substring(url.IndexOf('?') + 1);
+            items["CmfPulsePptxDownload:" + query.Substring("token=".Length)] = Path.GetFileName(path);
             var otherSession = CreatePulseDownloadContext(directory, "GET", query, new System.Web.SessionState.SessionStateItemCollection(), out worker);
             CmfPptxDownloadHandler.ProcessDownload(otherSession, directory);
             Check(otherSession.Response.StatusCode == 410 && File.Exists(path), "A different session accessed or consumed the report.");
@@ -59,6 +63,7 @@ public static class DebugSummaryServiceTests
             var download = CreatePulseDownloadContext(directory, "GET", query, items, out worker);
             CmfPptxDownloadHandler.ProcessDownload(download, directory);
             Check(download.Response.StatusCode == 200 && worker.Body.ToArray().SequenceEqual(contents) && !File.Exists(path), "A successful transfer lost bytes or left its generated file behind.");
+            Check(worker.ResponseHeaders["Content-Disposition"] == "attachment; filename=\"CMF_Pulse_fixture.pptx\"", "An existing session download lost its original filename.");
             var replay = CreatePulseDownloadContext(directory, "GET", query, items, out worker);
             CmfPptxDownloadHandler.ProcessDownload(replay, directory);
             Check(replay.Response.StatusCode == 410, "A consumed report could be downloaded again.");
@@ -77,6 +82,25 @@ public static class DebugSummaryServiceTests
                 Check(!CmfPptxDownloadHandler.TransferAndDelete(path, output, () => { }, () => false) && File.Exists(path), "A disconnected client consumed the report.");
             using (var output = new MemoryStream())
                 Check(CmfPptxDownloadHandler.TransferAndDelete(path, output, () => { }, () => true) && output.ToArray().SequenceEqual(contents) && !File.Exists(path), "A retried transfer did not delete the completed report.");
+
+            File.WriteAllBytes(path, contents);
+            string downloadFileName = "NVL_WCL_PTL_CMFs_WW43.2.pptx";
+            string namedUrl = CmfPptxDownloadHandler.RegisterDownload(owner, path, directory, downloadFileName);
+            string namedQuery = namedUrl.Substring(namedUrl.IndexOf('?') + 1);
+            var namedHead = CreatePulseDownloadContext(directory, "HEAD", namedQuery, items, out worker);
+            CmfPptxDownloadHandler.ProcessDownload(namedHead, directory);
+            namedHead.Response.Flush();
+            Check(worker.ResponseHeaders["Content-Disposition"] == "attachment; filename=\"" + downloadFileName + "\"" && File.Exists(path) && worker.Body.Length == 0, "A HEAD request changed the family/workweek filename or consumed the report.");
+            var namedDownload = CreatePulseDownloadContext(directory, "GET", namedQuery, items, out worker);
+            CmfPptxDownloadHandler.ProcessDownload(namedDownload, directory);
+            Check(worker.ResponseHeaders["Content-Disposition"] == "attachment; filename=\"" + downloadFileName + "\"" && worker.Body.ToArray().SequenceEqual(contents) && !File.Exists(path), "The download filename differs from the card filename or changed transfer/cleanup behavior.");
+            File.WriteAllBytes(path, contents);
+            foreach (string invalidName in new[] { "../NVL_CMFs_WW43.2.pptx", "NVL_CMFs_WW43.2.pptx\"\r\nX-Injected: true", "NVL_CMFs_WW43.8.pptx" }) {
+                bool nameRejected = false;
+                try { CmfPptxDownloadHandler.RegisterDownload(owner, path, directory, invalidName); }
+                catch (ArgumentException) { nameRejected = true; }
+                Check(nameRejected && File.Exists(path), "An unsafe download filename was accepted or consumed the report.");
+            }
 
             File.WriteAllBytes(path, contents);
             string current = Path.Combine(directory, "CMF_Pulse_current.pptx");
@@ -749,16 +773,29 @@ public static class DebugSummaryServiceTests
         byte[] sourceBytes = File.ReadAllBytes(templatePath);
         string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-cover-test-" + Guid.NewGuid().ToString("N"));
         try {
-            foreach (string platform in new[] { "NVL-H", "NVL-H vs NVL-S" }) {
+            var coverBuilder = typeof(CmfGlobalAssistantService).GetMethod("BuildPptxCoverPlatformLabel", BindingFlags.NonPublic | BindingFlags.Static);
+            var fileNameBuilder = typeof(CmfGlobalAssistantService).GetMethod("BuildPptxDownloadFileName", BindingFlags.NonPublic | BindingFlags.Static);
+            foreach (var selection in new[] {
+                new { Platforms = new[] { "NVL-H" }, Cover = "NVL" },
+                new { Platforms = new[] { "NVL-H", "NVL-Hx" }, Cover = "NVL" },
+                new { Platforms = new[] { "NVL-H", "PTL", "ARL-H" }, Cover = "NVL, PTL, ARL" },
+                new { Platforms = new[] { "ARL-S", "NVL-Hx", "ARL-H", "nvl-H", "PTL" }, Cover = "ARL, NVL, PTL" }
+            }) {
+                string platform = string.Join(" vs ", selection.Platforms);
+                string coverPlatform = (string)coverBuilder.Invoke(null, new object[] { selection.Platforms });
+                Check(coverPlatform == selection.Cover, "Cover families must be deduplicated in selected-platform order.");
                 foreach (var sample in new[] {
                     new { Date = new DateTime(2026, 12, 2), Workweek = "WW49.3" },
+                    new { Date = new DateTime(2026, 10, 20), Workweek = "WW43.2" },
                     new { Date = new DateTime(2026, 1, 1), Workweek = "WW01.4" },
                     new { Date = new DateTime(2026, 1, 4), Workweek = "WW01.7" },
                     new { Date = new DateTime(2026, 1, 5), Workweek = "WW02.1" }
                 }) {
+                    string downloadFileName = (string)fileNameBuilder.Invoke(null, new object[] { selection.Platforms, sample.Date });
+                    Check(downloadFileName == selection.Cover.Replace(", ", "_") + "_CMFs_" + sample.Workweek + ".pptx", "Download filename must contain only deduplicated families and the cover workweek.");
                     var spec = new CmfExecutiveDeckSpec {
                         Title = "Legacy report title", Subtitle = "Legacy report subtitle", ScopeSummary = platform,
-                        CoverPlatform = platform, GeneratedAt = sample.Date, SelectedContent = new List<string> { "kpis" }
+                        CoverPlatform = coverPlatform, GeneratedAt = sample.Date, SelectedContent = new List<string> { "kpis" }
                     };
                     string path = CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "cover", templatePath);
                     using (PresentationDocument template = PresentationDocument.Open(templatePath, false))
@@ -767,7 +804,8 @@ public static class DebugSummaryServiceTests
                         SlidePart cover = (SlidePart)deck.PresentationPart.GetPartById(deck.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>().First().RelationshipId);
                         P.Shape title = cover.Slide.Descendants<P.Shape>().Single(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "CmfPulseTitle");
                         List<A.Paragraph> lines = title.TextBody.Elements<A.Paragraph>().Where(paragraph => !string.IsNullOrWhiteSpace(paragraph.InnerText)).ToList();
-                        Check(lines.Count == 2 && lines[0].InnerText == platform + " CMFs" && lines[1].InnerText == sample.Workweek, "Cover must show the exact platform and WWweek.workday on separate lines.");
+                        Check(lines.Count == 2 && lines[0].InnerText == selection.Cover + " CMFs" && lines[1].InnerText == sample.Workweek, "Cover must show only the selected families and WWweek.workday on separate lines.");
+                        Check(spec.ScopeSummary == platform, "Family-only cover labels changed the detailed platform scope.");
                         Check(lines.All(paragraph => paragraph.ParagraphProperties.Alignment.Value == A.TextAlignmentTypeValues.Center), "Both cover title lines must be centered.");
                         Check(lines[0].Descendants<A.RunProperties>().All(properties => properties.FontSize.Value == 7200), "Platform cover heading must use the increased 72-point font.");
                         P.Shape name = cover.Slide.Descendants<P.Shape>().Single(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "CmfPulseSubtitle");

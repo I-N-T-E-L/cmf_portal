@@ -1760,11 +1760,11 @@ LEFT JOIN (" + componentSource + @") AS c
                     }
                     else if (string.Equals(response.MetricKey, "implemented", StringComparison.OrdinalIgnoreCase))
                     {
-                        whereBuilder.Append(" AND LOWER(LTRIM(RTRIM(ISNULL(src.status, '')))) IN ('implemented', 'future')");
+                        whereBuilder.Append(" AND LOWER(LTRIM(RTRIM(ISNULL(src.status, '')))) IN ('implemented', 'verified', 'future')");
                     }
                     else if (string.Equals(response.MetricKey, "open", StringComparison.OrdinalIgnoreCase))
                     {
-                        whereBuilder.Append(" AND LOWER(LTRIM(RTRIM(ISNULL(src.status, '')))) NOT IN ('complete', 'rejected', 'implemented', 'future')");
+                        whereBuilder.Append(" AND LOWER(LTRIM(RTRIM(ISNULL(src.status, '')))) = 'open'");
                     }
 
                     wherePredicate = whereBuilder.ToString();
@@ -3745,14 +3745,13 @@ ORDER BY group_name, CAST(src.cp_id AS VARCHAR(64))";
     private static string BuildTrendWeekEndStatusPredicate(string alias, string cutoffSql, bool implemented, string weekOffsetSql)
     {
         string prefix = alias + ".";
-        string openStatusPredicate = prefix + "status NOT IN ('complete', 'rejected', 'implemented', 'future')";
-        string currentStatusPredicate = implemented ? prefix + "status IN ('implemented', 'future')" : openStatusPredicate;
-        string historicalDateColumn = implemented ? "date_cmf_ask" : "date_cmf_decided";
-        string historicalPredicate = "TRY_CAST(" + prefix + historicalDateColumn + " AS DATE) < (" + cutoffSql + ")"
+        string openStatusPredicate = prefix + "status = 'open'";
+        string currentStatusPredicate = implemented ? prefix + "status IN ('implemented', 'verified', 'future')" : openStatusPredicate;
+        string historicalPredicate = "TRY_CAST(" + prefix + "date_cmf_decided AS DATE) < (" + cutoffSql + ")"
             + " AND (TRY_CAST(" + prefix + "closed_date AS DATE) IS NULL OR TRY_CAST(" + prefix + "closed_date AS DATE) >= (" + cutoffSql + "))"
             + (implemented
-                ? " AND " + prefix + "status IN ('implemented', 'future', 'complete', 'rejected') AND TRY_CAST(" + prefix + "implemented_date AS DATE) < (" + cutoffSql + ")"
-                : " AND (" + openStatusPredicate + " OR (" + prefix + "status IN ('implemented', 'future', 'complete', 'rejected') AND (TRY_CAST(" + prefix + "implemented_date AS DATE) IS NULL OR TRY_CAST(" + prefix + "implemented_date AS DATE) >= (" + cutoffSql + "))))");
+                ? " AND " + prefix + "status IN ('implemented', 'verified', 'future', 'complete', 'rejected') AND TRY_CAST(" + prefix + "implemented_date AS DATE) < (" + cutoffSql + ")"
+                : " AND (" + openStatusPredicate + " OR (" + prefix + "status IN ('implemented', 'verified', 'future', 'complete', 'rejected') AND (TRY_CAST(" + prefix + "implemented_date AS DATE) IS NULL OR TRY_CAST(" + prefix + "implemented_date AS DATE) >= (" + cutoffSql + "))))");
         return "((" + weekOffsetSql + " = 0 AND " + currentStatusPredicate + ") OR (" + weekOffsetSql + " > 0 AND " + historicalPredicate + "))";
     }
 
@@ -4769,11 +4768,11 @@ GROUP BY
             Dictionary<string, int> implementedConstituents = GetConstituentCountsByIngredient(
                 con,
                 componentSourceSql,
-                "status IN ('implemented','future')");
+                "status IN ('implemented','verified','future')");
             Dictionary<string, int> openConstituents = GetConstituentCountsByIngredient(
                 con,
                 componentSourceSql,
-                "status NOT IN ('complete','rejected','implemented','future')");
+                "status = 'open'");
 
             using (SqlCommand summaryCommand = CmfPlatformCatalog.CreateReadCommand(@"
 WITH base AS (
@@ -4793,10 +4792,10 @@ SELECT
     SUM(CASE WHEN cmf_request = 'cmf_duplicate' THEN 1 ELSE 0 END) AS Duplicates,
     SUM(CASE WHEN cmf_request IN ('cmf_ok','cmf_duplicate') AND status IN ('complete','rejected') THEN 1 ELSE 0 END) AS ClosedCount,
     SUM(CASE WHEN cmf_request = 'cmf_duplicate' AND status IN ('complete','rejected') THEN 1 ELSE 0 END) AS ClosedDup,
-    SUM(CASE WHEN cmf_request IN ('cmf_ok','cmf_duplicate') AND status IN ('implemented','future') THEN 1 ELSE 0 END) AS ImplementedCount,
-    SUM(CASE WHEN cmf_request = 'cmf_duplicate' AND status IN ('implemented','future') THEN 1 ELSE 0 END) AS ImplementedDup,
-    SUM(CASE WHEN cmf_request IN ('cmf_ok','cmf_duplicate') AND status NOT IN ('complete','rejected','implemented','future') THEN 1 ELSE 0 END) AS PendingCount,
-    SUM(CASE WHEN cmf_request = 'cmf_duplicate' AND status NOT IN ('complete','rejected','implemented','future') THEN 1 ELSE 0 END) AS PendingDup,
+    SUM(CASE WHEN cmf_request IN ('cmf_ok','cmf_duplicate') AND status IN ('implemented','verified','future') THEN 1 ELSE 0 END) AS ImplementedCount,
+    SUM(CASE WHEN cmf_request = 'cmf_duplicate' AND status IN ('implemented','verified','future') THEN 1 ELSE 0 END) AS ImplementedDup,
+    SUM(CASE WHEN cmf_request IN ('cmf_ok','cmf_duplicate') AND status = 'open' THEN 1 ELSE 0 END) AS PendingCount,
+    SUM(CASE WHEN cmf_request = 'cmf_duplicate' AND status = 'open' THEN 1 ELSE 0 END) AS PendingDup,
     ISNULL(AVG(CAST(DATEDIFF(DAY, ISNULL(ask_date, decided_date), decided_date) AS FLOAT)), 0) AS DispositionTpt,
     ISNULL(AVG(CAST(CASE WHEN implemented_date < decided_date THEN 0 ELSE DATEDIFF(DAY, ISNULL(decided_date, implemented_date), implemented_date) END AS FLOAT)), 0) AS ResolutionTpt,
     ISNULL(AVG(CASE WHEN cmf_request IN ('cmf_ok','cmf_duplicate') THEN CAST(days_active_int AS FLOAT) ELSE NULL END), 0) AS OverallTpt,
@@ -11089,6 +11088,22 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
                 Success = false,
                 Message = "Ask CMF Pulse request failed: " + ex.Message
             };
+        }
+    }
+
+    [WebMethod(EnableSession = true)]
+    public static CmfGlobalAssistantResponse GeneratePulsePowerPoint(List<string> selectedPlatforms, List<string> contentSections)
+    {
+        if (selectedPlatforms == null || selectedPlatforms.Count == 0 || contentSections == null || contentSections.Count == 0)
+            return new CmfGlobalAssistantResponse { Success = false, Message = "Select at least one platform and PowerPoint content section." };
+        try
+        {
+            return CmfGlobalAssistantService.ProcessQuery("Create a PowerPoint presentation for selected platforms", null, "Dashboard",
+                null, null, null, contentSections, BuildPulsePortalTableSections, selectedPlatforms);
+        }
+        catch (Exception ex)
+        {
+            return new CmfGlobalAssistantResponse { Success = false, Message = "PowerPoint generation failed: " + ex.Message };
         }
     }
 

@@ -36,6 +36,8 @@ FROM (VALUES
         Check(closed.Success, "Weekly Closed query could not be located.");
         string query = closed.Groups["query"].Value.Replace("\" + weeklyFlowSourceSql + @\"", fixture)
             .Replace("\" + weeklyFlowPredicate + @\"", "src.cmf_request = 'cmf_ok' AND src.sysdebug LIKE '%customer_must_fix%'")
+            .Replace("\" + weeklyUniquePredicate + @\"", "src.cmf_request = 'cmf_ok'")
+            .Replace("\" + weeklyDuplicatePredicate + @\"", "src.cmf_request = 'cmf_duplicate'")
             .Replace("\" + CmfSummaryTrendService.BuildWeeklyClosedPredicate(\"src\", \"w.week_offset\") + @\"",
                 CmfSummaryTrendService.BuildWeeklyClosedPredicate("src", "w.week_offset"));
         using (var command = new SqlCommand("WITH weeks AS (SELECT 0 AS week_offset UNION ALL SELECT 1), resolved_issues AS (" + query
@@ -119,6 +121,8 @@ CROSS APPLY (SELECT DATEADD(DAY, -21 - DATEDIFF(DAY, CONVERT(date, '19000107', 1
         Check(open.Success, "Weekly Open query could not be located.");
         string query = open.Groups["query"].Value.Replace("\" + weeklyFlowSourceSql + @\"", fixture)
             .Replace("\" + weeklyFlowPredicate + @\"", "src.cmf_request = 'cmf_ok' AND src.sysdebug LIKE '%customer_must_fix%'")
+            .Replace("\" + weeklyUniquePredicate + @\"", "src.cmf_request = 'cmf_ok'")
+            .Replace("\" + weeklyDuplicatePredicate + @\"", "src.cmf_request = 'cmf_duplicate'")
             .Replace("\" + CmfSummaryTrendService.BuildWeeklyOpenPredicate(\"src\", \"w.week_offset\") + @\"",
                 CmfSummaryTrendService.BuildWeeklyOpenPredicate("src", "w.week_offset"));
         using (var command = new SqlCommand("WITH weeks AS (SELECT 0 AS week_offset UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3), new_issues AS ("
@@ -158,7 +162,7 @@ FROM (VALUES ('open',NULL,NULL),('implemented',0,NULL),('complete',NULL,0)) AS d
     }
 
     public static void CheckWeekEndOpenAcceptanceSql(SqlConnection connection, string historicalOpenPredicate,
-        string historicalImplementedPredicate, string currentOpenPredicate)
+        string historicalImplementedPredicate, string currentOpenPredicate, string currentImplementedPredicate = null)
     {
         string fixture = @"(SELECT * FROM (VALUES
     ('accepted-before','open','cmf_ok','2026-11-01','2026-11-20',NULL,NULL),
@@ -170,25 +174,47 @@ FROM (VALUES ('open',NULL,NULL),('implemented',0,NULL),('complete',NULL,0)) AS d
     ('missing-request','open','cmf_ok',NULL,'2026-11-20',NULL,NULL),
     ('implemented-later','implemented','cmf_ok','2026-11-01','2026-11-20','2026-11-24',NULL),
     ('implemented-before','implemented','cmf_ok','2026-11-01','2026-11-10','2026-11-20',NULL),
+    ('verified-before','verified','cmf_ok','2026-11-01','2026-11-10','2026-11-20',NULL),
+    ('verified-later','verified','cmf_ok','2026-11-01','2026-11-20','2026-11-24',NULL),
+    ('verified-missing-date','verified','cmf_ok','2026-11-01',NULL,NULL,NULL),
+    ('future-before','future','cmf_ok','2026-11-01','2026-11-10','2026-11-20',NULL),
+    ('implemented-unaccepted','implemented','cmf_ok','2026-11-01','2026-11-24','2026-11-20',NULL),
+    ('unknown-status','deferred','cmf_ok','2026-11-01','2026-11-20',NULL,NULL),
     ('closed-before','complete','cmf_ok','2026-11-01','2026-11-10',NULL,'2026-11-21'),
     ('closed-later','complete','cmf_ok','2026-11-01','2026-11-20',NULL,'2026-11-24'),
-    ('duplicate','open','cmf_duplicate','2026-11-01','2026-11-20',NULL,NULL)
+    ('duplicate','open','cmf_duplicate','2026-11-01','2026-11-20',NULL,NULL),
+    ('duplicate-verified','verified','cmf_duplicate','2026-11-01','2026-11-10','2026-11-20',NULL)
 ) AS dates(fixture_id,status,cmf_request,date_cmf_ask,date_cmf_decided,implemented_date,closed_date)) AS src";
         var ids = new System.Collections.Generic.List<string>();
         using (var command = new SqlCommand("SELECT fixture_id FROM " + fixture
             + " WHERE src.cmf_request = 'cmf_ok' AND " + historicalOpenPredicate + " ORDER BY fixture_id", connection))
         using (var reader = command.ExecuteReader()) while (reader.Read()) ids.Add(reader.GetString(0));
-        Check(string.Join(",", ids.ToArray()) == "accepted-before,closed-later,implemented-later,missing-request",
+        Check(string.Join(",", ids.ToArray()) == "accepted-before,closed-later,implemented-later,missing-request,verified-later",
             "Historical Open must begin at acceptance, exclude unusable/later acceptance dates and retain lifecycle rollback.");
+        ids.Clear();
         using (var command = new SqlCommand("SELECT fixture_id FROM " + fixture
-            + " WHERE src.cmf_request = 'cmf_ok' AND " + historicalImplementedPredicate, connection))
+            + " WHERE src.cmf_request = 'cmf_ok' AND " + historicalImplementedPredicate + " ORDER BY fixture_id", connection))
         using (var reader = command.ExecuteReader())
-            Check(reader.Read() && reader.GetString(0) == "implemented-before" && !reader.Read(),
-                "Historical Implemented timing changed with the Open acceptance-date update.");
+            while (reader.Read()) ids.Add(reader.GetString(0));
+        Check(string.Join(",", ids.ToArray()) == "future-before,implemented-before,verified-before",
+            "Historical Implemented must include verified/future records only after acceptance and implementation.");
         using (var command = new SqlCommand("SELECT COUNT(*) FROM " + fixture
             + " WHERE src.cmf_request = 'cmf_ok' AND " + currentOpenPredicate, connection))
             Check(Convert.ToInt32(command.ExecuteScalar()) == 7, "The current Open status balance must remain unchanged.");
-        Console.WriteLine("Week-end Open SQL fixtures passed (acceptance cutoff, delayed acceptance, missing dates, lifecycle rollback and unchanged current/Implemented balances).");
+        if (currentImplementedPredicate != null)
+        {
+            using (var command = new SqlCommand("SELECT COUNT(*) FROM " + fixture
+                + " WHERE src.cmf_request = 'cmf_ok' AND " + currentImplementedPredicate, connection))
+                Check(Convert.ToInt32(command.ExecuteScalar()) == 7,
+                    "Current Implemented must match the summary status bucket even when dates are missing or inconsistent.");
+            using (var command = new SqlCommand("SELECT COUNT(CASE WHEN " + currentOpenPredicate
+                + " THEN 1 END), COUNT(CASE WHEN " + currentImplementedPredicate + " THEN 1 END) FROM " + fixture
+                + " WHERE src.cmf_request IN ('cmf_ok','cmf_duplicate')", connection))
+            using (var reader = command.ExecuteReader())
+                Check(reader.Read() && reader.GetInt32(0) == 8 && reader.GetInt32(1) == 8,
+                    "Including duplicates must add only their matching Open/Implemented status buckets.");
+        }
+        Console.WriteLine("Week-end backlog SQL fixtures passed (summary status buckets, acceptance cutoffs, verified/future rollback, missing dates and duplicate toggles).");
     }
 
     public static void CheckPendingIdstMappingSql(SqlConnection connection, string portalSource)
@@ -323,18 +349,22 @@ UNION ALL SELECT 'A','stay','open',NULL";
     ('cmf_duplicate','future','customer_must_fix','2026-10-01','2026-10-02','2026-10-29'),
     ('cmf_duplicate','future','customer_must_fix','2026-10-01','2026-10-02',NULL),
     ('cmf_ok','open','customer_must_fix','2026-10-01','2026-10-02',NULL),
-    ('cmf_ok','implemented','customer_must_fix','2026-10-01','2026-10-02','2026-10-27')
+    ('cmf_ok','implemented','customer_must_fix','2026-10-01','2026-10-02','2026-10-27'),
+    ('cmf_ok','verified','customer_must_fix','2026-10-01','2026-10-02','2026-10-28'),
+    ('cmf_duplicate','verified','customer_must_fix','2026-10-01','2026-10-02','2026-10-29'),
+    ('cmf_ok','verified','customer_must_fix','2026-10-01','2026-10-02',NULL),
+    ('cmf_ok','deferred','customer_must_fix','2026-10-01','2026-10-02',NULL)
 ) AS fixture(cmf_request,status,sysdebug,date_cmf_ask,date_cmf_decided,implemented_date)
 CROSS APPLY (SELECT CAST(NULL AS date) AS closed_date) AS dates) AS future_balances";
         var futureTrends = CmfSummaryTrendService.LoadBalanceEstimates(connection, futureSource, new DateTime(2026, 11, 4));
-        Check(futureTrends["Implemented"].RecentValue == 3m && futureTrends["Implemented"].PreviousValue == 2m,
-            "Future joins Implemented, including duplicate rows, and uses implementation dates for the earlier balance.");
-        Check(futureTrends["Open"].RecentValue == 1m && futureTrends["Open"].PreviousValue == 2m,
-            "Future leaves today's Open count but remains historically open before its implementation date.");
-        Check(futureTrends["Implemented"].Tooltip.Contains("1 records excluded from both trend counts"),
-            "Future without an implementation date is excluded symmetrically from reconstruction, not misclassified as Open.");
-        Check(futureTrends["Total CMFs"].RecentValue == 5m && futureTrends["Closed"].RecentValue == 0m,
-            "Reclassifying Future does not change Total or Closed.");
+        Check(futureTrends["Implemented"].RecentValue == 5m && futureTrends["Implemented"].PreviousValue == 3m,
+            "Future and Verified join Implemented, including duplicate rows, and use implementation dates for the earlier balance.");
+        Check(futureTrends["Open"].RecentValue == 1m && futureTrends["Open"].PreviousValue == 3m,
+            "Only open counts today; Future and Verified remain historically open before implementation, and unrelated statuses do not count as Open.");
+        Check(futureTrends["Implemented"].Tooltip.Contains("2 records excluded from both trend counts"),
+            "Future and Verified without implementation dates are excluded symmetrically from reconstruction, not misclassified as Open.");
+        Check(futureTrends["Total CMFs"].RecentValue == 9m && futureTrends["Closed"].RecentValue == 0m,
+            "Status bucketing does not remove accepted records from Total or change Closed.");
         string source = @"(SELECT * FROM (VALUES
     ('A','cmf_ok','open','customer_must_fix','2026-10-01','2026-10-02',NULL,NULL),
     ('A','cmf_ok','open','customer_must_fix','2026-10-01','2026-10-28T23:59:59',NULL,NULL),
@@ -361,13 +391,13 @@ CROSS APPLY (SELECT CAST(NULL AS date) AS closed_date) AS dates) AS future_balan
         var trends = CmfSummaryTrendService.LoadBalanceEstimates(connection, source, today);
         Check(trends["Total CMFs"].RecentValue == 16m && trends["Total CMFs"].PreviousValue == 14m, "Total excludes the same two invalid decisions from both trend counts while retaining duplicate rows.");
         Check(trends["Closed"].RecentValue == 4m && trends["Closed"].PreviousValue == 2m, "Closed excludes invalid historical lifecycles from today's trend as well, but retains newly accepted records with a known zero historical count.");
-        Check(trends["Implemented"].RecentValue == 2m && trends["Implemented"].PreviousValue == 2m, "Implemented compares the same eligible cohort, including now-closed CMFs in the earlier balance.");
-        Check(trends["Open"].RecentValue == 7m && trends["Open"].PreviousValue == 7m, "Open excludes invalid decisions from both sides instead of inventing backlog growth.");
+        Check(trends["Implemented"].RecentValue == 3m && trends["Implemented"].PreviousValue == 3m, "Implemented includes Verified and compares the same eligible cohort, including now-closed CMFs in the earlier balance.");
+        Check(trends["Open"].RecentValue == 6m && trends["Open"].PreviousValue == 6m, "Open excludes Verified and invalid decisions from both sides instead of inventing backlog growth.");
         Check(trends["Total CMFs"].Display == "2" && trends["Closed"].Display == "2"
             && trends["Implemented"].Display == "0" && trends["Open"].Display == "0", "Matching reconstruction exclusions removes artificial deltas.");
         string[] metrics = { "Total CMFs", "Closed", "Implemented", "Open" };
-        int[] headlines = { 18, 6, 3, 9 };
-        int[] previous = { 14, 2, 2, 7 };
+        int[] headlines = { 18, 6, 4, 8 };
+        int[] previous = { 14, 2, 3, 6 };
         for (int index = 0; index < metrics.Length; index++)
         {
             var displayed = trends[metrics[index]].WithCurrentCount(headlines[index]);
@@ -384,7 +414,7 @@ CROSS APPLY (SELECT CAST(NULL AS date) AS closed_date) AS dates) AS future_balan
         var platformB = CmfSummaryTrendService.LoadBalanceEstimates(connection,
             "(SELECT * FROM " + source + " WHERE platform = 'B') AS platform_source", today);
         Check(platformA["Total CMFs"].RecentValue == 15m && platformA["Total CMFs"].PreviousValue == 13m
-            && platformA["Open"].PreviousValue == 6m, "Platform A balance history is isolated.");
+            && platformA["Open"].PreviousValue == 5m, "Platform A balance history is isolated.");
         Check(platformB["Total CMFs"].RecentValue == 1m && platformB["Open"].PreviousValue == 1m
             && platformB["Open"].Display == "0", "Platform B retains a valid zero change.");
         var scoped = CmfSummaryTrendService.LoadBalanceEstimates(connection,
