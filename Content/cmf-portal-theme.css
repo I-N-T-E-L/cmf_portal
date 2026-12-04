@@ -627,7 +627,7 @@ body #portalLayoutShell > .gridview-container-wrapper {
 body .portal-workspace-top-scroll {
     position: fixed;
     top: 64px;
-    z-index: 99;
+    z-index: 89;
     height: 11px;
     margin: 0;
     overflow-x: scroll;

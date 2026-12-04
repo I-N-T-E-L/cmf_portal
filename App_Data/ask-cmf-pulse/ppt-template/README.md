@@ -31,7 +31,7 @@ Fixed presentation wording lives only inside the PPTX, in a presentation-related
 
 Inspect or edit this part with an Open XML-aware package editor. Locate it by namespace rather than assuming a `customXml/itemN.xml` filename. Preserve its relationship to the presentation. Values must be XML-escaped, or assigned through an XML API. There is no separate runtime wording file or C# copy of the default text.
 
-- `cover.title` is a composite format: argument 0 is platform, 1 is workweek number, and 2 is Monday-based weekday. A newline separates title lines. `cover.name` supplies the editable name placeholder.
+- `cover.title` is a composite format: argument 0 lists the selected families once in selected-platform order (for example, NVL, PTL, ARL), 1 is workweek number, and 2 is Monday-based weekday. Individual-platform labels are retained on content slides. A newline separates title lines. `cover.name` supplies the editable name placeholder.
 - `section.*`, `heading.*`, `callout.0.title` through `callout.2.title`, `series.*`, and `kpi.*.label` supply slide titles and labels.
 - `legend.issues.no_los`, `legend.issues.los`, and `legend.issues.implemented` supply the red, orange, and yellow issue title-page legend labels.
 - `headers.*` contains newline-separated table headings, in the same order as the corresponding data columns. Preserve the column count and order.

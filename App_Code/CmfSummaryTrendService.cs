@@ -190,7 +190,7 @@ WITH base AS (
         CASE WHEN decided_date IS NULL OR decided_date < ask_date THEN 1 ELSE 0 END AS invalid_decision,
         CASE WHEN status IS NULL
             OR (status IN ('complete','rejected') AND closed_date IS NULL)
-            OR (status IN ('implemented','future') AND implemented_date IS NULL)
+            OR (status IN ('implemented','verified','future') AND implemented_date IS NULL)
             OR (status NOT IN ('complete','rejected') AND closed_date IS NOT NULL)
             OR implemented_date < decided_date OR closed_date < decided_date
             OR closed_date < implemented_date
@@ -217,8 +217,8 @@ WITH base AS (
         var command = CmfPlatformCatalog.CreateReadCommand(BuildBalanceEvidenceSql(sourceSql, false) + @"
 SELECT COUNT(CASE WHEN invalid_decision = 0 THEN 1 END) AS current_total,
     COUNT(CASE WHEN comparable_status = 1 AND status IN ('complete','rejected') THEN 1 END) AS current_closed,
-    COUNT(CASE WHEN comparable_status = 1 AND status IN ('implemented','future') THEN 1 END) AS current_implemented,
-    COUNT(CASE WHEN comparable_status = 1 AND status NOT IN ('complete','rejected','implemented','future') THEN 1 END) AS current_open,
+    COUNT(CASE WHEN comparable_status = 1 AND status IN ('implemented','verified','future') THEN 1 END) AS current_implemented,
+    COUNT(CASE WHEN comparable_status = 1 AND status = 'open' THEN 1 END) AS current_open,
     COUNT(CASE WHEN invalid_decision = 0 AND decided_date < DATEADD(day,-6,@cmfBalanceToday)
         THEN 1 END) AS previous_total,
     COUNT(CASE WHEN comparable_status = 1
@@ -227,15 +227,15 @@ SELECT COUNT(CASE WHEN invalid_decision = 0 THEN 1 END) AS current_total,
         THEN 1 END) AS previous_closed,
     COUNT(CASE WHEN comparable_status = 1
         AND decided_date < DATEADD(day,-6,@cmfBalanceToday)
-        AND status IN ('implemented','future','complete','rejected')
+        AND status IN ('implemented','verified','future','complete','rejected')
         AND implemented_date < DATEADD(day,-6,@cmfBalanceToday)
         AND (closed_date IS NULL OR closed_date >= DATEADD(day,-6,@cmfBalanceToday))
         THEN 1 END) AS previous_implemented,
     COUNT(CASE WHEN comparable_status = 1
         AND decided_date < DATEADD(day,-6,@cmfBalanceToday)
         AND (closed_date IS NULL OR closed_date >= DATEADD(day,-6,@cmfBalanceToday))
-        AND (status NOT IN ('complete','rejected','implemented','future')
-            OR (status IN ('complete','rejected','implemented','future')
+        AND (status = 'open'
+            OR (status IN ('complete','rejected','implemented','verified','future')
                 AND (implemented_date IS NULL OR implemented_date >= DATEADD(day,-6,@cmfBalanceToday))))
         THEN 1 END) AS previous_open,
     COUNT(CASE WHEN invalid_decision = 1 THEN 1 END) AS excluded_decisions,

@@ -11955,11 +11955,12 @@ td:nth-child(odd), th:nth-child(odd) {
     .cmf-pulse-content-error { flex: 1 1 100%; color: #a32626; font-weight: 600; }
 
     .cmf-pulse-drawer-head {
+        position: relative;
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        padding: 12px 16px;
+        padding: 12px 100px 12px 16px;
         background: linear-gradient(135deg, #0a2540 0%, #0f5ea8 65%, #00a6b2 100%);
         color: #ffffff;
     }
@@ -11981,9 +11982,12 @@ td:nth-child(odd), th:nth-child(odd) {
     }
 
     .cmf-pulse-head-actions {
+        position: absolute;
+        top: 8px;
+        right: 8px;
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 4px;
     }
 
     .cmf-pulse-icon-btn {
@@ -11999,6 +12003,34 @@ td:nth-child(odd), th:nth-child(odd) {
 
     .cmf-pulse-icon-btn:hover {
         background: rgba(255, 255, 255, 0.24);
+    }
+
+    .cmf-pulse-head-actions .cmf-pulse-icon-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 36px;
+        width: 36px;
+        height: 32px;
+        padding: 0;
+        border-radius: 4px;
+        font-size: 13px;
+    }
+
+    .cmf-pulse-head-actions .cmf-pulse-close-btn {
+        background: #c62828;
+        border-color: #c62828;
+        color: #fff;
+    }
+
+    .cmf-pulse-head-actions .cmf-pulse-close-btn:hover {
+        background: #a61f1f;
+        border-color: #a61f1f;
+    }
+
+    .cmf-pulse-head-actions .cmf-pulse-icon-btn:focus-visible {
+        outline: 2px solid #fff;
+        outline-offset: 2px;
     }
 
     .cmf-pulse-chips {
@@ -12071,7 +12103,8 @@ td:nth-child(odd), th:nth-child(odd) {
     .cmf-pulse-template-upload-status.is-success { color: #176a61; }
     .cmf-pulse-template-upload-status.is-busy { color: #0f5ea8; }
 
-    .cmf-pulse-messages {
+    .cmf-pulse-messages,
+    .cmf-pulse-platform-area {
         flex: 1 1 auto;
         min-height: 0;
         overflow-y: auto;
@@ -12233,60 +12266,181 @@ td:nth-child(odd), th:nth-child(odd) {
         min-width: 0;
     }
 
-    .cmf-pulse-input-examples {
-        grid-area: 1 / 1;
-        z-index: 1;
+    .cmf-pulse-input-shell[data-feature="ppt"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .cmf-pulse-input-shell .cmf-pulse-input[hidden] {
         display: none;
-        flex-wrap: wrap;
-        align-content: flex-end;
-        align-items: center;
-        justify-content: flex-end;
-        gap: 6px;
-        padding: var(--cmf-pulse-input-padding-y) var(--cmf-pulse-input-padding-x);
+    }
+
+    .cmf-pulse-platform-selector {
+        --cmf-pulse-picker-blue: 15, 94, 168;
+        --cmf-pulse-picker-teal: 0, 166, 178;
+        --cmf-pulse-choice-rgb: 24, 153, 110;
+        --cmf-pulse-choice-ink: #165d46;
+        --cmf-pulse-choice-accent: #14845e;
+        --cmf-pulse-glass-rgb: 15, 94, 168;
+        --cmf-pulse-glass-fill: 0.3;
+        --cmf-pulse-glass-edge: 3px;
+        flex: 0 0 auto;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 7px;
         min-width: 0;
-        pointer-events: none;
-        visibility: hidden;
-    }
-
-    .cmf-pulse-input-example {
-        max-width: 100%;
-        padding: 2px 6px;
+        padding: 6px;
         border: 1px solid #cbd5e1;
-        border-radius: 999px;
-        background: #f8fafc;
-        color: #64748b;
-        font-size: 9px;
-        line-height: 1.45;
-        overflow-wrap: anywhere;
-        pointer-events: auto;
-        cursor: pointer;
+        border-radius: 8px;
+        background: transparent;
     }
 
-    button.cmf-pulse-input-example:hover:not(:disabled) {
-        background: #e6f1fa;
-        border-color: #94a3b8;
+    .cmf-pulse-platform-family {
+        --cmf-pulse-glass-rgb: 216, 148, 26;
+        --cmf-pulse-glass-fill: 0.38;
+        min-width: 0;
+        margin: 0;
+        padding: 5px;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        background: transparent;
+        transition: border-color 0.16s ease;
     }
 
-    button.cmf-pulse-input-example:focus-visible {
-        outline: 2px solid #1768b2;
-        outline-offset: 1px;
+    .cmf-pulse-platform-family:has(input:checked) {
+        border-color: rgba(var(--cmf-pulse-glass-rgb), 0.65);
     }
 
-    button.cmf-pulse-input-example:disabled {
-        cursor: default;
-        opacity: 0.6;
+    .cmf-pulse-platform-family:has(> .cmf-pulse-platform-check > input:indeterminate) {
+        border-color: rgba(148, 163, 177, 0.45);
     }
 
-    .cmf-pulse-input[data-feature="ppt"] {
-        padding-bottom: 46px;
+    .cmf-pulse-platform-selector,
+    .cmf-pulse-platform-family,
+    .cmf-pulse-platform-children .cmf-pulse-platform-check {
+        background: linear-gradient(110deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.12) 25%, transparent 48%),
+            linear-gradient(180deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.22) 44%, rgba(255, 255, 255, 0.04) 49%, rgba(var(--cmf-pulse-glass-rgb), 0.14) 51%, rgba(255, 255, 255, 0.12)),
+            linear-gradient(rgba(var(--cmf-pulse-glass-rgb), var(--cmf-pulse-glass-fill)), rgba(var(--cmf-pulse-glass-rgb), var(--cmf-pulse-glass-fill))),
+            rgba(255, 255, 255, 0.9);
+        box-shadow: inset var(--cmf-pulse-glass-edge) 0 0 rgba(var(--cmf-pulse-glass-rgb), 0.75),
+            inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(var(--cmf-pulse-glass-rgb), 0.22),
+            inset 0 0 0 1px rgba(255, 255, 255, 0.55), 0 2px 4px rgba(10, 37, 64, 0.07);
+        backdrop-filter: blur(6px);
     }
 
-    .cmf-pulse-input[data-feature="ppt"] + .cmf-pulse-input-examples {
+    .cmf-pulse-platform-check {
         display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        min-height: 30px;
+        margin: 0;
+        padding: 5px 8px;
+        border: 1px solid rgba(var(--cmf-pulse-choice-rgb), 0.25);
+        border-radius: 7px;
+        background: transparent;
+        box-shadow: none;
+        backdrop-filter: none;
+        color: var(--cmf-pulse-choice-ink);
+        font-size: 11px;
+        line-height: 1.4;
+        cursor: pointer;
+        overflow-wrap: anywhere;
+        transition: border-color 0.16s ease, box-shadow 0.16s ease;
     }
 
-    .cmf-pulse-input[data-feature="ppt"]:placeholder-shown + .cmf-pulse-input-examples {
-        visibility: visible;
+    .cmf-pulse-platform-selector > .cmf-pulse-platform-check {
+        --cmf-pulse-choice-rgb: 15, 94, 168;
+        --cmf-pulse-choice-ink: #174f82;
+        --cmf-pulse-choice-accent: #1768b2;
+        min-height: 28px;
+        padding: 4px 8px;
+        border: 0;
+        border-radius: 0;
+        font-weight: 700;
+    }
+
+    .cmf-pulse-platform-check input {
+        flex: 0 0 auto;
+        width: 12px;
+        height: 12px;
+        margin: 0;
+        accent-color: var(--cmf-pulse-choice-accent);
+    }
+
+    .cmf-pulse-platform-check input:indeterminate {
+        appearance: none;
+        border: 1px solid #aeb8c2;
+        border-radius: 2px;
+        background: rgba(255, 255, 255, 0.3);
+    }
+
+    .cmf-pulse-platform-children .cmf-pulse-platform-check:hover:not(:has(input:disabled)) {
+        border-color: rgba(var(--cmf-pulse-choice-rgb), 0.7);
+        box-shadow: inset var(--cmf-pulse-glass-edge) 0 0 rgba(var(--cmf-pulse-glass-rgb), 0.85),
+            inset 0 1px 0 #ffffff, inset 0 -1px 0 rgba(var(--cmf-pulse-glass-rgb), 0.3),
+            inset 0 0 0 1px rgba(255, 255, 255, 0.75), 0 2px 6px rgba(var(--cmf-pulse-choice-rgb), 0.22);
+    }
+
+    .cmf-pulse-platform-check:has(input:focus-visible) {
+        outline: 2px solid var(--cmf-pulse-choice-accent);
+        outline-offset: 2px;
+    }
+
+    .cmf-pulse-platform-family > .cmf-pulse-platform-check {
+        --cmf-pulse-choice-rgb: 216, 148, 26;
+        --cmf-pulse-choice-ink: #704507;
+        --cmf-pulse-choice-accent: #b87913;
+        border: 0;
+        border-radius: 0;
+        font-weight: 700;
+    }
+
+    .cmf-pulse-platform-family:has(> .cmf-pulse-platform-check:only-child) {
+        padding: 0;
+    }
+
+    .cmf-pulse-platform-family > .cmf-pulse-platform-check:only-child {
+        border: 0;
+        min-height: 32px;
+    }
+
+    .cmf-pulse-platform-children {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+        gap: 5px;
+        padding: 6px 0 0;
+    }
+
+    .cmf-pulse-platform-children .cmf-pulse-platform-check {
+        --cmf-pulse-glass-rgb: var(--cmf-pulse-choice-rgb);
+        --cmf-pulse-glass-fill: 0.32;
+        --cmf-pulse-glass-edge: 0px;
+        min-height: 32px;
+    }
+
+    .cmf-pulse-platform-selector:has(> .cmf-pulse-platform-check > input:checked),
+    .cmf-pulse-platform-family:has(> .cmf-pulse-platform-check > input:checked),
+    .cmf-pulse-platform-children .cmf-pulse-platform-check:has(input:checked) {
+        --cmf-pulse-glass-fill: 0.48;
+    }
+
+    .cmf-pulse-platform-check:has(input:checked) {
+        border-color: rgba(var(--cmf-pulse-choice-rgb), 0.75);
+        color: var(--cmf-pulse-choice-ink);
+    }
+
+    .cmf-pulse-platform-selector .cmf-pulse-platform-check:has(input:indeterminate) {
+        border-color: rgba(148, 163, 177, 0.5);
+        background: transparent;
+        box-shadow: none;
+        backdrop-filter: none;
+        color: #738090;
+        opacity: 0.65;
+    }
+
+    .cmf-pulse-platform-check:has(input:disabled) {
+        cursor: default;
+        opacity: 0.65;
     }
 
     .cmf-pulse-submit-btn {
@@ -12304,16 +12458,19 @@ td:nth-child(odd), th:nth-child(odd) {
     }
 
     .cmf-pulse-submit-btn[data-feature="ppt"] {
-        grid-area: auto;
-        position: absolute;
-        right: 8px;
-        bottom: 8px;
-        min-width: 82px;
-        min-height: 30px;
+        grid-area: 1 / 1;
+        width: 100%;
+        min-height: 42px;
         margin: 0;
-        padding: 5px 10px;
+        padding: 10px 14px;
         border-radius: 6px;
-        z-index: 2;
+        background: #1768b2;
+    }
+
+    .cmf-pulse-submit-btn[data-feature="ppt"]:disabled {
+        background: #e5e7eb;
+        color: #667085;
+        opacity: 1;
     }
 
     .cmf-pulse-submit-btn[hidden] {
@@ -12328,6 +12485,83 @@ td:nth-child(odd), th:nth-child(odd) {
     .cmf-pulse-submit-btn:disabled {
         cursor: default;
         opacity: 0.6;
+    }
+
+    .cmf-pulse-ppt-download {
+        grid-area: 1 / 1;
+        min-width: 0;
+        width: 100%;
+    }
+
+    .cmf-pulse-ppt-download[hidden],
+    .cmf-pulse-ppt-status[hidden] {
+        display: none;
+    }
+
+    .cmf-pulse-ppt-download .cmf-pulse-pptx-card {
+        width: 100%;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: none;
+        box-shadow: none;
+        gap: 6px;
+    }
+
+    .cmf-pulse-ppt-download-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 42px;
+        gap: 8px;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .cmf-pulse-ppt-download .cmf-pulse-pptx-dl,
+    .cmf-pulse-ppt-download-close {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-width: 0;
+        min-height: 42px;
+        padding: 10px 14px;
+        border: 0;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 800;
+        cursor: pointer;
+    }
+
+    .cmf-pulse-ppt-download .cmf-pulse-pptx-dl {
+        background: #1768b2;
+        color: #fff;
+        text-decoration: none;
+    }
+
+    .cmf-pulse-ppt-download-close {
+        width: 42px;
+        padding: 0;
+        background: #c62828;
+        color: #fff;
+    }
+
+    .cmf-pulse-ppt-download .cmf-pulse-pptx-dl:focus-visible,
+    .cmf-pulse-ppt-download-close:focus-visible {
+        outline: 2px solid #1768b2;
+        outline-offset: 2px;
+    }
+
+    .cmf-pulse-ppt-status {
+        flex: 0 0 auto;
+        margin: 0 12px 8px;
+        font-size: 12px;
+        color: #526980;
+        overflow-wrap: anywhere;
+    }
+
+    .cmf-pulse-ppt-status.is-warning {
+        color: #8a4821;
     }
 
     .cmf-assistant-rec-tag {
@@ -20533,9 +20767,9 @@ td:nth-child(odd), th:nth-child(odd) {
                 lines.push('Calculated as count where status is complete or rejected.');
             } else if (label === 'implemented') {
                 lines.push('CMFs that are implemented in the current summary scope.');
-                lines.push('Calculated as count where status is implemented or future.');
+                lines.push('Calculated as count where status is implemented, verified, or future.');
             } else if (label === 'open') {
-                lines.push('CMFs that are not complete, rejected, implemented, or future.');
+                lines.push('CMFs whose status is open.');
                 lines.push('Calculated directly from cmf_ok + cmf_duplicate rows in the summary scope.');
             } else if (label === 'pending') {
                 lines.push('CMFs still unresolved in the pending pipeline.');
@@ -26524,57 +26758,107 @@ td:nth-child(odd), th:nth-child(odd) {
             return states[feature];
         }
 
-        function getCmfPulsePptExamples() {
-            var buttons = Array.prototype.filter.call(document.querySelectorAll('.platform-chip[data-platform]'), function (button) {
-                return !button.hidden && !button.disabled && button.getClientRects().length > 0;
+        function getCmfPulsePptPlatforms() {
+            var platforms = [];
+            Array.prototype.forEach.call(document.querySelectorAll('.platform-chip[data-platform]'), function (button) {
+                var table = button.getAttribute('data-platform') || '';
+                var name = button.querySelector('.platform-chip-label');
+                if (button.disabled || !name || !table || /_OVERALL_ALL_COMPONENTS_TABLE$/i.test(table)
+                    || platforms.some(function (item) { return item.table.toLowerCase() === table.toLowerCase(); })) return;
+                var label = name.textContent.trim();
+                if (label) platforms.push({ table: table, label: label, family: label.split('-')[0] });
             });
-            var portal = window.CMF_PORTAL || {};
-            var activeView = document.getElementById('<%= lblActiveViewTitle.ClientID %>');
-            var currentPlatform = activeView && activeView.textContent && !/dashboard/i.test(activeView.textContent) && typeof getIssuePendingPlatformValue === 'function'
-                ? getIssuePendingPlatformValue() : portal.currentDashboardPlatform;
-            var current = buttons.filter(function (button) { return button.getAttribute('data-platform') === currentPlatform; })[0];
-            function label(button) {
-                var name = button && button.querySelector('.platform-chip-label');
-                return name ? name.textContent.trim() : '';
+            return platforms;
+        }
+
+        function getCmfPulseSelectedPlatforms() {
+            var selected = getCmfPulseFeatureState('ppt').selectedPlatforms || [];
+            return getCmfPulsePptPlatforms().filter(function (platform) { return selected.indexOf(platform.table) !== -1; });
+        }
+
+        function syncCmfPulsePlatformSelection() {
+            var root = document.getElementById('cmfPulsePlatformSelector');
+            if (!root) return;
+            var state = getCmfPulseFeatureState('ppt');
+            var platforms = getCmfPulsePptPlatforms();
+            state.selectedPlatforms = getCmfPulseSelectedPlatforms().map(function (platform) { return platform.table; });
+            var signature = JSON.stringify(platforms);
+            if (root._platformSignature !== signature) {
+                root.replaceChildren();
+                root._platformSignature = signature;
+                function addChoice(parent, text, tables) {
+                    var label = document.createElement('label');
+                    label.className = 'cmf-pulse-platform-check';
+                    var checkbox = document.createElement('input');
+                    checkbox.type = 'checkbox';
+                    checkbox._platformTables = tables;
+                    checkbox.onchange = function () {
+                        if (state.busy) return;
+                        state.selectedPlatforms = state.selectedPlatforms.filter(function (table) { return tables.indexOf(table) === -1; });
+                        if (checkbox.checked) state.selectedPlatforms = state.selectedPlatforms.concat(tables);
+                        syncCmfPulsePlatformSelection();
+                        syncCmfPulseSubmitButton();
+                    };
+                    var caption = document.createElement('span');
+                    caption.textContent = text;
+                    label.appendChild(checkbox);
+                    label.appendChild(caption);
+                    parent.appendChild(label);
+                    return checkbox;
+                }
+                var allCheck = addChoice(root, 'Select all', platforms.map(function (platform) { return platform.table; }));
+                root.onclick = function (event) {
+                    if (!state.busy && event.target === root) allCheck.click();
+                };
+                var families = [];
+                platforms.forEach(function (platform) { if (families.indexOf(platform.family) === -1) families.push(platform.family); });
+                families.forEach(function (family) {
+                    var members = platforms.filter(function (platform) { return platform.family === family; });
+                    var group = document.createElement('div');
+                    group.className = 'cmf-pulse-platform-family';
+                    group.setAttribute('role', 'group');
+                    group.setAttribute('aria-label', family + ' platforms');
+                    var familyCheck = addChoice(group, family, members.map(function (platform) { return platform.table; }));
+                    var children = null;
+                    if (members.length > 1 || members[0].label !== family) {
+                        children = document.createElement('div');
+                        children.className = 'cmf-pulse-platform-children';
+                        members.forEach(function (platform) { addChoice(children, platform.label, [platform.table]); });
+                        group.appendChild(children);
+                    }
+                    group.onclick = function (event) {
+                        if (!state.busy && (event.target === group || event.target === children)) familyCheck.click();
+                    };
+                    root.appendChild(group);
+                });
             }
-            var platforms = buttons.filter(function (button) {
-                return button.getAttribute('data-platform') !== portal.overallPlatformTable && !/_OVERALL_ALL_COMPONENTS_TABLE$/i.test(button.getAttribute('data-platform') || '');
-            }).map(label).filter(Boolean);
-            var examples = [label(current), platforms[0], platforms.length > 1 ? platforms[0] + ' vs ' + platforms[1] : ''];
-            return examples.filter(function (value, index) { return value && examples.indexOf(value) === index; }).join('\n')
-                || 'Current platform';
+            Array.prototype.forEach.call(root.querySelectorAll('input[type="checkbox"]'), function (checkbox) {
+                var count = checkbox._platformTables.filter(function (table) { return state.selectedPlatforms.indexOf(table) !== -1; }).length;
+                checkbox.checked = count > 0 && count === checkbox._platformTables.length;
+                checkbox.indeterminate = count > 0 && count < checkbox._platformTables.length;
+                checkbox.disabled = state.busy || checkbox._platformTables.length === 0;
+            });
+            updateCmfPulseContentSelection();
         }
 
         function syncCmfPulseComposer() {
             var feature = window._cmfPulseFeature || 'general';
-            var state = getCmfPulseFeatureState(feature);
             var settings = {
                 general: { placeholder: 'Ask a CMF question...', label: 'General query' },
                 ppt: { placeholder: 'Type your message . . .', label: 'PowerPoint request' },
                 trend: { placeholder: 'Describe the platforms, components, or statuses to plot...', label: 'Trend graph request' }
             }[feature];
             var input = document.getElementById('cmfPulseInput');
+            var shell = document.getElementById('cmfPulseInputShell');
+            if (shell) shell.setAttribute('data-feature', feature);
             if (input) {
+                input.hidden = feature === 'ppt';
                 input.placeholder = settings.placeholder;
-                input.rows = feature === 'ppt' ? 3 : 2;
+                input.rows = 2;
                 input.setAttribute('data-feature', feature);
                 input.setAttribute('aria-label', settings.label);
-                var examples = document.getElementById('cmfPulseInputExamples');
-                if (examples) {
-                    examples.replaceChildren();
-                    if (feature === 'ppt') {
-                        getCmfPulsePptExamples().split('\n').forEach(function (value) {
-                            var pill = document.createElement('button');
-                            pill.type = 'button';
-                            pill.className = 'cmf-pulse-input-example';
-                            pill.textContent = value;
-                            pill.disabled = state.busy;
-                            pill.onclick = function () { return sendCmfPulseSuggestion(value); };
-                            examples.appendChild(pill);
-                        });
-                    }
-                }
             }
+            if (feature === 'ppt') syncCmfPulsePlatformSelection();
             syncCmfPulseSubmitButton();
             if (feature === 'ppt') updateCmfPulseContentSelection();
         }
@@ -26584,13 +26868,14 @@ td:nth-child(odd), th:nth-child(odd) {
             var state = getCmfPulseFeatureState(feature);
             var input = document.getElementById('cmfPulseInput');
             var button = document.getElementById('cmfPulseSubmitBtn');
-            var rejected = !!(feature === 'ppt' && state.requestError && input
-                && state.requestErrorPrompt === String(input.value || '').trim());
-            if (input) input.setAttribute('aria-invalid', rejected ? 'true' : 'false');
             if (!button) return;
+            var download = document.getElementById('cmfPulsePptDownload');
+            var hasDownload = feature === 'ppt' && (state.pptDownloads || []).length > 0;
+            if (download) download.hidden = !hasDownload;
             button.setAttribute('data-feature', feature);
-            button.hidden = feature === 'ppt' && (!input || !String(input.value || '').trim());
-            button.disabled = state.busy || rejected;
+            button.hidden = hasDownload;
+            button.disabled = state.busy || (feature === 'ppt'
+                && (!getCmfPulseSelectedPlatforms().length || !getCmfPulseSelectedContent().length));
             button.textContent = state.busy ? 'Working...' : { general: 'Send', ppt: 'Generate', trend: 'Generate Graph' }[feature];
         }
 
@@ -26600,8 +26885,93 @@ td:nth-child(odd), th:nth-child(odd) {
 
         function updateCmfPulseContentSelection() {
             var selected = getCmfPulseSelectedContent();
+            var state = getCmfPulseFeatureState('ppt');
+            var signature = JSON.stringify([
+                getCmfPulseSelectedPlatforms().map(function (platform) { return platform.table; }).sort(),
+                selected.slice().sort()
+            ]);
+            if (state.pptSelectionSignature !== signature) {
+                state.pptSelectionSignature = signature;
+                state.pptSelectionRevision = (state.pptSelectionRevision || 0) + 1;
+                resetCmfPulsePptDownload(false);
+            }
             var error = document.getElementById('cmfPulseContentError');
             if (error && selected.length) { error.hidden = true; error.textContent = ''; }
+            syncCmfPulseSubmitButton();
+        }
+
+        function resetCmfPulsePptDownload(focusGenerate) {
+            var state = getCmfPulseFeatureState('ppt');
+            (state.pptDownloads || []).forEach(function (download) {
+                if (download.card._cmfPulseDisposeDownload) download.card._cmfPulseDisposeDownload();
+                if (download.message.parentNode) download.message.parentNode.removeChild(download.message);
+            });
+            state.pptDownloads = [];
+            var result = document.getElementById('cmfPulsePptDownload');
+            if (result) result.replaceChildren();
+            var status = document.getElementById('cmfPulsePptStatus');
+            if (status) { status.hidden = true; status.textContent = ''; }
+            syncCmfPulseSubmitButton();
+            if (focusGenerate && window._cmfPulseFeature === 'ppt') {
+                var button = document.getElementById('cmfPulseSubmitBtn');
+                if (button) button.focus();
+            }
+        }
+
+        function renderCmfPulsePptResult(role, text, pptxUrl, pptxFileName, slideCount, isWarning) {
+            if (role === 'user') return null;
+            var status = document.getElementById('cmfPulsePptStatus');
+            if (status) {
+                status.hidden = !text;
+                status.textContent = text || '';
+                status.className = 'cmf-pulse-ppt-status' + (isWarning ? ' is-warning' : '');
+            }
+            if (!pptxUrl) return null;
+            var result = document.getElementById('cmfPulsePptDownload');
+            if (!result) return null;
+            updateCmfPulseContentSelection();
+            resetCmfPulsePptDownload(false);
+            var card = document.createElement('div');
+            card.className = 'cmf-pulse-pptx-card';
+            var metadata = document.createElement('div');
+            metadata.className = 'cmf-pulse-pptx-meta';
+            var count = Number(slideCount);
+            var fileName = pptxFileName || 'CMF_Pulse_Executive_Deck.pptx';
+            metadata.textContent = fileName + (Number.isInteger(count) && count > 0 ? ' (' + count + ' Slides)' : '');
+            var row = document.createElement('div');
+            row.className = 'cmf-pulse-ppt-download-row';
+            var link = document.createElement('a');
+            link.className = 'cmf-pulse-pptx-dl';
+            link.href = pptxUrl;
+            link.setAttribute('download', fileName);
+            link.setAttribute('rel', 'noopener noreferrer');
+            var icon = document.createElement('i');
+            icon.className = 'fas fa-download';
+            icon.setAttribute('aria-hidden', 'true');
+            var label = document.createElement('span');
+            label.className = 'cmf-pulse-pptx-dl-label';
+            label.textContent = 'Download PPTX';
+            link.appendChild(icon);
+            link.appendChild(label);
+            var close = document.createElement('button');
+            close.type = 'button';
+            close.className = 'cmf-pulse-ppt-download-close';
+            close.title = 'Close download';
+            close.setAttribute('aria-label', 'Close download and return to Generate');
+            close.onclick = function () { resetCmfPulsePptDownload(true); };
+            var closeIcon = document.createElement('i');
+            closeIcon.className = 'fas fa-times';
+            closeIcon.setAttribute('aria-hidden', 'true');
+            close.appendChild(closeIcon);
+            row.appendChild(link);
+            row.appendChild(close);
+            card.appendChild(metadata);
+            card.appendChild(row);
+            result.appendChild(card);
+            getCmfPulseFeatureState('ppt').pptDownloads.push({ card: card, message: card });
+            syncCmfPulseSubmitButton();
+            prepareCmfPulsePptxDownload(card, pptxUrl);
+            return card;
         }
 
         function sendCmfPulseSuggestion(prompt, contentSections, draftOnly) {
@@ -26709,7 +27079,13 @@ td:nth-child(odd), th:nth-child(odd) {
             var btn = document.getElementById('cmfPulseWideBtn');
             if (!drawer) return;
             var isWide = drawer.classList.toggle('is-wide');
-            if (btn) btn.textContent = isWide ? 'Compact View' : 'Wide View';
+            if (btn) {
+                var icon = btn.querySelector('i');
+                if (icon) icon.className = isWide ? 'fas fa-compress-alt' : 'fas fa-expand-alt';
+                btn.title = isWide ? 'Restore compact view' : 'Maximize to wide view';
+                btn.setAttribute('aria-label', btn.title);
+                btn.setAttribute('aria-pressed', String(isWide));
+            }
         }
 
         function handleCmfPulseKeydown(evt) {
@@ -26722,26 +27098,34 @@ td:nth-child(odd), th:nth-child(odd) {
         function prepareCmfPulsePptxDownload(card, downloadUrl) {
             var link = card.querySelector('.cmf-pulse-pptx-dl');
             if (!link) return;
-            var readyLabel = link.textContent;
+            var label = link.querySelector('.cmf-pulse-pptx-dl-label') || link;
+            var readyLabel = label.textContent;
             var blobUrl = '';
             var pending = null;
             var disposed = false;
             var controller = new AbortController();
             var observer = new MutationObserver(function () {
-                if (card.isConnected) return;
+                if (!card.isConnected) disposeDownload();
+            });
+
+            function disposeDownload() {
+                if (disposed) return;
                 disposed = true;
                 observer.disconnect();
                 controller.abort();
                 if (blobUrl) URL.revokeObjectURL(blobUrl);
                 blobUrl = '';
-            });
+                link.removeAttribute('href');
+            }
+
+            card._cmfPulseDisposeDownload = disposeDownload;
             observer.observe(document.body, { childList: true, subtree: true });
 
             function loadDownload() {
                 if (disposed || blobUrl) return Promise.resolve();
                 if (pending) return pending;
                 link.setAttribute('aria-busy', 'true');
-                link.textContent = 'Preparing PPTX...';
+                label.textContent = 'Preparing PPTX...';
                 pending = fetch(downloadUrl, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal })
                     .then(function (response) {
                         if (!response.ok) throw new Error('Download unavailable');
@@ -26753,11 +27137,11 @@ td:nth-child(odd), th:nth-child(odd) {
                         link.href = blobUrl;
                         link.removeAttribute('target');
                         link.removeAttribute('title');
-                        link.textContent = readyLabel;
+                        label.textContent = readyLabel;
                     })
                     .catch(function (error) {
                         if (!disposed) {
-                            link.textContent = 'Retry Download PPTX';
+                            label.textContent = 'Retry Download PPTX';
                             link.title = 'Download unavailable. Generate the report again if retry fails.';
                         }
                         throw error;
@@ -26781,6 +27165,7 @@ td:nth-child(odd), th:nth-child(odd) {
 
         function appendCmfPulseMessage(role, text, chartPayload, pptxUrl, pptxFileName, promptContext, scopeLabel, feature, slideCount, isWarning) {
             feature = feature || window._cmfPulseFeature || 'general';
+            if (feature === 'ppt') return renderCmfPulsePptResult(role, text, pptxUrl, pptxFileName, slideCount, isWarning);
             var container = document.getElementById('cmfPulseMessages' + (feature === 'general' ? '' : '_' + feature));
             if (!container) return null;
 
@@ -27043,8 +27428,11 @@ td:nth-child(odd), th:nth-child(odd) {
             var input = document.getElementById('cmfPulseInput');
             var feature = window._cmfPulseFeature || 'general';
             var state = getCmfPulseFeatureState(feature);
-            if (state.busy) return Promise.resolve();
-            var promptText = typeof promptOverride === 'string' && promptOverride.trim()
+            if (state.busy || (feature === 'ppt' && (state.pptDownloads || []).length)) return Promise.resolve();
+            var selectedPlatforms = feature === 'ppt' ? getCmfPulseSelectedPlatforms() : null;
+            if (selectedPlatforms && !selectedPlatforms.length) return Promise.resolve();
+            var promptText = selectedPlatforms ? selectedPlatforms.map(function (platform) { return platform.label; }).join(', ')
+                : typeof promptOverride === 'string' && promptOverride.trim()
                 ? promptOverride.trim()
                 : (input ? String(input.value || '').trim() : '');
 
@@ -27058,23 +27446,12 @@ td:nth-child(odd), th:nth-child(odd) {
                 }
                 return Promise.resolve();
             }
-            if (!promptText) {
-                if (feature !== 'ppt') return Promise.resolve();
-                promptText = 'Generate a CMF report for the current platform using the selected content sections.';
-            }
-
-            if (feature === 'ppt' && state.requestError && state.requestErrorPrompt === promptText) {
-                syncCmfPulseSubmitButton();
-                if (input) input.focus();
-                return Promise.resolve();
-            }
-            var submittedDraft = input ? String(input.value || '') : '';
-            state.requestError = '';
-            state.requestErrorPrompt = '';
+            if (!promptText) return Promise.resolve();
             if (input) input.value = '';
             state.draft = '';
             state.busy = true;
             syncCmfPulseComposer();
+            var pptSelectionRevision = feature === 'ppt' ? state.pptSelectionRevision : null;
             appendCmfPulseMessage('user', promptText, null, '', '', '', '', feature);
 
             var loadingNode = appendCmfPulseMessage('assistant', feature === 'ppt' ? 'Generating your PowerPoint report...' : 'Analyzing live HSDES & CMF database metrics...', null, '', '', '', '', feature);
@@ -27086,10 +27463,13 @@ td:nth-child(odd), th:nth-child(odd) {
             var requestPrompt = feature === 'ppt' ? 'Create a PowerPoint presentation for this request: ' + promptText
                 : feature === 'trend' ? 'Create a trend graph for this request: ' + promptText : promptText;
 
-            return fetch('CMF_Web_portal.aspx/AskGlobalPortalAssistant', {
+            return fetch(feature === 'ppt' ? 'CMF_Web_portal.aspx/GeneratePulsePowerPoint' : 'CMF_Web_portal.aspx/AskGlobalPortalAssistant', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json; charset=utf-8' },
-                body: JSON.stringify({
+                body: JSON.stringify(feature === 'ppt' ? {
+                    selectedPlatforms: selectedPlatforms.map(function (platform) { return platform.table; }),
+                    contentSections: contentSections
+                } : {
                     prompt: requestPrompt,
                     platform: currentPlatform || '',
                     activeTab: activeTab,
@@ -27105,26 +27485,19 @@ td:nth-child(odd), th:nth-child(odd) {
             .then(function (data) {
                 var res = data && data.d ? data.d : data;
                 if (loadingNode && loadingNode.parentNode) loadingNode.parentNode.removeChild(loadingNode);
+                if (feature === 'ppt') {
+                    updateCmfPulseContentSelection();
+                    if (state.pptSelectionRevision !== pptSelectionRevision) return;
+                }
                 if (!res || res.Success !== true) {
-                    if (feature === 'ppt' && res && res.UnsupportedRequest) {
-                        state.requestErrorPrompt = promptText;
-                        state.requestError = res.Message || 'Unsupported request. Enter platform names, select tables using the checkboxes, and generate a PowerPoint report.';
-                        var rejectedDraft = submittedDraft.trim() === promptText ? submittedDraft : promptText;
-                        if (window._cmfPulseFeature === feature) {
-                            if (input && !input.value) input.value = rejectedDraft;
-                            state.draft = input ? input.value : rejectedDraft;
-                            syncCmfPulseSubmitButton();
-                            if (input && String(input.value || '').trim() === promptText) input.focus();
-                        } else if (!state.draft) {
-                            state.draft = rejectedDraft;
-                        }
-                    }
-                    appendCmfPulseMessage('assistant', (res && res.Message) ? res.Message : (feature === 'ppt' && state.requestError ? state.requestError : 'Unable to complete Ask CMF Pulse analysis.'), null, '', '', '', '', feature, null, !!(res && res.UnsupportedRequest));
+                    appendCmfPulseMessage('assistant', (res && res.Message) ? res.Message : 'Unable to complete Ask CMF Pulse analysis.', null, '', '', '', '', feature, null, !!(res && res.UnsupportedRequest));
                     return;
                 }
                 var deckOnly = feature === 'ppt' || res.HasPptx;
-                state.history.push({ Role: 'user', Text: promptText });
-                state.history.push({ Role: 'assistant', Text: deckOnly ? '' : (res.Answer || '') });
+                if (feature !== 'ppt') {
+                    state.history.push({ Role: 'user', Text: promptText });
+                    state.history.push({ Role: 'assistant', Text: deckOnly ? '' : (res.Answer || '') });
+                }
                 appendCmfPulseMessage(
                     'assistant',
                     deckOnly ? '' : (res.Answer || 'Completed.'),
@@ -28512,7 +28885,7 @@ td:nth-child(odd), th:nth-child(odd) {
     <script src="Scripts/cmf-portal-main.js?v=20261203-debug-modal-v1"></script>
     <script src="Scripts/cmf-dashboard-insights.js?v=49"></script>
 
-    <link rel="stylesheet" href="Content/cmf-portal-theme.css?v=20261203-debug-modal-v9" />
+    <link rel="stylesheet" href="Content/cmf-portal-theme.css?v=20261204-sidebar-scroll-layer-v10" />
     <link rel="stylesheet" href="Content/cmf-dashboard-insights.css?v=47" />
 
 </head>
@@ -29695,8 +30068,8 @@ Submit
                             <div class="cmf-pulse-drawer-sub">Analyze. Generate. Assist. &bull; Live HSDES &amp; Multi-Platform Intelligence</div>
                         </div>
                         <div class="cmf-pulse-head-actions">
-                            <button type="button" id="cmfPulseWideBtn" class="cmf-pulse-icon-btn" onclick="toggleCmfPulseWideMode()" title="Toggle Wide Studio View" aria-label="Toggle Wide Studio View">Wide View</button>
-                            <button type="button" class="cmf-pulse-icon-btn" onclick="closeCmfPulseDrawer()" title="Close Ask CMF Pulse" aria-label="Close">&times;</button>
+                            <button type="button" id="cmfPulseWideBtn" class="cmf-pulse-icon-btn" onclick="toggleCmfPulseWideMode()" title="Maximize to wide view" aria-label="Maximize to wide view" aria-pressed="false"><i class="fas fa-expand-alt" aria-hidden="true"></i></button>
+                            <button type="button" class="cmf-pulse-icon-btn cmf-pulse-close-btn" onclick="closeCmfPulseDrawer()" title="Close Ask CMF Pulse" aria-label="Close Ask CMF Pulse"><i class="fas fa-times" aria-hidden="true"></i></button>
                         </div>
                     </div>
                     <div class="cmf-insights cmf-pulse-feature-navigation">
@@ -29784,7 +30157,10 @@ Submit
                             </div>
                         </section>
                     </div>
-                        <div id="cmfPulseMessages_ppt" class="cmf-pulse-messages" aria-live="polite"></div>
+                        <div class="cmf-pulse-platform-area">
+                            <div id="cmfPulsePlatformSelector" class="cmf-pulse-platform-selector" role="group" aria-label="PowerPoint platforms"></div>
+                        </div>
+                        <div id="cmfPulsePptStatus" class="cmf-pulse-ppt-status" role="status" aria-live="polite" aria-atomic="true" hidden="hidden"></div>
                     </section>
                     <section id="cmfPulsePanel_trend" class="cmf-pulse-feature-panel" role="tabpanel" aria-labelledby="cmfPulseTab_trend" hidden="hidden">
                         <div class="cmf-pulse-chips" aria-label="Trend graph suggestions">
@@ -29804,10 +30180,10 @@ Submit
                         <div id="cmfPulseMessages_trend" class="cmf-pulse-messages" aria-live="polite"></div>
                     </section>
                     <div class="cmf-pulse-input-bar">
-                        <div class="cmf-pulse-input-shell">
+                        <div id="cmfPulseInputShell" class="cmf-pulse-input-shell">
                             <textarea id="cmfPulseInput" class="cmf-pulse-input" rows="2" placeholder="Ask a CMF question..." aria-label="General query" oninput="syncCmfPulseSubmitButton()" onkeydown="handleCmfPulseKeydown(event)"></textarea>
-                            <div id="cmfPulseInputExamples" class="cmf-pulse-input-examples" role="group" aria-label="Suggested PowerPoint requests"></div>
                             <button type="button" id="cmfPulseSubmitBtn" class="cmf-pulse-submit-btn" onclick="sendCmfPulsePrompt()">Send</button>
+                            <div id="cmfPulsePptDownload" class="cmf-pulse-ppt-download" aria-live="polite" hidden="hidden"></div>
                         </div>
                     </div>
                 </aside>
