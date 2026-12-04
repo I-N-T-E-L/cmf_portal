@@ -12116,7 +12116,9 @@ td:nth-child(odd), th:nth-child(odd) {
     }
 
     .cmf-pulse-msg {
+        min-width: 0;
         max-width: 92%;
+        overflow-wrap: anywhere;
         padding: 10px 12px;
         border-radius: 12px;
         font-size: 12px;
@@ -12125,6 +12127,60 @@ td:nth-child(odd), th:nth-child(odd) {
         background: #ffffff;
         border: 1px solid #dbe5f0;
         box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+    }
+
+    .cmf-pulse-markdown {
+        max-width: 100%;
+        overflow-x: auto;
+    }
+
+    .cmf-pulse-markdown table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 8px 0;
+        font-size: 12px;
+    }
+
+    .cmf-pulse-markdown th,
+    .cmf-pulse-markdown td {
+        min-width: 72px;
+        padding: 6px 8px;
+        border: 1px solid #dbe5f0;
+        text-align: left;
+        vertical-align: top;
+    }
+
+    .cmf-pulse-markdown th {
+        background: #edf3f8;
+        font-weight: 700;
+    }
+
+    .cmf-pulse-markdown :is(h1, h2, h3, h4, h5, h6) {
+        margin: 10px 0 6px;
+        font-size: 13px;
+        line-height: 1.4;
+    }
+
+    .cmf-pulse-markdown :is(p, ul, ol, blockquote) {
+        margin: 0 0 8px;
+    }
+
+    .cmf-pulse-markdown :is(ul, ol) {
+        padding-left: 20px;
+    }
+
+    .cmf-pulse-markdown pre {
+        max-width: 100%;
+        overflow-x: auto;
+        white-space: pre;
+    }
+
+    .cmf-pulse-markdown > :last-child {
+        margin-bottom: 0;
+    }
+
+    .cmf-pulse-plain-text {
+        white-space: pre-wrap;
     }
 
     .cmf-pulse-msg.is-user {
@@ -26974,24 +27030,11 @@ td:nth-child(odd), th:nth-child(odd) {
             return card;
         }
 
-        function sendCmfPulseSuggestion(prompt, contentSections, draftOnly) {
+        function sendCmfPulseSuggestion(prompt) {
             var feature = window._cmfPulseFeature || 'general';
-            if (getCmfPulseFeatureState(feature).busy) return Promise.resolve();
-            if (feature === 'ppt' && Array.isArray(contentSections)) {
-                Array.prototype.forEach.call(document.querySelectorAll('#cmfPulseContentOptions input[name="cmfPulseContent"]'), function (checkbox) {
-                    checkbox.checked = contentSections.indexOf(checkbox.value) !== -1;
-                });
-                updateCmfPulseContentSelection();
-            }
+            if (feature !== 'trend' || getCmfPulseFeatureState(feature).busy) return Promise.resolve();
             var panel = document.getElementById('cmfPulsePanel_' + feature);
             if (panel) Array.prototype.forEach.call(panel.querySelectorAll('.cmf-pulse-suggestion-menu[open]'), function (menu) { menu.open = false; });
-            if (draftOnly) {
-                var input = document.getElementById('cmfPulseInput');
-                if (input) { input.value = prompt; input.focus(); }
-                getCmfPulseFeatureState(feature).draft = prompt;
-                syncCmfPulseSubmitButton();
-                return Promise.resolve();
-            }
             return sendCmfPulsePrompt(prompt);
         }
 
@@ -27163,6 +27206,23 @@ td:nth-child(odd), th:nth-child(odd) {
             loadDownload().catch(function () {});
         }
 
+        function renderCmfPulseMessageText(text) {
+            var source = String(text || '');
+            if (typeof marked !== 'undefined' && typeof DOMPurify !== 'undefined') {
+                try {
+                    var html = marked.parse(source, { gfm: true, breaks: true });
+                    return '<div class="cmf-pulse-markdown">' + DOMPurify.sanitize(html, {
+                        ALLOWED_TAGS: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'br', 'strong', 'b', 'em', 'i',
+                            'ul', 'ol', 'li', 'code', 'pre', 'blockquote', 'a', 'hr', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td'],
+                        ALLOWED_ATTR: ['href', 'title']
+                    }) + '</div>';
+                } catch (error) {
+                    console.error('Error rendering CMF Pulse Markdown:', error);
+                }
+            }
+            return '<div class="cmf-pulse-plain-text">' + escapeHtml(source) + '</div>';
+        }
+
         function appendCmfPulseMessage(role, text, chartPayload, pptxUrl, pptxFileName, promptContext, scopeLabel, feature, slideCount, isWarning) {
             feature = feature || window._cmfPulseFeature || 'general';
             if (feature === 'ppt') return renderCmfPulsePptResult(role, text, pptxUrl, pptxFileName, slideCount, isWarning);
@@ -27184,9 +27244,9 @@ td:nth-child(odd), th:nth-child(odd) {
                 msgDiv.appendChild(warningIcon);
                 msgDiv.appendChild(warningText);
             } else {
-                msgDiv.innerHTML = text ? renderIssueDescriptionText(text) : '';
+                msgDiv.innerHTML = text ? renderCmfPulseMessageText(text) : '';
 
-                if (chartPayload && chartPayload.Categories && chartPayload.Categories.length > 0 && typeof echarts !== 'undefined') {
+                if (feature === 'trend' && chartPayload && chartPayload.Categories && chartPayload.Categories.length > 0 && typeof echarts !== 'undefined') {
                     window._cmfPulseChartCounter = (window._cmfPulseChartCounter || 0) + 1;
                     var chartDomId = 'cmfPulseChart_' + window._cmfPulseChartCounter;
                     var chartCard = document.createElement('div');
@@ -27454,29 +27514,33 @@ td:nth-child(odd), th:nth-child(odd) {
             var pptSelectionRevision = feature === 'ppt' ? state.pptSelectionRevision : null;
             appendCmfPulseMessage('user', promptText, null, '', '', '', '', feature);
 
-            var loadingNode = appendCmfPulseMessage('assistant', feature === 'ppt' ? 'Generating your PowerPoint report...' : 'Analyzing live HSDES & CMF database metrics...', null, '', '', '', '', feature);
+            var loadingNode = appendCmfPulseMessage('assistant', feature === 'ppt' ? 'Generating your PowerPoint report...'
+                : feature === 'general' ? 'Reading current portal data and checking the answer...' : 'Analyzing live HSDES & CMF database metrics...', null, '', '', '', '', feature);
 
             var activeTabNode = document.getElementById('<%= lblActiveViewTitle.ClientID %>');
             var activeTab = activeTabNode ? (activeTabNode.textContent || 'Dashboard').trim() : 'Dashboard';
-            var currentPlatform = typeof getIssuePendingPlatformValue === 'function' ? getIssuePendingPlatformValue() : '';
-            var liveDomContext = collectLiveDashboardContext();
-            var requestPrompt = feature === 'ppt' ? 'Create a PowerPoint presentation for this request: ' + promptText
-                : feature === 'trend' ? 'Create a trend graph for this request: ' + promptText : promptText;
+            var currentPlatform = feature === 'general' && /dashboard/i.test(activeTab) && window.CMF_PORTAL && window.CMF_PORTAL.currentDashboardPlatform
+                ? window.CMF_PORTAL.currentDashboardPlatform
+                : typeof getIssuePendingPlatformValue === 'function' ? getIssuePendingPlatformValue() : '';
+            var requestBody = feature === 'ppt' ? {
+                selectedPlatforms: selectedPlatforms.map(function (platform) { return platform.table; }),
+                contentSections: contentSections
+            } : {
+                prompt: feature === 'trend' ? 'Create a trend graph for this request: ' + promptText : promptText,
+                platform: currentPlatform || '',
+                activeTab: activeTab,
+                history: state.history.slice(-6)
+            };
+            if (feature === 'trend') {
+                requestBody.dashboardContext = collectLiveDashboardContext() || '';
+                requestBody.contentSections = null;
+            }
 
-            return fetch(feature === 'ppt' ? 'CMF_Web_portal.aspx/GeneratePulsePowerPoint' : 'CMF_Web_portal.aspx/AskGlobalPortalAssistant', {
+            return fetch(feature === 'ppt' ? 'CMF_Web_portal.aspx/GeneratePulsePowerPoint'
+                : feature === 'trend' ? 'CMF_Web_portal.aspx/AskPortalTrendGraph' : 'CMF_Web_portal.aspx/AskGlobalPortalAssistant', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json; charset=utf-8' },
-                body: JSON.stringify(feature === 'ppt' ? {
-                    selectedPlatforms: selectedPlatforms.map(function (platform) { return platform.table; }),
-                    contentSections: contentSections
-                } : {
-                    prompt: requestPrompt,
-                    platform: currentPlatform || '',
-                    activeTab: activeTab,
-                    history: state.history.slice(-6),
-                    dashboardContext: liveDomContext || '',
-                    contentSections: contentSections
-                })
+                body: JSON.stringify(requestBody)
             })
             .then(function (response) {
                 if (!response.ok) throw new Error('CMF Pulse request failed');
@@ -27490,6 +27554,10 @@ td:nth-child(odd), th:nth-child(odd) {
                     if (state.pptSelectionRevision !== pptSelectionRevision) return;
                 }
                 if (!res || res.Success !== true) {
+                    if (feature === 'general') {
+                        state.draft = promptText;
+                        if (window._cmfPulseFeature === feature && input && !input.value) input.value = promptText;
+                    }
                     appendCmfPulseMessage('assistant', (res && res.Message) ? res.Message : 'Unable to complete Ask CMF Pulse analysis.', null, '', '', '', '', feature, null, !!(res && res.UnsupportedRequest));
                     return;
                 }
@@ -27501,7 +27569,7 @@ td:nth-child(odd), th:nth-child(odd) {
                 appendCmfPulseMessage(
                     'assistant',
                     deckOnly ? '' : (res.Answer || 'Completed.'),
-                    !deckOnly && res.HasChart ? res.Chart : null,
+                    feature === 'trend' && !deckOnly && res.HasChart ? res.Chart : null,
                     res.HasPptx ? res.PptxUrl : '',
                     res.PptxFileName || '',
                     deckOnly ? '' : promptText,
@@ -27512,6 +27580,10 @@ td:nth-child(odd), th:nth-child(odd) {
             })
             .catch(function () {
                 if (loadingNode && loadingNode.parentNode) loadingNode.parentNode.removeChild(loadingNode);
+                if (feature === 'general') {
+                    state.draft = promptText;
+                    if (window._cmfPulseFeature === feature && input && !input.value) input.value = promptText;
+                }
                 appendCmfPulseMessage('assistant', 'Error communicating with CMF Pulse AI service.', null, '', '', '', '', feature);
             })
             .finally(function () {
@@ -30082,38 +30154,6 @@ Submit
                         </div>
                     </div>
                     <section id="cmfPulsePanel_general" class="cmf-pulse-feature-panel" role="tabpanel" aria-labelledby="cmfPulseTab_general">
-                        <div class="cmf-pulse-chips" aria-label="General query suggestions">
-                            <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Provide an executive summary of the current platform CMF health and top risks')"><i class="fas fa-file-alt" aria-hidden="true"></i> Executive Summary</button>
-                            <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize the current CMF pending review backlog and top components awaiting assessment')"><i class="fas fa-clock" aria-hidden="true"></i> Pending Review</button>
-                            <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Identify the top component bottlenecks using current CMF pending, incomplete and duplicate counts')"><i class="fas fa-microchip" aria-hidden="true"></i> Component Bottlenecks</button>
-                            <details class="cmf-pulse-suggestion-menu">
-                                <summary><i class="fas fa-chevron-down" aria-hidden="true"></i> More suggestions</summary>
-                                <div class="cmf-pulse-suggestion-list">
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Compare NVL-H vs NVL-S CMF health, pending review and disposition counts')">Platform Comparison</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('How many CMF_DUPLICATE issues are reported in graphics component vs other components?')">Graphics vs Other Components</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize CMF_OK, CMF_INCOMPLETE, CMF_DUPLICATE and CMF_REJECT disposition counts and rates')">CMF Dispositions</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize open, closed, implemented, verified, complete and official CMF-approved issue counts')">Implementation &amp; Closure</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize CMF pending aging using the 0-3, 4-7, 8-14 and over 14 day age buckets')">Pending Aging</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('List the most recent CMF pending requests with sighting IDs, CMF ask dates, components and owners')">Recent Pending Requests</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize the top customer company and OEM CMF counts, open issues and pending review')">Customers &amp; OEMs</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize customer design CMF counts and available SW image freeze information')">Designs &amp; Image Freeze</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Show the top issue owners by CMF issue counts, open issues and pending review workload')">Owner Workload</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize CMF issue counts by driver and milestone, including open and implemented counts')">Drivers &amp; Milestones</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize current CMF disposition TPT, resolution TPT and active critical TPT in days')">Turnaround Times</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Compare open CMF issues with LOS versus missing LOS and explain the available line of sight metrics')">LOS Coverage</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize CMF priority breakdown and current high-priority or showstopper issue counts')">Priority &amp; Showstoppers</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize current CMF regression issue counts by platform')">Regressions</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize promoted CMF bug counts and available promoted sighting IDs')">Promoted Sightings</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize CMF issues reproducible on RVP using the available RVP repro metrics')">RVP Reproducibility</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize the top CMF closed reasons and their issue counts')">Closure Reasons</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Summarize the available CMF workweek submission breakdown and issue counts')">Workweek Submissions</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('List recent CMF sightings with sighting IDs, promoted IDs, titles, owners, components and statuses')">Recent Sightings</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Show details for CMF sighting ', null, true)">Sighting ID Lookup</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Explain the current CMF scoring rules, weights, approval threshold and review threshold')">Scoring Rules &amp; Thresholds</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('What can you do?')">CMF Pulse Help</button>
-                                </div>
-                            </details>
-                        </div>
                         <div id="cmfPulseMessages" class="cmf-pulse-messages" aria-live="polite"></div>
                     </section>
                     <section id="cmfPulsePanel_ppt" class="cmf-pulse-feature-panel" role="tabpanel" aria-labelledby="cmfPulseTab_ppt" hidden="hidden">

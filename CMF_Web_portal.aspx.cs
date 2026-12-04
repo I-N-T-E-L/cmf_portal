@@ -21,6 +21,7 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.ServiceModel.Activities;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web;
 using System.Web.Hosting;
 using System.Web.Services;
@@ -1275,7 +1276,7 @@ FROM " + pendingTable);
         return new List<string> { dashboardPlatform };
     }
 
-    private static string BuildSummaryIssueComponentSourceSql(string dashboardPlatform, bool applyDashboardDateFilter = true, bool includeInsightsMetadata = false, bool includeIssueTitle = false)
+    private static string BuildSummaryIssueComponentSourceSql(string dashboardPlatform, bool applyDashboardDateFilter = true, bool includeInsightsMetadata = false, bool includeIssueTitle = false, bool includeGeneralQueryMetadata = false)
     {
         List<string> sourceTables = GetSummaryIssueSourceTablesForWeb(dashboardPlatform);
         List<string> unionParts = new List<string>();
@@ -1284,7 +1285,7 @@ FROM " + pendingTable);
         {
             string tableName = sourceTables[index];
                 unionParts.Add(@"SELECT
-            " + (includeInsightsMetadata ? "title, promoted_id, merge_id, " + BuildInsightOptionalFieldsSql(tableName) : includeIssueTitle ? "title, " : string.Empty) + @"cp_id,
+            " + (includeGeneralQueryMetadata ? BuildGeneralQueryOptionalFieldsSql(tableName) : includeInsightsMetadata ? "title, promoted_id, merge_id, " + BuildInsightOptionalFieldsSql(tableName) : includeIssueTitle ? "title, " : string.Empty) + @"cp_id,
     status,
     cmf_request,
     sysdebug,
@@ -5339,7 +5340,7 @@ ORDER BY component_group, idst_name", con))
             src.customer_company, src.customer_detail, src.title
             FROM (" + source + @") AS src
             WHERE src.cmf_request IN ('cmf_ok','cmf_duplicate') AND src.sysdebug LIKE '%customer_must_fix%'
-                AND src.status NOT IN ('complete','rejected','implemented','future')";
+                AND LOWER(LTRIM(RTRIM(ISNULL(src.status, '')))) = 'open'";
         if (!string.IsNullOrWhiteSpace(pendingSourceSql))
         {
             sql += @" UNION ALL SELECT DISTINCT 'Pending', pending.source_platform, CAST(pending.cp_id AS VARCHAR(64)),
@@ -11074,20 +11075,232 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
     }
 
     [WebMethod(EnableSession = true)]
-    public static CmfGlobalAssistantResponse AskGlobalPortalAssistant(string prompt, string platform, string activeTab, List<CmfGlobalAssistantTurn> history, string dashboardContext, List<string> contentSections)
+    public static CmfGlobalAssistantResponse AskGlobalPortalAssistant(string prompt, string platform, string activeTab, List<CmfGlobalAssistantTurn> history)
     {
         try
         {
             string resolvedPlatform = NormalizePlatformForLookup(platform);
-            return CmfGlobalAssistantService.ProcessQuery(prompt, resolvedPlatform, activeTab, history, dashboardContext, null, contentSections, BuildPulsePortalTableSections);
+            return CmfGeneralQueryService.ProcessQuery(prompt, resolvedPlatform, activeTab, history,
+                CmfPlatformCatalog.GetAllPlatformTables().ToList(), BuildGeneralQueryContext);
         }
         catch (Exception ex)
         {
-            return new CmfGlobalAssistantResponse
+            return CmfGeneralQueryService.Failure("data", ex);
+        }
+    }
+
+    [WebMethod(EnableSession = true)]
+    public static CmfGlobalAssistantResponse AskPortalTrendGraph(string prompt, string platform, string activeTab, List<CmfGlobalAssistantTurn> history, string dashboardContext, List<string> contentSections)
+    {
+        try
+        {
+            const string prefix = "Create a trend graph for this request: ";
+            string question = (prompt ?? string.Empty).StartsWith(prefix, StringComparison.Ordinal) ? prompt.Substring(prefix.Length) : prompt;
+            string resolvedPlatform = NormalizePlatformForLookup(platform);
+            if (CmfGeneralQueryService.SupportsSummaryChart(question))
+                return CmfGeneralQueryService.ProcessTrendGraph(question, resolvedPlatform, activeTab, history,
+                    CmfPlatformCatalog.GetAllPlatformTables().ToList(), BuildGeneralQueryContext);
+            return CmfGlobalAssistantService.ProcessQuery(prefix + question, resolvedPlatform, activeTab, history, dashboardContext, null, null, BuildPulsePortalTableSections);
+        }
+        catch (Exception ex)
+        {
+            return CmfGeneralQueryService.Failure("data", ex);
+        }
+    }
+
+    private static CmfGeneralQueryContext BuildGeneralQueryContext(List<string> tables, string question)
+    {
+        var portal = new CMF_Web_portal();
+        var filter = GetDashboardDateFilter();
+        var context = new CmfGeneralQueryContext {
+            DateScope = filter.Start.HasValue ? filter.Start.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                + " through " + filter.EndExclusive.Value.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " (CMF acceptance date; pending uses request date)" : "All dates",
+            CapturedAt = DateTime.Now.ToString("o", CultureInfo.InvariantCulture),
+            Guidance = "CMF Portal has Dashboard, Issue List, CMF Pending, Reports & Analytics, and Config/CMF Rules. "
+                + "Dashboard has Overall and platform tabs, date filters, Component Summary, Design Summary, Pending Summary, TPT and weekly flow/backlog charts. "
+                + "Summary Open/Implemented/Closed/Total count accepted CMF_OK and CMF_DUPLICATE customer_must_fix records. Pending is a separate assessment queue. "
+                + "Component cells are unique counts plus duplicates; parentheses mark the LOS subset. Pending age annotations are subsets, not extra assessments. "
+                + "Weekly Accepted/Closed are events, not Open/Implemented backlog balances; their IDs can overlap. "
+                + "Ask CMF Pulse has General Query, PPT Generation and Trend Graph modes. PPT Generation uses selected platforms and content; downloads are selection-bound. "
+                + "General Query provides text answers and tables only, not image or chart generation. Trend Graph provides data charts and visual comparisons, not arbitrary AI-generated images. "
+                + "To generate a PowerPoint, open Ask CMF Pulse, choose PPT Generation, check at least one platform and one content table, then click Generate. "
+                + "Whole families and Select all are available. When ready, Download PPTX replaces Generate. X clears the ready report without resetting choices. "
+                + "iGFX means integrated graphics. CMF_INCOMPLETE means more information is needed; it is not an implemented issue. "
+                + "Counts are current within the active date scope. Current snapshots alone cannot establish causes, actual past snapshots or exact transition history."
+        };
+        foreach (string table in tables)
+        {
+            HomeDashboardSnapshot snapshot = portal.BuildHomeDashboardSnapshot(table);
+            if (snapshot.SummaryFacts == null || !snapshot.SummaryFacts.Any(fact => fact.Label == "Total CMFs"))
+                throw new InvalidOperationException("The canonical dashboard summary is incomplete.");
+            string label = snapshot.PlatformLabel.Replace(" Dashboard", string.Empty).Trim();
+            foreach (HomeDashboardFact fact in snapshot.SummaryFacts.Concat(snapshot.TptFacts))
             {
-                Success = false,
-                Message = "Ask CMF Pulse request failed: " + ex.Message
-            };
+                var values = new Dictionary<string, string> { { "Metric", fact.Label }, { "Value", fact.Value }, { "Note", fact.Note ?? string.Empty } };
+                if (new[] { "Total CMFs", "Open", "Implemented", "Closed" }.Contains(fact.Label))
+                {
+                    Match duplicate = Regex.Match(fact.Note ?? string.Empty, @"^(\d+)\s+duplicates\b", RegexOptions.IgnoreCase);
+                    int count;
+                    if (!duplicate.Success || !int.TryParse(fact.Value, out count))
+                        throw new InvalidOperationException("The canonical count is missing duplicate metadata.");
+                    int duplicates = int.Parse(duplicate.Groups[1].Value, CultureInfo.InvariantCulture);
+                    if (duplicates > count) throw new InvalidOperationException("The canonical count has invalid duplicate metadata.");
+                    values["Duplicates"] = duplicates.ToString(CultureInfo.InvariantCulture);
+                    values["Unique"] = (count - duplicates).ToString(CultureInfo.InvariantCulture);
+                }
+                context.Add(label, "Summary", values);
+            }
+            AddGeneralQueryTable(context, label, "Component Summary", snapshot.ComponentSummary);
+            AddGeneralQueryTable(context, label, "Design Summary", snapshot.DesignSummary);
+            AddGeneralQueryTable(context, label, "Pending Summary", snapshot.PendingSummary);
+            AddGeneralQueryTable(context, label, "Milestone Summary", snapshot.MilestoneSummary);
+            if (CmfGeneralQueryService.NeedsRecordEvidence(question))
+                portal.AddGeneralQueryRecordEvidence(context, label, table, question,
+                    int.Parse(snapshot.SummaryFacts.Single(fact => fact.Label == "Total CMFs").Value, CultureInfo.InvariantCulture),
+                    int.Parse(snapshot.SummaryFacts.Single(fact => fact.Label == "Pending").Value, CultureInfo.InvariantCulture));
+            if (Regex.IsMatch(question, @"\b(age|aging|ageing|old|oldest|days?|buckets?)\b", RegexOptions.IgnoreCase))
+            {
+                HomeDashboardFact pending = snapshot.SummaryFacts.Single(fact => fact.Label == "Pending");
+                int pendingTotal;
+                if (!int.TryParse(pending.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out pendingTotal))
+                    throw new InvalidOperationException("The canonical pending total is unavailable.");
+                portal.AddGeneralQueryPendingAging(context, label, table, pendingTotal);
+            }
+            if (snapshot.CustomerIssueFacts != null)
+                foreach (var issue in snapshot.CustomerIssueFacts)
+                    context.Add(label, "Customer issue", new Dictionary<string, string> {
+                        { "Record key", issue.RecordKey }, { "Source platform", issue.SourcePlatform },
+                        { "Population", issue.Population }, { "Customer", issue.Customer }, { "Design", issue.Design }, { "Title", issue.Title }
+                    });
+            foreach (var point in snapshot.Trend)
+                context.Add(label, "Weekly Trend", new Dictionary<string, string> {
+                    { "Week", point.WeekLabel }, { "Week start", point.WeekStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) },
+                    { "Accepted unique", point.NewIssues.ToString(CultureInfo.InvariantCulture) },
+                    { "Closed unique events", point.ResolvedIssues.ToString(CultureInfo.InvariantCulture) },
+                    { "Open unique backlog estimate", point.WeekEndOpenIssues.ToString(CultureInfo.InvariantCulture) },
+                    { "Implemented unique backlog estimate", point.WeekEndImplementedIssues.ToString(CultureInfo.InvariantCulture) },
+                    { "Accepted duplicates", point.NewDuplicateIssues.ToString(CultureInfo.InvariantCulture) },
+                    { "Closed duplicate events", point.ResolvedDuplicateIssues.ToString(CultureInfo.InvariantCulture) },
+                    { "Open duplicate backlog estimate", point.WeekEndOpenDuplicateIssues.ToString(CultureInfo.InvariantCulture) },
+                    { "Implemented duplicate backlog estimate", point.WeekEndImplementedDuplicateIssues.ToString(CultureInfo.InvariantCulture) }
+                });
+        }
+        if (Regex.IsMatch(question, @"\b(config|rules?|scor\w*|weights?|models?|thresholds?)\b", RegexOptions.IgnoreCase))
+        {
+            var config = CmfAssistantConfigService.GetConfig();
+            context.Add("Portal", "CMF Rules", new Dictionary<string, string> {
+                { "Primary model", config.PrimaryModel }, { "General Query model", config.FastSummaryModel },
+                { "Scoring formula", config.Formula }, { "Scoring rules", config.CompiledRulesText },
+                { "CMF_OK minimum weighted score", config.CmfOkMinScore.ToString(CultureInfo.InvariantCulture) },
+                { "CMF_REVIEW minimum weighted score", config.CmfReviewMinScore.ToString(CultureInfo.InvariantCulture) }
+            });
+        }
+        return context;
+    }
+
+    private static string BuildGeneralQueryOptionalFieldsSql(string tableName)
+    {
+        string cacheKey = "cmf-general-columns:" + tableName;
+        var columns = HttpRuntime.Cache[cacheKey] as HashSet<string>;
+        if (columns == null)
+        {
+            columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var connection = new SqlConnection(CmfAssistantConfigService.ResolveDatabaseConnectionString()))
+            using (var command = new SqlCommand("SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(@table)", connection))
+            {
+                command.Parameters.Add("@table", SqlDbType.NVarChar, 256).Value = tableName;
+                connection.Open();
+                using (var reader = command.ExecuteReader()) while (reader.Read()) columns.Add(reader.GetString(0));
+            }
+            HttpRuntime.Cache.Insert(cacheKey, columns, null, DateTime.UtcNow.AddMinutes(30), System.Web.Caching.Cache.NoSlidingExpiration);
+        }
+        string[] optional = { "title", "promoted_id", "priority", "regression", "ww_submitted" };
+        string unavailable = string.Join(",", optional.Where(column => !columns.Contains(column)).ToArray());
+        return string.Join(", ", optional.Select(column => (columns.Contains(column)
+            ? "CAST([" + column + "] AS nvarchar(max))" : "CAST(NULL AS nvarchar(max))") + " AS [" + column + "]"))
+            + ", '" + unavailable + "' AS unavailable_fields, ";
+    }
+
+    private void AddGeneralQueryRecordEvidence(CmfGeneralQueryContext context, string label, string platform, string question,
+        int acceptedTotal, int pendingTotal)
+    {
+        var issues = new List<Dictionary<string, string>>();
+        var pending = new List<Dictionary<string, string>>();
+        using (var connection = new SqlConnection(ConnectionString))
+        {
+            connection.Open();
+            string issueSource = BuildSummaryIssueComponentSourceSql(platform, true, false, false, true);
+            using (SqlCommand command = CmfPlatformCatalog.CreateReadCommand("SELECT * FROM (" + issueSource + ") AS general_issue_src", connection))
+            using (SqlDataReader reader = command.ExecuteReader())
+                while (reader.Read()) issues.Add(ReadGeneralQueryRecord(reader));
+            string pendingSource = BuildPendingAskSourceSql(connection, platform, "general_pending_src");
+            if (!string.IsNullOrWhiteSpace(pendingSource))
+            {
+                string sql = @"SELECT general_pending_src.*, issue.customer_company, issue.promoted_id, issue.priority,
+issue.regression, issue.repro_on_rvp, issue.los, issue.drivers, issue.idst, issue.ww_submitted, issue.unavailable_fields
+FROM " + pendingSource + @"
+LEFT JOIN (" + BuildSummaryIssueComponentSourceSql(platform, false, false, false, true) + @") AS issue
+ON CAST(general_pending_src.cp_id AS VARCHAR(64)) = CAST(issue.cp_id AS VARCHAR(64))
+AND general_pending_src.source_platform = issue.source_platform
+WHERE LOWER(LTRIM(RTRIM(ISNULL(general_pending_src.status, '')))) NOT IN ('complete', 'rejected')
+AND " + GetDashboardDateFilter().BuildPendingPredicate("general_pending_src");
+                using (SqlCommand command = CmfPlatformCatalog.CreateReadCommand(sql, connection))
+                using (SqlDataReader reader = command.ExecuteReader())
+                    while (reader.Read()) pending.Add(ReadGeneralQueryRecord(reader));
+            }
+        }
+        CmfGeneralQueryService.AddRecordEvidence(context, label, issues, pending, question, acceptedTotal, pendingTotal);
+        foreach (var group in issues.GroupBy(row => row["source_platform"]))
+            context.Add(label, "Record field availability", new Dictionary<string, string> {
+                { "Source platform", group.Key }, { "Unavailable fields", group.First()["unavailable_fields"] },
+                { "Guidance", "An unavailable field is not a zero or No. Blank field values remain unknown; do not infer them from titles." }
+            });
+    }
+
+    private static Dictionary<string, string> ReadGeneralQueryRecord(SqlDataReader reader)
+    {
+        var row = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int index = 0; index < reader.FieldCount; index++)
+        {
+            object value = reader.GetValue(index);
+            row[reader.GetName(index)] = value == DBNull.Value ? string.Empty : value is DateTime
+                ? ((DateTime)value).ToString("o", CultureInfo.InvariantCulture) : Convert.ToString(value, CultureInfo.InvariantCulture);
+        }
+        return row;
+    }
+
+    private void AddGeneralQueryPendingAging(CmfGeneralQueryContext context, string label, string platform, int pendingTotal)
+    {
+        var ages = new List<int?>();
+        using (var connection = new SqlConnection(ConnectionString))
+        {
+            connection.Open();
+            string source = BuildPendingAskSourceSql(connection, platform, "pending_age_src");
+            if (string.IsNullOrWhiteSpace(source)) throw new InvalidOperationException("The canonical pending request source is unavailable.");
+            string sql = @"SELECT DATEDIFF(DAY, TRY_CAST(pending_age_src.date_cmf_ask AS DATE), CAST(GETDATE() AS DATE)) AS age_days
+FROM " + source + @"
+WHERE LOWER(LTRIM(RTRIM(ISNULL(pending_age_src.status, '')))) NOT IN ('complete', 'rejected')
+AND " + GetDashboardDateFilter().BuildPendingPredicate("pending_age_src");
+            using (SqlCommand command = CmfPlatformCatalog.CreateReadCommand(sql, connection))
+            using (SqlDataReader reader = command.ExecuteReader())
+                while (reader.Read()) ages.Add(reader.IsDBNull(0) ? (int?)null : reader.GetInt32(0));
+        }
+        CmfGeneralQueryService.AddPendingAgingEvidence(context, label, ages, pendingTotal);
+    }
+
+    private static void AddGeneralQueryTable(CmfGeneralQueryContext context, string label, string section, HomeDashboardTable table)
+    {
+        if (table == null || table.Columns == null || table.Rows == null)
+            throw new InvalidOperationException("A canonical dashboard table is unavailable: " + section);
+        context.Add(label, section + " metadata", new Dictionary<string, string> {
+            { "Availability", "Complete current table" }, { "Row count", table.Rows.Count.ToString(CultureInfo.InvariantCulture) }
+        });
+        foreach (var row in table.Rows)
+        {
+            var values = new Dictionary<string, string>();
+            for (int index = 0; index < table.Columns.Count; index++)
+                values[table.Columns[index]] = index < row.Count ? row[index] ?? string.Empty : string.Empty;
+            context.Add(label, section, values);
         }
     }
 

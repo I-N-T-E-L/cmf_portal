@@ -6,6 +6,60 @@ const { test } = require('node:test');
 
 const source = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx'), 'utf8');
 
+test('General Query uses canonical portal evidence instead of legacy Pulse SQL', () => {
+    const server = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
+    const start = server.indexOf('public static CmfGlobalAssistantResponse AskGlobalPortalAssistant(');
+    const end = server.indexOf('public static CmfGlobalAssistantResponse GeneratePulsePowerPoint(', start);
+    assert.ok(start >= 0 && end > start);
+    assert.match(server.slice(start, end), /CmfGeneralQueryService\.ProcessQuery\(/);
+    assert.match(server.slice(start, end), /BuildGeneralQueryContext/);
+});
+
+test('General Query pending aging uses canonical pending membership, active statuses and date scope', () => {
+    const server = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
+    const start = server.indexOf('private void AddGeneralQueryPendingAging(');
+    const method = server.slice(start, server.indexOf('private static void AddGeneralQueryTable(', start));
+    assert.ok(start > 0);
+    assert.match(method, /BuildPendingAskSourceSql\(connection, platform, "pending_age_src"\)/);
+    assert.match(method, /GetDashboardDateFilter\(\)\.BuildPendingPredicate\("pending_age_src"\)/);
+    assert.match(method, /CmfPlatformCatalog\.CreateReadCommand\(sql, connection\)/);
+    assert.match(method, /NOT IN \('complete', 'rejected'\)/);
+    assert.match(method, /DATEDIFF\(DAY, TRY_CAST\(pending_age_src\.date_cmf_ask AS DATE\), CAST\(GETDATE\(\) AS DATE\)\)/);
+    assert.match(method, /reader\.IsDBNull\(0\) \? \(int\?\)null/);
+    assert.match(method, /CmfGeneralQueryService\.AddPendingAgingEvidence\(context, label, ages, pendingTotal\)/);
+});
+
+test('General Query rich records retain canonical scope, actual owners and request dates', () => {
+    const server = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
+    const start = server.indexOf('private void AddGeneralQueryRecordEvidence(');
+    const method = server.slice(start, server.indexOf('private void AddGeneralQueryPendingAging(', start));
+    assert.ok(start > 0);
+    assert.match(method, /BuildSummaryIssueComponentSourceSql\(platform, true, false, false, true\)/);
+    assert.match(method, /BuildSummaryIssueComponentSourceSql\(platform, false, false, false, true\)/);
+    assert.match(method, /BuildPendingAskSourceSql\(connection, platform, "general_pending_src"\)/);
+    assert.match(method, /BuildPendingPredicate\("general_pending_src"\)/);
+    assert.match(method, /general_pending_src\.source_platform = issue\.source_platform/);
+    assert.match(method, /CmfPlatformCatalog\.CreateReadCommand/);
+    assert.match(method, /AddRecordEvidence\(context, label, issues, pending, question, acceptedTotal, pendingTotal\)/);
+    assert.match(server, /"priority", "regression", "ww_submitted"/);
+    assert.doesNotMatch(source, /sendCmfPulseSuggestion\('Summarize current CMF disposition TPT, resolution TPT and active critical TPT/);
+});
+
+test('General Query takes the active dashboard scope without changing Trend or Issue List scope', () => {
+    const send = source.slice(source.indexOf('        function sendCmfPulsePrompt('));
+    const expression = send.match(/var currentPlatform = ([\s\S]*?);/)[1];
+    const context = { feature: 'general', activeTab: 'Dashboard', window: { CMF_PORTAL: { currentDashboardPlatform: 'CMF_OVERALL_ALL_COMPONENTS_TABLE' } },
+        getIssuePendingPlatformValue: () => 'CMF_NVL_H_ALL_COMPONENTS_TABLE' };
+    assert.equal(vm.runInNewContext(expression, context), 'CMF_OVERALL_ALL_COMPONENTS_TABLE');
+    context.window.CMF_PORTAL.currentDashboardPlatform = 'CMF_NVL_Hx_ALL_COMPONENTS_TABLE';
+    assert.equal(vm.runInNewContext(expression, context), 'CMF_NVL_Hx_ALL_COMPONENTS_TABLE');
+    context.feature = 'trend';
+    assert.equal(vm.runInNewContext(expression, context), 'CMF_NVL_H_ALL_COMPONENTS_TABLE');
+    context.feature = 'general';
+    context.activeTab = 'Issue List';
+    assert.equal(vm.runInNewContext(expression, context), 'CMF_NVL_H_ALL_COMPONENTS_TABLE');
+});
+
 function createPulseFeatures() {
     const elements = new Map();
     const platforms = [];
@@ -172,8 +226,16 @@ function createPulseConversation() {
     } };
 }
 
-test('Pulse suggestions cover supported query, table-export, and comparison features in bounded catalogs', () => {
-    for (const [feature, minimum] of [['general', 20], ['trend', 6]]) {
+test('Pulse General Query removes hardcoded suggestions and keeps its conversation', () => {
+    const start = source.indexOf('<section id="cmfPulsePanel_general"');
+    const panel = source.slice(start, source.indexOf('</section>', start));
+    assert.ok(start > 0);
+    assert.doesNotMatch(panel, /cmf-pulse-chips|cmf-pulse-suggestion-menu|sendCmfPulseSuggestion/);
+    assert.match(panel, /id="cmfPulseMessages"[^>]*aria-live="polite"/);
+});
+
+test('Pulse Trend suggestions retain supported comparisons in a bounded catalog', () => {
+    for (const [feature, minimum] of [['trend', 6]]) {
         const start = source.indexOf('<section id="cmfPulsePanel_' + feature + '"');
         const end = source.indexOf('<div id="cmfPulseMessages', start);
         const panel = source.slice(start, end);
@@ -420,64 +482,71 @@ test('Pulse PPT selector handles empty, single-platform and unavailable platform
     assert.equal(view.element('cmfPulseSubmitBtn').disabled, true);
 });
 
-test('Pulse suggestions apply exact PPT table presets and cannot change an in-flight selection', async () => {
-    for (const preset of [['component_summary'], ['design_summary'], ['open_cmf_issues'], ['pending_cmf_review'], ['component_summary', 'design_summary'], ['open_cmf_issues', 'pending_cmf_review'], ['component_summary', 'design_summary', 'open_cmf_issues', 'pending_cmf_review']]) {
+test('Pulse Trend suggestions submit their prompt and collapse the suggestion menu', async () => {
+    for (const prompt of ['Plot current platform CMF pending, approved, incomplete and duplicate counts', 'Compare NVL-H vs NVL-S CMF pending, approved, incomplete and duplicate counts']) {
         const view = createPulseConversation();
-        view.context.setCmfPulseFeature('ppt');
+        view.context.setCmfPulseFeature('trend');
         const menu = { open: true };
-        view.element('cmfPulsePanel_ppt').querySelectorAll = () => [menu];
-        const work = view.context.sendCmfPulseSuggestion('Generate the requested CMF tables.', preset);
-        assert.deepEqual(view.requests[0].payload.contentSections, preset);
+        view.element('cmfPulsePanel_trend').querySelectorAll = () => [menu];
+        const work = view.context.sendCmfPulseSuggestion(prompt);
+        assert.equal(view.requests[0].payload.prompt, 'Create a trend graph for this request: ' + prompt);
+        assert.match(view.requests[0].url, /AskPortalTrendGraph$/);
         assert.equal(menu.open, false);
-        await view.context.sendCmfPulseSuggestion('Generate a different CMF table.', ['pending_cmf_review']);
-        assert.equal(view.requests.length, 1);
-        assert.deepEqual(Array.from(view.context.getCmfPulseSelectedContent()), preset);
-        view.complete(0, { Success: true, HasPptx: true, PptxUrl: 'report.pptx' });
+        view.complete(0, { Success: true, Answer: 'Requested chart analysis' });
         await work;
     }
 });
 
-test('Pulse suggestions preserve chosen tables for scope shortcuts and never leak presets to other tabs', async () => {
-    for (const feature of ['general', 'ppt', 'trend']) {
+test('Pulse removed General and PPT suggestion paths cannot submit or change drafts and selections', async () => {
+    for (const feature of ['general', 'ppt']) {
         const view = createPulseConversation();
         view.content.forEach(checkbox => { checkbox.checked = checkbox.value === 'design_summary'; });
         view.context.setCmfPulseFeature(feature);
-        const work = view.context.sendCmfPulseSuggestion('Compare NVL-H and NVL-S CMF status counts.', feature === 'ppt' ? undefined : ['component_summary']);
-        assert.deepEqual(view.requests[0].payload.contentSections, feature === 'ppt' ? ['design_summary'] : null);
+        view.element('cmfPulseInput').value = 'Current draft';
+        view.context.getCmfPulseFeatureState(feature).draft = 'Current draft';
+        await view.context.sendCmfPulseSuggestion('Obsolete shortcut');
+        assert.equal(view.requests.length, 0);
+        assert.equal(view.element('cmfPulseInput').value, 'Current draft');
+        assert.equal(view.context.getCmfPulseFeatureState(feature).draft, 'Current draft');
         assert.deepEqual(Array.from(view.context.getCmfPulseSelectedContent()), ['design_summary']);
-        view.complete(0, { Success: true, Answer: 'CMF status counts' });
-        await work;
     }
 });
 
-test('Pulse suggestions prepare sighting lookup drafts without sending incomplete requests', async () => {
+test('Pulse Trend suggestions block duplicate requests without changing the active draft or PPT choices', async () => {
     const view = createPulseConversation();
-    const prompt = 'Show details for CMF sighting ';
+    view.content.forEach(checkbox => { checkbox.checked = checkbox.value === 'design_summary'; });
+    view.context.setCmfPulseFeature('trend');
+    const work = view.context.sendCmfPulseSuggestion('Compare NVL-H vs NVL-S CMF status counts');
     const menu = { open: true };
-    view.element('cmfPulsePanel_general').querySelectorAll = () => [menu];
-    await view.context.sendCmfPulseSuggestion(prompt, null, true);
-    assert.equal(view.requests.length, 0);
-    assert.equal(view.element('cmfPulseInput').value, prompt);
-    assert.equal(view.element('cmfPulseInput').focused, true);
-    assert.equal(view.context.getCmfPulseFeatureState('general').draft, prompt);
-    assert.equal(menu.open, false);
-    view.context.getCmfPulseFeatureState('general').busy = true;
-    await view.context.sendCmfPulseSuggestion('Replace the current query', null, true);
-    assert.equal(view.element('cmfPulseInput').value, prompt);
+    view.element('cmfPulsePanel_trend').querySelectorAll = () => [menu];
+    view.element('cmfPulseInput').value = 'Current draft';
+    await view.context.sendCmfPulseSuggestion('Replace the current query');
+    assert.equal(view.requests.length, 1);
+    assert.equal(view.element('cmfPulseInput').value, 'Current draft');
+    assert.equal(menu.open, true);
+    assert.deepEqual(Array.from(view.context.getCmfPulseSelectedContent()), ['design_summary']);
+    view.complete(0, { Success: true, Answer: 'Requested chart analysis' });
+    await work;
 });
 
 test('Pulse feature tabs request checked PPT content only and never leak selections into other views', async () => {
     for (const feature of ['general', 'ppt', 'trend']) {
         const view = createPulseConversation();
+        let contextReads = 0;
+        view.context.collectLiveDashboardContext = () => { contextReads++; return 'Trend browser context'; };
         view.context.setCmfPulseFeature(feature);
         view.content.forEach(checkbox => { checkbox.checked = ['open_cmf_issues', 'design_summary'].includes(checkbox.value); });
         const work = view.context.sendCmfPulsePrompt('Compare NVL-H and NVL-S');
         const request = view.requests[0].payload;
-        assert.deepEqual(request.contentSections, feature === 'ppt' ? ['design_summary', 'open_cmf_issues'] : null);
+        assert.deepEqual(request.contentSections, feature === 'ppt' ? ['design_summary', 'open_cmf_issues'] : feature === 'trend' ? null : undefined);
+        assert.equal(contextReads, feature === 'trend' ? 1 : 0);
+        if (feature === 'general') assert.deepEqual(Object.keys(request).sort(), ['activeTab', 'history', 'platform', 'prompt']);
+        if (feature === 'trend') assert.equal(request.dashboardContext, 'Trend browser context');
         assert.equal('templateId' in request, false);
         if (feature === 'ppt') assert.deepEqual(request.selectedPlatforms, ['NVL-H']);
         else if (feature === 'trend') assert.match(request.prompt, /^Create a trend graph/);
         else assert.equal(request.prompt, 'Compare NVL-H and NVL-S');
+        assert.match(view.requests[0].url, feature === 'ppt' ? /GeneratePulsePowerPoint$/ : feature === 'trend' ? /AskPortalTrendGraph$/ : /AskGlobalPortalAssistant$/);
         view.complete(0, { Success: true, Answer: feature + ' answer' });
         await work;
         assert.equal(view.messages.at(-1).feature, feature);
@@ -504,7 +573,7 @@ test('Pulse PPT content requests suppress extra AI answers and graph previews, i
     }
 });
 
-test('Pulse feature tabs preserve AI answers and charts for General Query and Trend Graph', async () => {
+test('Pulse feature tabs preserve text answers but allow charts only in Trend Graph', async () => {
     for (const feature of ['general', 'trend']) {
         const view = createPulseConversation();
         view.context.setCmfPulseFeature(feature);
@@ -513,10 +582,22 @@ test('Pulse feature tabs preserve AI answers and charts for General Query and Tr
         view.complete(0, { Success: true, Answer: 'Requested analysis', HasChart: true, Chart: chart });
         await work;
         assert.equal(view.messages.at(-1).text, 'Requested analysis');
-        assert.equal(view.messages.at(-1).chart, chart);
+        assert.equal(view.messages.at(-1).chart, feature === 'trend' ? chart : null);
         assert.equal(view.messages.at(-1).feedbackPrompt, 'Compare the platforms');
         assert.equal(view.context.getCmfPulseFeatureState(feature).history.at(-1).Text, 'Requested analysis');
     }
+});
+
+test('Pulse visual generation belongs to the dedicated Trend Graph route, never General Query', () => {
+    const server = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
+    const start = server.indexOf('public static CmfGlobalAssistantResponse AskGlobalPortalAssistant(');
+    const trend = server.indexOf('public static CmfGlobalAssistantResponse AskPortalTrendGraph(', start);
+    const general = server.slice(start, trend);
+    assert.ok(start >= 0 && trend > start);
+    assert.match(general, /AskGlobalPortalAssistant\(string prompt, string platform, string activeTab, List<CmfGlobalAssistantTurn> history\)/);
+    assert.doesNotMatch(general, /StartsWith|ProcessTrendGraph|CmfGlobalAssistantService\.ProcessQuery/);
+    assert.match(server.slice(trend), /CmfGeneralQueryService\.ProcessTrendGraph\(/);
+    assert.match(source, /if \(feature === 'trend' && chartPayload/);
 });
 
 test('Pulse PPT content backend skips graph generation and limits AI work to selected deck highlights', () => {
@@ -542,7 +623,9 @@ test('Pulse PPT content sample-table choices use authoritative portal sources an
     const start = pageBackend.indexOf('private static List<CmfExecutiveDataSection> BuildPulsePortalTableSections(');
     const provider = pageBackend.slice(start, pageBackend.indexOf('[WebMethod]', start));
     assert.ok(start > 0);
-    assert.match(pageBackend, /contentSections, BuildPulsePortalTableSections\)/);
+    const pptStart = pageBackend.indexOf('public static CmfGlobalAssistantResponse GeneratePulsePowerPoint(');
+    assert.ok(pptStart > 0 && pptStart < start);
+    assert.match(pageBackend.slice(pptStart, start), /contentSections, BuildPulsePortalTableSections, selectedPlatforms\)/);
     assert.match(provider, /portal\.BuildHomeDashboardSnapshot\(table\)/);
     assert.match(provider, /snapshot\.ComponentSummary : snapshot\.DesignSummary/);
     assert.match(provider, /GetSummaryCardIssueLinks\(metric, "ingredient", table, true, false\)/);
@@ -601,13 +684,44 @@ test('Pulse PPT content status uses only cmf_status while legacy drill-down defa
     assert.doesNotMatch(strictExpression, /ISNULL|COALESCE|NULLIF|issue_src\.status|N\/A/);
 });
 
+test('Pulse Markdown preserves full replies, supports tables and sanitizes generated HTML', () => {
+    const definition = source.match(/        function renderCmfPulseMessageText\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    assert.ok(definition);
+    const text = '| Bucket | Count |\n|---|---|\n' + Array.from({ length: 16 }, (_, index) => '| Row ' + index + ' | 1 |').join('\n')
+        + '\n\n| Ingredient | Count |\n|---|---|\n| BIOS | 1 |\n\nClosing explanation after both tables.';
+    const context = vm.createContext({ marked: { parse(value, options) {
+        assert.equal(value, text);
+        assert.equal(options.gfm, true);
+        return '<table><tbody><tr><td>Row 15</td></tr></tbody></table><p>Closing explanation after both tables.</p>';
+    } }, DOMPurify: { sanitize(html, options) {
+        for (const tag of ['table', 'thead', 'tbody', 'tr', 'th', 'td']) assert.ok(options.ALLOWED_TAGS.includes(tag));
+        assert.ok(!options.ALLOWED_TAGS.includes('script') && !options.ALLOWED_TAGS.includes('img'));
+        assert.ok(!options.ALLOWED_ATTR.includes('onclick') && !options.ALLOWED_ATTR.includes('style'));
+        return html;
+    } } });
+    vm.runInContext(definition[0], context);
+    const html = context.renderCmfPulseMessageText(text);
+    assert.match(html, /cmf-pulse-markdown/);
+    assert.match(html, /<table>/);
+    assert.match(html, /Row 15/);
+    assert.match(html, /Closing explanation after both tables/);
+    context.escapeHtml = value => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    delete context.marked;
+    const fallback = context.renderCmfPulseMessageText('<img src=x onerror=alert(1)>\n' + text);
+    assert.match(fallback, /cmf-pulse-plain-text/);
+    assert.match(fallback, /&lt;img/);
+    assert.doesNotMatch(fallback, /<img/);
+    assert.match(fallback, /Row 15/);
+    assert.match(fallback, /Closing explanation after both tables/);
+});
+
 test('Pulse unsupported replies use a caution icon and muted yellow box without interpreting the reason as markup', () => {
     const definition = source.match(/        function appendCmfPulseMessage\([^)]*\) \{[\s\S]*?\r?\n        \}/);
     assert.ok(definition);
     const view = createPulseFeatures();
     view.context.document.createElement = tag => ({ tagName: tag.toUpperCase(), attributes: {}, children: [],
         setAttribute(name, value) { this.attributes[name] = value; }, appendChild(child) { this.children.push(child); } });
-    view.context.renderIssueDescriptionText = text => 'Normal: ' + text;
+    view.context.renderCmfPulseMessageText = text => 'Normal: ' + text;
     vm.runInContext(definition[0], view.context);
     const reason = 'Unsupported PPT request: <img src=x onerror=alert(1)> No report was generated.';
     const warning = view.context.appendCmfPulseMessage('assistant', reason, null, '', '', '', '', 'trend', null, true);
@@ -769,13 +883,13 @@ test('Pulse PPT preparation is cancelled and never retains a blob after its chat
     assert.equal(view.downloads, 0);
 });
 
-test('Pulse PPT downloads survive unchanged selections and tabs but expire on platform, content, preset or catalog changes', async () => {
+test('Pulse PPT downloads survive unchanged selections and tabs but expire on platform, content or catalog changes', async () => {
     const changes = {
         leaf(view) { view.element('cmfPulsePlatformSelector').querySelectorAll().find(check => check._platformTables.length === 1 && check._platformTables[0] === 'NVL-H').click(); },
         family(view) { view.element('cmfPulsePlatformSelector').querySelectorAll().find(check => check._platformTables.length === 2).click(); },
         all(view) { view.element('cmfPulsePlatformSelector').querySelectorAll()[0].click(); },
         content(view) { view.content[0].checked = false; view.context.updateCmfPulseContentSelection(); },
-        preset(view) { view.context.sendCmfPulseSuggestion('', ['design_summary'], true); },
+        contentSet(view) { view.content.forEach(check => { check.checked = check.value === 'design_summary'; }); view.context.updateCmfPulseContentSelection(); },
         catalog(view) { view.platforms[0].disabled = true; view.context.syncCmfPulseComposer(); }
     };
     for (const [name, change] of Object.entries(changes)) {
@@ -798,7 +912,7 @@ test('Pulse PPT downloads survive unchanged selections and tabs but expire on pl
         state.busy = true;
         view.context.syncCmfPulseComposer();
         view.element('cmfPulsePlatformSelector').querySelectorAll()[0].click();
-        await view.context.sendCmfPulseSuggestion('', ['design_summary'], true);
+        await view.context.sendCmfPulsePrompt();
         state.busy = false;
         view.context.syncCmfPulseComposer();
         download.link.click();
@@ -865,7 +979,7 @@ test('Pulse PPT results use the action slot without messages or feedback while o
             const container = view.element('cmfPulseMessages' + (feature === 'general' ? '' : '_' + feature));
             container.appendChild = message => rendered.push(message);
             if (feature !== 'ppt') view.context.document.createElement = tag => ({ tag, style: {}, innerHTML: '', children: [], appendChild(child) { this.children.push(child); } });
-            view.context.renderIssueDescriptionText = text => text;
+            view.context.renderCmfPulseMessageText = text => text;
             view.context.escapeHtml = text => String(text);
             const preparedDownloads = [];
             view.context.prepareCmfPulsePptxDownload = (card, url) => preparedDownloads.push({ card, url });
@@ -1094,6 +1208,18 @@ test('Pulse feature tabs route concurrent out-of-order replies back to their own
     assert.deepEqual(view.requests[2].payload.history.map(message => message.Text), ['General request', 'General answer']);
     view.complete(2, { Success: true, Answer: 'Follow-up answer' });
     await nextWork;
+});
+
+test('General Query failures keep the server reference, restore the draft and do not enter conversation history', async () => {
+    const view = createPulseConversation();
+    const work = view.context.sendCmfPulsePrompt('Count open CMFs');
+    view.complete(0, { Success: false, Message: 'Provider HTTP 503. Reference: sample-reference.' });
+    await work;
+    assert.match(view.messages.at(-1).text, /503.*sample-reference/);
+    assert.equal(view.context.getCmfPulseFeatureState('general').history.length, 0);
+    assert.equal(view.context.getCmfPulseFeatureState('general').draft, 'Count open CMFs');
+    assert.equal(view.element('cmfPulseInput').value, 'Count open CMFs');
+    assert.equal(view.element('cmfPulseSubmitBtn').disabled, false);
 });
 
 test('Pulse feature tabs keep failed requests in their original view and restore its send action', async () => {

@@ -164,8 +164,11 @@ test('debug summary uses dedicated WebMethod, fetches live HSD forum + comments 
 });
 
 const compiler = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
-for (const qualityOnly of [false, true]) {
-test(qualityOnly ? 'compiled SQA classification and completeness gate' : 'compiled debug assistant isolates forum data, orders recent evidence, and enforces brief output', {
+for (const scope of ['debug', 'quality', 'general']) {
+const qualityOnly = scope === 'quality';
+const generalOnly = scope === 'general';
+test(generalOnly ? 'General Query compiled evidence, comparison, scope and explicit failure gates'
+    : qualityOnly ? 'compiled SQA classification and completeness gate' : 'compiled debug assistant isolates forum data, orders recent evidence, and enforces brief output', {
     skip: !fs.existsSync(compiler)
 }, () => {
     const root = path.join(__dirname, '..', '..');
@@ -178,8 +181,9 @@ test(qualityOnly ? 'compiled SQA classification and completeness gate' : 'compil
             fs.copyFileSync(path.join(root, 'bin', assembly), path.join(directory, assembly));
         }
         const entry = path.join(directory, 'SightingQualityTests.cs');
-        if (qualityOnly) {
-            fs.writeFileSync(entry, 'public static class SightingQualityTests { public static void Main() { DebugSummaryServiceTests.CheckSightingQualityClassification(); System.Console.WriteLine("SQA classification and completeness checks passed."); } }');
+        if (qualityOnly || generalOnly) {
+            const method = generalOnly ? 'CheckGeneralQueryEvidenceAndFailures' : 'CheckSightingQualityClassification';
+            fs.writeFileSync(entry, 'public static class SightingQualityTests { public static void Main() { DebugSummaryServiceTests.' + method + '(); System.Console.WriteLine("Focused assistant checks passed."); } }');
         }
         const build = spawnSync(compiler, [
             '/nologo', '/target:exe', '/out:' + output, '/r:System.Web.dll',
@@ -191,7 +195,7 @@ test(qualityOnly ? 'compiled SQA classification and completeness gate' : 'compil
             ...fs.readdirSync(path.join(root, 'App_Code')).filter(file => file.endsWith('.cs'))
                 .map(file => path.join(root, 'App_Code', file)),
             path.join(__dirname, 'DebugSummaryServiceTests.cs'),
-            ...(qualityOnly ? ['/main:SightingQualityTests', entry] : [])
+            ...(qualityOnly || generalOnly ? ['/main:SightingQualityTests', entry] : [])
         ], { encoding: 'utf8', timeout: 120000 });
         assert.equal(build.status, 0, build.stdout + build.stderr);
         const run = spawnSync(output, [], { encoding: 'utf8', timeout: 30000,

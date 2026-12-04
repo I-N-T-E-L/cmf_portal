@@ -49,6 +49,9 @@ public sealed class CmfPulseReportTemplate
 public sealed class CmfGlobalAssistantResponse
 {
     public bool Success { get; set; }
+    public string Mode { get; set; }
+    public string ErrorCode { get; set; }
+    public string DiagnosticId { get; set; }
     public string Answer { get; set; }
     public string ScopeLabel { get; set; }
     public bool HasChart { get; set; }
@@ -658,7 +661,7 @@ public static class CmfGlobalAssistantService
         return matched;
     }
 
-    private static List<string> MatchPlatformsInText(string text)
+    internal static List<string> MatchPlatformsInText(string text)
     {
         List<string> matched = new List<string>();
         string lower = (text ?? string.Empty).ToLowerInvariant();
