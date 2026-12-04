@@ -12,7 +12,7 @@ Implemented in `CMF_Web_portal.aspx.cs` (`BuildPendingRecommendationContext`) an
    - Fetches the **primary sighting**, linked **promoted ticket** (if any), and **merged/duplicated target sighting** (if `merge_id` / duplicate reference is present) via live HSDES REST (`hsd.providerOrder` in config).
    - If the live HSDES API is unavailable (e.g., HTTP 401 Kerberos/token expiry, 403, or timeout), returns an actionable error message (`BuildLiveHsdUnavailableMessage`) and sets a short 8-second negative cache (cleared immediately on **Refresh**) rather than scoring incomplete SQL rows.
 2. **Article Fields, Comments & Image OCR:**
-   - Extracts full HSD fields (description, repro steps, impact, priority, exposure, `repro_on_rvp`, `sysdebug_forum`, investigation history, fix description, fixed version, up to 15 comments per article).
+   - Extracts full HSD fields (description, repro steps, impact, priority, exposure, `repro_on_rvp`, `sysdebug_forum` — falling back to `internal_summary` on promoted tickets when `sysdebug_forum` is absent — investigation history, fix description, fixed version, and up to 15 newest-first comments per article for both primary and promoted sightings, verifying inline `++++<comment_id>` chronology via `GET /rest/article/{comment_id}` timestamps).
    - Runs Vision/OCR on article image attachments (`TryFetchAndReadArticleImages`) when present to capture screenshot-only evidence.
 3. **Merged Sighting Isolation:**
    - Merged/duplicated target sighting fields are kept isolated from the primary sighting's SQA fields (e.g., a merged target's `SoC Stepping` must not leak into the current sighting's SQA checklist).

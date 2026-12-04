@@ -573,7 +573,10 @@ public static class HsdPortalService
                 return false;
             }
 
-            MergeArticleJsonIntoResult(json, result, forDebugSummary, forInsights);
+            Func<string, DateTimeOffset?> commentTimestampFetcher = forInsights
+                ? (Func<string, DateTimeOffset?>)null
+                : (commentId => TryFetchCommentTimestamp(baseUrl, commentId));
+            MergeArticleJsonIntoResult(json, result, forDebugSummary, forInsights, commentTimestampFetcher);
 
             // For merged/promoted reference tickets, only core fields (tenant, sysdebug, title, status) are needed; skip comments & image OCR for speed.
             if (lightweightReference)
@@ -756,7 +759,7 @@ public static class HsdPortalService
             + "If retrieval fails, return fetch_success=false and fetch_error. Do not guess.";
     }
 
-    private static void MergeArticleJsonIntoResult(string json, HsdArticleData result, bool forDebugSummary = false, bool forInsights = false)
+    private static void MergeArticleJsonIntoResult(string json, HsdArticleData result, bool forDebugSummary = false, bool forInsights = false, Func<string, DateTimeOffset?> fetchCommentTimestamp = null)
     {
         if (string.IsNullOrWhiteSpace(json) || result == null) return;
 
@@ -780,7 +783,7 @@ public static class HsdPortalService
                 "Provider field/history completeness is not independently certified; attachments are not inspected.");
         }
         result.UpdatedDate = Pick(fields, "updated_date", "last_updated", "last_modified", "modified_date", "date_updated", "updated_at", "revision", "version");
-        ParseInlineComments(fields, result, forDebugSummary);
+        ParseInlineComments(fields, result, forDebugSummary, fetchCommentTimestamp);
 
         object fetchSuccess = fields["fetch_success"];
         if (fetchSuccess != null && string.Equals(fetchSuccess.ToString(), "false", StringComparison.OrdinalIgnoreCase))
@@ -840,7 +843,7 @@ public static class HsdPortalService
         result.FetchError = FirstNonEmpty(Pick(fields, "fetch_error", "fetchError"), result.FetchError);
     }
 
-    private static void ParseInlineComments(IDictionary fields, HsdArticleData result, bool forDebugSummary = false)
+    private static void ParseInlineComments(IDictionary fields, HsdArticleData result, bool forDebugSummary = false, Func<string, DateTimeOffset?> fetchCommentTimestamp = null)
     {
         if (fields == null || result == null) return;
         object rawComments = fields.Contains("comments") ? fields["comments"] : null;
@@ -853,7 +856,7 @@ public static class HsdPortalService
         string commentsString = rawComments as string;
         if (commentsString != null)
         {
-            ParseInlineCommentsString(commentsString, result, forDebugSummary);
+            ParseInlineCommentsString(commentsString, result, forDebugSummary, fetchCommentTimestamp);
             return;
         }
 
@@ -883,7 +886,43 @@ public static class HsdPortalService
         }
     }
 
-    private static void ParseInlineCommentsString(string rawComments, HsdArticleData result, bool forDebugSummary)
+    private sealed class InlineCommentBlock
+    {
+        public string CommentId { get; set; }
+        public string Entry { get; set; }
+    }
+
+    private static DateTimeOffset? TryFetchCommentTimestamp(string baseUrl, string commentId)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(commentId)) return null;
+        try
+        {
+            string url = baseUrl.TrimEnd('/') + "/" + Uri.EscapeUriString(commentId.Trim());
+            string json = HttpGetSspi(url, 6000);
+            if (string.IsNullOrWhiteSpace(json)) return null;
+
+            JavaScriptSerializer serializer = new JavaScriptSerializer();
+            serializer.MaxJsonLength = int.MaxValue;
+            IDictionary root = serializer.DeserializeObject(json) as IDictionary;
+            if (root == null) return null;
+
+            IDictionary fields = FindArticleFieldDictionary(root) ?? root;
+            string rawDate = Pick(fields, "updated_date", "submitted_date", "created_date", "last_modified", "date");
+            DateTimeOffset parsed;
+            if (!string.IsNullOrWhiteSpace(rawDate)
+                && DateTimeOffset.TryParse(rawDate, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out parsed))
+            {
+                return parsed;
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("HSD comment_id timestamp lookup failed for {0}: {1}", commentId, ex.Message);
+        }
+        return null;
+    }
+
+    private static void ParseInlineCommentsString(string rawComments, HsdArticleData result, bool forDebugSummary, Func<string, DateTimeOffset?> fetchCommentTimestamp = null)
     {
         if (string.IsNullOrWhiteSpace(rawComments) || result == null) return;
         if (result.Comments == null) result.Comments = new List<string>();
@@ -893,41 +932,106 @@ public static class HsdPortalService
 
         int maxCount = forDebugSummary ? MaxDebugSummaryComments : MaxComments;
         int maxChars = forDebugSummary ? DebugCommentMaxChars : CommentMaxChars;
-        var parsedBlocks = new List<string>();
+        var parsedBlocks = new List<InlineCommentBlock>();
 
         if (System.Text.RegularExpressions.Regex.IsMatch(normalized, @"(?m)^\+{4}\s*\d+"))
         {
             // HSDES inline comments are formatted as "++++<comment_id> <author>\n<body>" blocks
-            // with non-incremental comment IDs. Detect direction if first/last blocks contain explicit dates;
-            // otherwise reverse HSDES's standard oldest-first sequence so newest comments come first.
+            // with non-incremental comment IDs. Verify direction via live GET /rest/article/{comment_id}
+            // timestamps on the first and last blocks (in parallel) when available, so newest comments are
+            // always selected accurately and the latest comment carries its real timestamp for staleness checks.
             string[] chunks = System.Text.RegularExpressions.Regex.Split(normalized, @"(?m)(?=^\+{4}\s*\d+)");
             foreach (string chunk in chunks)
             {
                 if (string.IsNullOrWhiteSpace(chunk)) continue;
                 var match = System.Text.RegularExpressions.Regex.Match(
                     chunk,
-                    @"^\+{4}\s*\d+[ \t]*([^\n]*)(?:\n([\s\S]*))?$");
-                string author = match.Success ? match.Groups[1].Value.Trim() : string.Empty;
-                string body = match.Success ? match.Groups[2].Value : chunk;
+                    @"^\+{4}\s*(\d+)[ \t]*([^\n]*)(?:\n([\s\S]*))?$");
+                string commentId = match.Success ? match.Groups[1].Value.Trim() : string.Empty;
+                string author = match.Success ? match.Groups[2].Value.Trim() : string.Empty;
+                string body = match.Success ? match.Groups[3].Value : chunk;
                 string cleanedBody = CleanCommentText(body);
                 if (string.IsNullOrWhiteSpace(cleanedBody)) continue;
 
                 string entry = string.IsNullOrWhiteSpace(author)
                     ? cleanedBody
                     : "[" + author + "]: " + cleanedBody;
-                parsedBlocks.Add(Truncate(entry, maxChars));
+                parsedBlocks.Add(new InlineCommentBlock
+                {
+                    CommentId = commentId,
+                    Entry = Truncate(entry, maxChars)
+                });
             }
 
-            if (parsedBlocks.Count > 1)
+            DateTimeOffset? newestTimestamp = null;
+            if (parsedBlocks.Count == 1)
             {
-                DateTimeOffset firstDate;
-                DateTimeOffset lastDate;
-                bool alreadyNewestFirst = TryExtractInlineBlockDate(parsedBlocks[0], out firstDate)
-                    && TryExtractInlineBlockDate(parsedBlocks[parsedBlocks.Count - 1], out lastDate)
-                    && firstDate > lastDate;
-                if (!alreadyNewestFirst)
+                if (fetchCommentTimestamp != null && !string.IsNullOrWhiteSpace(parsedBlocks[0].CommentId))
                 {
-                    parsedBlocks.Reverse();
+                    newestTimestamp = fetchCommentTimestamp(parsedBlocks[0].CommentId);
+                }
+            }
+            else if (parsedBlocks.Count > 1)
+            {
+                DateTimeOffset? firstApiDate = null;
+                DateTimeOffset? lastApiDate = null;
+                string firstId = parsedBlocks[0].CommentId;
+                string lastId = parsedBlocks[parsedBlocks.Count - 1].CommentId;
+
+                if (fetchCommentTimestamp != null && !string.IsNullOrWhiteSpace(firstId) && !string.IsNullOrWhiteSpace(lastId))
+                {
+                    if (string.Equals(firstId, lastId, StringComparison.Ordinal))
+                    {
+                        firstApiDate = fetchCommentTimestamp(firstId);
+                        lastApiDate = firstApiDate;
+                    }
+                    else
+                    {
+                        var firstTask = System.Threading.Tasks.Task.Run(() => fetchCommentTimestamp(firstId));
+                        var lastTask = System.Threading.Tasks.Task.Run(() => fetchCommentTimestamp(lastId));
+                        try { System.Threading.Tasks.Task.WaitAll(firstTask, lastTask); } catch { }
+                        if (firstTask.Status == System.Threading.Tasks.TaskStatus.RanToCompletion) firstApiDate = firstTask.Result;
+                        if (lastTask.Status == System.Threading.Tasks.TaskStatus.RanToCompletion) lastApiDate = lastTask.Result;
+                    }
+                }
+
+                if (firstApiDate.HasValue && lastApiDate.HasValue)
+                {
+                    if (firstApiDate.Value > lastApiDate.Value)
+                    {
+                        newestTimestamp = firstApiDate.Value;
+                    }
+                    else
+                    {
+                        parsedBlocks.Reverse();
+                        newestTimestamp = lastApiDate.Value;
+                    }
+                }
+                else
+                {
+                    DateTimeOffset firstDate;
+                    DateTimeOffset lastDate;
+                    bool alreadyNewestFirst = TryExtractInlineBlockDate(parsedBlocks[0].Entry, out firstDate)
+                        && TryExtractInlineBlockDate(parsedBlocks[parsedBlocks.Count - 1].Entry, out lastDate)
+                        && firstDate > lastDate;
+                    if (!alreadyNewestFirst)
+                    {
+                        parsedBlocks.Reverse();
+                        newestTimestamp = lastApiDate;
+                    }
+                    else
+                    {
+                        newestTimestamp = firstApiDate;
+                    }
+                }
+            }
+
+            if (parsedBlocks.Count > 0 && newestTimestamp.HasValue)
+            {
+                string stamp = "[" + newestTimestamp.Value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) + "] ";
+                if (!parsedBlocks[0].Entry.StartsWith(stamp, StringComparison.Ordinal))
+                {
+                    parsedBlocks[0].Entry = stamp + parsedBlocks[0].Entry;
                 }
             }
         }
@@ -936,7 +1040,7 @@ public static class HsdPortalService
             string cleaned = CleanCommentText(normalized);
             if (!string.IsNullOrWhiteSpace(cleaned))
             {
-                parsedBlocks.Add(Truncate(cleaned, maxChars));
+                parsedBlocks.Add(new InlineCommentBlock { Entry = Truncate(cleaned, maxChars) });
             }
         }
 
@@ -951,13 +1055,13 @@ public static class HsdPortalService
             }
         }
 
-        foreach (string block in parsedBlocks)
+        foreach (InlineCommentBlock block in parsedBlocks)
         {
             if (result.Comments.Count >= maxCount) break;
-            string dedupeKey = NormalizeCommentForDedupe(block);
+            string dedupeKey = NormalizeCommentForDedupe(block.Entry);
             if (seen.Contains(dedupeKey)) continue;
             seen.Add(dedupeKey);
-            result.Comments.Add(block);
+            result.Comments.Add(block.Entry);
         }
     }
 

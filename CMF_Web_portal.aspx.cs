@@ -11615,8 +11615,24 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
                         if (!string.IsNullOrWhiteSpace(hsdPromoted.Status)) builder.AppendLine("Promoted Bug Status: " + hsdPromoted.Status.Trim());
                         if (!string.IsNullOrWhiteSpace(hsdPromoted.FixedVersion)) builder.AppendLine("Promoted Bug Fixed Version: " + hsdPromoted.FixedVersion.Trim());
                         if (!string.IsNullOrWhiteSpace(hsdPromoted.FixDescription)) builder.AppendLine("Promoted Bug Fix Description: " + hsdPromoted.FixDescription.Trim());
-                        if (!string.IsNullOrWhiteSpace(hsdPromoted.InvestigationHistory)) builder.AppendLine("Promoted Bug Investigation History: " + hsdPromoted.InvestigationHistory.Trim());
-                        if (!string.IsNullOrWhiteSpace(hsdPromoted.SysdebugForum)) builder.AppendLine("Promoted Bug Debug Notes: " + hsdPromoted.SysdebugForum.Trim());
+                        string promotedDebugNotes = !string.IsNullOrWhiteSpace(hsdPromoted.SysdebugForum)
+                            ? hsdPromoted.SysdebugForum.Trim()
+                            : (!string.IsNullOrWhiteSpace(hsdPromoted.InternalSummary) ? hsdPromoted.InternalSummary.Trim() : string.Empty);
+                        if (!string.IsNullOrWhiteSpace(promotedDebugNotes)) builder.AppendLine("Promoted Bug Debug Notes: " + promotedDebugNotes);
+                        if (hsdPromoted.Comments != null && hsdPromoted.Comments.Count > 0)
+                        {
+                            builder.AppendLine("Promoted Bug Discussion Comments (newest-first, " + hsdPromoted.Comments.Count + " shown):");
+                            for (int i = 0; i < hsdPromoted.Comments.Count; i++)
+                            {
+                                string label = i == 0 ? "#1 (newest)" : "#" + (i + 1);
+                                builder.AppendLine("  [" + label + "] " + hsdPromoted.Comments[i]);
+                            }
+                        }
+                        if (!string.IsNullOrWhiteSpace(hsdPromoted.InvestigationHistory)
+                            && (hsdPromoted.Comments == null || hsdPromoted.Comments.Count == 0 || !hsdPromoted.InvestigationHistory.TrimStart().StartsWith("++++", StringComparison.Ordinal)))
+                        {
+                            builder.AppendLine("Promoted Bug Investigation History: " + hsdPromoted.InvestigationHistory.Trim());
+                        }
                     }
                 }
 

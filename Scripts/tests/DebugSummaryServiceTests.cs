@@ -1830,7 +1830,7 @@ public static class DebugSummaryServiceTests
         Check(recent.Comments[0].Length > 700, "Debug comments were truncated unexpectedly.");
         var shared = new HsdArticleData { Comments = new List<string>() };
         typeof(HsdPortalService).GetMethod("ParseInlineComments", BindingFlags.NonPublic | BindingFlags.Static)
-            .Invoke(null, new object[] { new Hashtable { {"comments", many} }, shared, false });
+            .Invoke(null, new object[] { new Hashtable { {"comments", many} }, shared, false, null });
         Check(shared.Comments.Count == 12 && shared.Comments[0].EndsWith("Day 1"),
             "The shared comment parser did not retain inline comments within MaxComments.");
 
@@ -1850,12 +1850,16 @@ public static class DebugSummaryServiceTests
                 inlineBlocks.AppendLine("<p>Update #" + (idx + 1) + " from log check.</p>");
             }
         }
-        var inlineStringArticle = new HsdArticleData { Comments = new List<string>() };
+        var inlineStringArticle = new HsdArticleData { FetchSuccess = true, Comments = new List<string>() };
+        Func<string, DateTimeOffset?> oldestFirstTimestamps = cid =>
+            cid == "1668030985" ? (DateTimeOffset?)new DateTimeOffset(2026, 11, 20, 10, 0, 0, TimeSpan.Zero)
+            : cid == "1567421469" ? (DateTimeOffset?)new DateTimeOffset(2026, 12, 3, 16, 18, 43, TimeSpan.Zero)
+            : null;
         typeof(HsdPortalService).GetMethod("ParseInlineComments", BindingFlags.NonPublic | BindingFlags.Static)
-            .Invoke(null, new object[] { new Hashtable { {"comments", inlineBlocks.ToString()} }, inlineStringArticle, true });
+            .Invoke(null, new object[] { new Hashtable { {"comments", inlineBlocks.ToString()} }, inlineStringArticle, true, oldestFirstTimestamps });
         Check(inlineStringArticle.Comments.Count == 10,
             "String-typed inline comments should retain the latest 10 blocks for debug summary (got " + inlineStringArticle.Comments.Count + ").");
-        Check(inlineStringArticle.Comments[0].StartsWith("[engineer12]: ")
+        Check(inlineStringArticle.Comments[0].StartsWith("[2026-12-03T16:18:43Z] [engineer12]: ")
             && inlineStringArticle.Comments[0].Contains("v32.0.101.9094")
             && inlineStringArticle.Comments[0].Contains("W7CN07WW-FVT2")
             && inlineStringArticle.Comments[0].Contains("0x1A2B")
@@ -1864,17 +1868,21 @@ public static class DebugSummaryServiceTests
             && inlineStringArticle.Comments[0].Contains("<dev@intel.com>")
             && !inlineStringArticle.Comments[0].Contains("<div>")
             && !inlineStringArticle.Comments[0].Contains("color:red"),
-            "Latest string-typed inline comment lost versions/paths or failed to strip HTML: " + inlineStringArticle.Comments[0]);
+            "Latest string-typed inline comment lost versions/paths, timestamp stamp, or failed to strip HTML: " + inlineStringArticle.Comments[0]);
         Check(inlineStringArticle.Comments[9].StartsWith("[engineer3]: "),
             "Oldest-first reversal did not select the 10 newest comments (10th was: " + inlineStringArticle.Comments[9] + ").");
+        DateTimeOffset inlineLatestDate;
+        Check(HsdPortalService.TryExtractLatestDebugActivityDate(inlineStringArticle, out inlineLatestDate)
+            && inlineLatestDate.Year == 2026 && inlineLatestDate.Month == 12 && inlineLatestDate.Day == 3,
+            "Stamped comment_id timestamp on inline comments should drive TryExtractLatestDebugActivityDate for 5-day staleness.");
 
-        // Verify newest-first inline string comments with dates are NOT reversed
-        string newestFirstInline = "++++1567421469 eng_new\n2026-12-03 Latest fix validated on IFWI 1.2.3.\n++++1567412544 eng_old\n2026-11-29 Initial triage started.";
-        var newestFirstArticle = new HsdArticleData { Comments = new List<string>() };
+        // Verify flipped newest-first inline string comments (no dates in text) are NOT reversed when comment_id timestamps show first > last
+        string flippedNewestFirstInline = "++++1567421469 eng_new\nLatest fix validated on IFWI 1.2.3.\n++++1668030985 eng_old\nInitial triage started.";
+        var newestFirstArticle = new HsdArticleData { FetchSuccess = true, Comments = new List<string>() };
         typeof(HsdPortalService).GetMethod("ParseInlineComments", BindingFlags.NonPublic | BindingFlags.Static)
-            .Invoke(null, new object[] { new Hashtable { {"comments", newestFirstInline} }, newestFirstArticle, true });
-        Check(newestFirstArticle.Comments.Count == 2 && newestFirstArticle.Comments[0].StartsWith("[eng_new]: "),
-            "Already newest-first inline comments with dates should not be reversed.");
+            .Invoke(null, new object[] { new Hashtable { {"comments", flippedNewestFirstInline} }, newestFirstArticle, true, oldestFirstTimestamps });
+        Check(newestFirstArticle.Comments.Count == 2 && newestFirstArticle.Comments[0].StartsWith("[2026-12-03T16:18:43Z] [eng_new]: "),
+            "Newest-first inline comments verified by comment_id timestamps must not be reversed: " + newestFirstArticle.Comments[0]);
 
         // Verify internal_summary applies ONLY to promoted tickets, handles JSON arrays, and FormatForDebugSummary excludes fix_description
         var promotedParsed = new HsdArticleData { FetchSuccess = true, ArticleId = "14029217152", Comments = new List<string>() };
