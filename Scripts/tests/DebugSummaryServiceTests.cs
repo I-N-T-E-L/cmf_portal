@@ -250,6 +250,20 @@ public static class DebugSummaryServiceTests
         result = run(text => { throw new InvalidOperationException("Provider HTTP 503; bearer do-not-expose-this-secret"); }, approve);
         Check(!result.Success && result.ErrorCode == "general-generate" && result.Message.Contains("503") && !result.Message.Contains("do-not-expose")
             && !string.IsNullOrEmpty(result.DiagnosticId) && result.Answer == null, "Provider failures need a safe explicit error and diagnostic reference, never a successful fallback.");
+        foreach (string quotaStage in new[] { "generate", "verify" })
+        {
+            result = CmfGeneralQueryService.Failure(quotaStage, new InvalidOperationException(
+                "GNAI request failed (429 Too Many Requests): Individual daily cost limit of 30.000000 reached. bearer do-not-expose-this-secret"));
+            Check(!result.Success && result.ErrorCode == "general-" + quotaStage && result.Answer == null
+                && result.Message.Contains("daily spending limit") && result.Message.Contains("https://gnai.intel.com/user")
+                && result.Message.Contains("restarting IIS will not reset") && result.Message.Contains("429")
+                && !result.Message.Contains("Please retry") && !result.Message.Contains("do-not-expose")
+                && !string.IsNullOrEmpty(result.DiagnosticId),
+                "Daily quota failures must explain the account action without suggesting an immediate retry or exposing provider secrets.");
+        }
+        result = CmfGeneralQueryService.Failure("generate", new InvalidOperationException("Provider HTTP 429: requests per minute limit exceeded"));
+        Check(result.Message.Contains("Wait before retrying") && !result.Message.Contains("daily spending limit"),
+            "A temporary 429 must not be misreported as exhausted daily spending quota.");
         result = CmfGeneralQueryService.RunQuery("Count open CMFs", platforms[0], "Dashboard", null, platforms,
             (tables, question) => { throw new InvalidOperationException("Unavailable database"); }, text => valid, approve);
         Check(!result.Success && result.ErrorCode == "general-data" && result.Answer == null, "Database failures must not become zero or partial counts.");

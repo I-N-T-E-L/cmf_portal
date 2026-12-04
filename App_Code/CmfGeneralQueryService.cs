@@ -596,6 +596,14 @@ public static class CmfGeneralQueryService
             : stage == "verify-format" ? "The evidence reviewer returned an invalid format. No unverified answer was published. Please retry."
             : "The AI provider could not complete the request. Please retry.";
         Match status = Regex.Match(exception.Message ?? string.Empty, @"\b(?:HTTP\s*)?(400|401|403|404|408|413|429|500|502|503|504)\b", RegexOptions.IgnoreCase);
+        if (status.Success && status.Groups[1].Value == "429" && (stage == "generate" || stage == "verify"))
+        {
+            bool dailyQuota = Regex.IsMatch(exception.Message ?? string.Empty,
+                @"\bdaily\s+cost\s+limit\b[^\r\n]{0,120}\breached\b", RegexOptions.IgnoreCase);
+            message = dailyQuota
+                ? "The configured GNAI account has reached its daily spending limit. Check https://gnai.intel.com/user and wait for the quota to reset or request a limit increase. Retrying or restarting IIS will not reset this limit."
+                : "The AI provider is limiting requests. Wait before retrying. If this continues, check usage and limits at https://gnai.intel.com/user.";
+        }
         if (status.Success && (stage == "generate" || stage == "verify")) message += " Provider HTTP " + status.Groups[1].Value + ".";
         if (Regex.IsMatch(exception.Message ?? string.Empty, "timed?\\s*out|timeout", RegexOptions.IgnoreCase)) message += " The request timed out.";
         if (!saved) message += " Diagnostic file could not be saved; check the server trace.";
