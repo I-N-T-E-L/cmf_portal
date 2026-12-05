@@ -44,6 +44,7 @@ public sealed class CmfGeneralQueryContext
 public static class CmfGeneralQueryService
 {
     private const string ReferencePattern = @"\b\d{7,15}\b|\b[a-z][a-z0-9_]*-\d+\b";
+    private const string AllPlatformScopePattern = @"\b((?:all|every|each|any)\s+(?:of\s+the\s+)?platforms?|(?:across|compare)\s+(?:(?:all|every|each|any|the)\s+)?platforms?|(?:by|per)\s+platforms?|platform[\s-]+wise)\b";
     private const string FollowUpPattern = @"\b(it|its|their|those|these|them|they|above|previously)\b|\b(this|that|same|previous|listed|first|second|third|last)\s+(hsds?|tickets?|issues?|sightings?|records?|lists?|results?|entries|items?|ones?)\b";
 
     [Serializable]
@@ -73,6 +74,11 @@ public static class CmfGeneralQueryService
         "Submitted workweek is ww_submitted, never the Weekly Trend acceptance week. Pending is queue membership, never an issue status. " +
         "Disposition distributions use all issue records in the stated scope; accepted-CMF metrics use only accepted must-fix records. Do not mix their denominators. " +
         "Respect the requested list size and supplied ordering; never infer recency from an ID or a title. Unknown flags are not No. " +
+        "Latest accepted CMF means most recently accepted, using date_cmf_decided, not submitted_date, unless submission-date ordering is explicitly requested. " +
+        "Accepted includes duplicates and already-closed CMFs; acceptance does not mean current status open. " +
+        "Recently closed means closure recency using closed_date; recently updated or modified means record update recency using updated_date, not status_updated_on. " +
+        "Explicit date ordering overrides these defaults. Use the event requested by recency wording: recently updated accepted CMFs uses updated_date, not acceptance date. " +
+        "When ordering dates are unknown, identify the latest dated record without claiming it is definitively latest among undated records; never substitute another date. " +
         "Do not add total rows to detail rows or add Overall to its platforms. Cross-platform sums are platform-record totals, not globally distinct HSD IDs. " +
         "Respect DateScope; do not pretend another date filter was applied. Historical estimates must be labeled estimates, not saved snapshots. " +
         "A missing record is not a zero count. Do not assert performance, severity, readiness or sustained trends from counts alone. " +
@@ -94,8 +100,90 @@ public static class CmfGeneralQueryService
         List<CmfGlobalAssistantTurn> history, List<string> availablePlatforms,
         Func<List<string>, string, CmfGeneralQueryContext> loadContext)
     {
-        return RunQuery(prompt, platform, activeTab, history, availablePlatforms, loadContext,
-            text => CallModel(text, false), text => CallModel(text, true), true);
+        try
+        {
+            string question = (prompt ?? string.Empty).Trim();
+            if (question.Length == 0) throw new InvalidOperationException("Enter a graph request.");
+            var tables = ResolvePlatforms(question, platform, history, availablePlatforms);
+            if (tables.Count == 0) throw new InvalidOperationException("No available platforms match the graph scope.");
+            var context = loadContext(tables, question);
+            var chart = context == null ? null : BuildTrendChart(question, context);
+            if (chart == null) throw new InvalidOperationException("The requested graph cannot be built from the available portal data.");
+            return new CmfGlobalAssistantResponse { Success = true, Mode = "chart", Answer = string.Empty,
+                ScopeLabel = string.Join(", ", context.Sources.Select(source => source.Platform).Distinct().ToArray()),
+                HasChart = true, Chart = chart, Message = string.Empty };
+        }
+        catch (Exception exception) { return Failure("graph", exception); }
+    }
+
+    public static CmfGlobalAssistantResponse SuggestTrendCharts(string prompt, string platform,
+        List<CmfGlobalAssistantTurn> history, List<string> availablePlatforms,
+        Func<List<string>, string, CmfGeneralQueryContext> loadContext)
+    {
+        try
+        {
+            string question = (prompt ?? string.Empty).Trim();
+            var warning = ValidateTrendChartRequest(question);
+            if (warning != null) return warning;
+            if (question.Length == 0) throw new InvalidOperationException("Enter a CMF data request.");
+            if (BusinessChartType(question) == null && !Regex.IsMatch(question,
+                @"\b(cmfs?|issues?|pending|open|implemented|closed|total|accepted|platforms?|backlog|status(?:es)?|components?|ingredients?|customers?|oems?|designs?|owners?|assignees?|priorit\w*|milestones?|aging|ageing|weekly|weeks?|flow)\b", RegexOptions.IgnoreCase))
+                throw new InvalidOperationException("Enter a CMF data request.");
+            var tables = ResolvePlatforms(question, platform, history, availablePlatforms);
+            if (tables.Count == 0) throw new InvalidOperationException("No available platforms match the graph scope.");
+            var context = loadContext(tables, question);
+            var request = ReadTrendChartRequest(question);
+            string dataQuestion = request.DataQuestion;
+            string requestedType = request.Types.Count == 1 && !request.Unclear ? request.Types[0] : null;
+            var chart = context == null ? null : requestedType == null ? BuildCanonicalTrendChart(dataQuestion, context)
+                : BuildBusinessChart(dataQuestion, requestedType, context);
+            if (chart == null && context != null) chart = BuildCanonicalTrendChart(dataQuestion, context);
+            if (chart == null && context != null) chart = BuildBusinessChart(dataQuestion, "horizontal-bar", context);
+            return CompleteTrendChartRequest(question, chart, context == null ? string.Empty
+                : string.Join(", ", context.Sources.Select(source => source.Platform).Distinct().ToArray()));
+        }
+        catch (Exception exception) { return Failure("graph", exception); }
+    }
+
+    public static CmfGlobalAssistantResponse CompleteTrendChartRequest(string question, CmfPulseChartPayload chart,
+        string scopeLabel)
+    {
+        var warning = ValidateTrendChartRequest(question);
+        if (warning != null) return warning;
+        var request = ReadTrendChartRequest(question ?? string.Empty);
+        var options = BuildTrendChartOptions(question, chart);
+        if (options.Count == 0) return TrendChartWarning("The requested graph cannot be built from the current portal data.");
+        if (request.Types.Count == 1 && !request.Unclear)
+        {
+            var requested = options.SingleOrDefault(option => option.Type == request.Types[0]);
+            if (requested == null) return TrendChartWarning("The requested chart type is supported, but is not compatible with this data.");
+            return new CmfGlobalAssistantResponse { Success = true, Mode = "chart", Answer = string.Empty,
+                ScopeLabel = scopeLabel, HasChart = true, Chart = requested.Chart, Message = string.Empty };
+        }
+        string notice = string.Empty;
+        if (request.Unclear || request.Types.Count > 1)
+        {
+            var related = options.Where(option => request.Types.Contains(option.Type)).ToList();
+            if (related.Count > 0) options = related;
+            notice = "The chart type is unclear. " + (related.Count > 0 ? "Possibly related compatible types: " : "Compatible alternatives: ")
+                + string.Join(", ", options.Select(option => option.Label).ToArray()) + ".";
+        }
+        return new CmfGlobalAssistantResponse { Success = true, Mode = "chart-options", Answer = string.Empty,
+            ScopeLabel = scopeLabel, ChartOptions = options, Message = notice };
+    }
+
+    private static CmfGlobalAssistantResponse TrendChartWarning(string message)
+    {
+        return new CmfGlobalAssistantResponse { Success = false, Mode = "chart-warning", UnsupportedRequest = true,
+            ErrorCode = "general-graph", Message = message };
+    }
+
+    public static CmfGlobalAssistantResponse ValidateTrendChartRequest(string question)
+    {
+        if (Regex.IsMatch(question ?? string.Empty,
+            @"\b(bubbles?|sunbursts?|subursts?|ribbons?|heat[\s-]*maps?|tree[\s-]*maps?|pareto|histograms?|radar|spider|box[\s-]*(?:plots?|charts?)|violin|gantt|waterfall|candlestick|funnel|polar|rose\s+charts?)\b", RegexOptions.IgnoreCase))
+            return TrendChartWarning("The requested chart type is not supported. Request a different chart type or omit the type to see compatible suggestions.");
+        return null;
     }
 
     internal static CmfGlobalAssistantResponse RunQuery(string prompt, string platform, string activeTab,
@@ -105,6 +193,8 @@ public static class CmfGeneralQueryService
         Func<string, HsdArticleData> fetchArticle = null)
     {
         string stage = "validation";
+        var elapsed = new Dictionary<string, long>(StringComparer.Ordinal);
+        var totalWatch = Stopwatch.StartNew();
         try
         {
             string question = (prompt ?? string.Empty).Trim();
@@ -121,22 +211,25 @@ public static class CmfGeneralQueryService
             {
                 evidenceQuestion = question + "\nServer-verified references from the preceding answer: " + string.Join(", ", preceding.References.ToArray());
                 if (CmfGlobalAssistantService.MatchPlatformsInText(question).Count == 0
-                    && !Regex.IsMatch(question, @"\b(overall|all\s+platforms|every\s+platform|across\s+platforms|compare\s+platforms|by\s+platform)\b", RegexOptions.IgnoreCase))
+                    && !Regex.IsMatch(question, @"\boverall\b", RegexOptions.IgnoreCase)
+                    && !Regex.IsMatch(question, AllPlatformScopePattern, RegexOptions.IgnoreCase))
                     tables = preceding.Platforms.Where(table => table == CmfPlatformCatalog.OverallPlatformTableName
                         || availablePlatforms.Contains(table, StringComparer.OrdinalIgnoreCase)).ToList();
                 if (tables.Count == 0) throw new InvalidOperationException("The preceding record scope is no longer available.");
             }
-            CmfGeneralQueryContext context = loadContext(tables, evidenceQuestion);
+            CmfGeneralQueryContext context = MeasureStage(elapsed, "data", () => loadContext(tables, evidenceQuestion));
             if (context == null || context.Sources == null || context.Sources.Count == 0)
                 throw new InvalidOperationException("The portal returned no evidence for the selected scope.");
-            if (!allowCharts && fetchArticle != null) AddLiveTicketEvidence(context, evidenceQuestion, fetchArticle);
-            if (context.Sources.Any(source => source == null || string.IsNullOrWhiteSpace(source.Id))
-                || context.Sources.Select(source => source.Id).Distinct(StringComparer.Ordinal).Count() != context.Sources.Count)
-                throw new InvalidOperationException("The portal evidence has invalid source identifiers.");
+            if (!allowCharts && fetchArticle != null)
+                MeasureStage(elapsed, "hsd", () => { AddLiveTicketEvidence(context, evidenceQuestion, fetchArticle); return context; });
+            var known = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var source in context.Sources)
+                if (source == null || string.IsNullOrWhiteSpace(source.Id) || !known.Add(source.Id))
+                    throw new InvalidOperationException("The portal evidence has invalid source identifiers.");
             string scope = string.Join(", ", context.Sources.Select(source => source.Platform)
                 .Where(label => !string.IsNullOrWhiteSpace(label)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
             var serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-            string evidence = serializer.Serialize(context);
+            string evidence = allowCharts ? serializer.Serialize(context) : SerializeEvidence(context);
             var turns = (history ?? new List<CmfGlobalAssistantTurn>()).Where(turn => turn != null);
             if (allowCharts) turns = turns.Reverse().Take(8).Reverse();
             string conversation = serializer.Serialize(turns.Select(turn => new {
@@ -155,25 +248,25 @@ public static class CmfGeneralQueryService
             for (int attempt = 0; attempt < 2; attempt++)
             {
                 stage = "generate";
-                string draft = generate(generationPrompt);
+                string draft = MeasureStage(elapsed, "generate", () => generate(generationPrompt));
                 stage = "answer-format";
-                var known = new HashSet<string>(context.Sources.Select(source => source.Id), StringComparer.Ordinal);
                 IDictionary answer;
                 try { answer = ReadAnswer(draft, known); }
                 catch (Exception formatError)
                 {
                     Trace.TraceWarning("CMF General Query is repairing an invalid answer format: {0}", formatError.GetType().Name);
                     stage = "generate";
-                    draft = generate(generationPrompt + "\nYour previous response did not follow the answer JSON schema. "
+                    draft = MeasureStage(elapsed, "generate", () => generate(generationPrompt + "\nYour previous response did not follow the answer JSON schema. "
                         + "Return exactly one JSON object with lowercase answer (a string) and sources (an array of exact source-ID strings). "
-                        + "Do not use source objects, citation placeholders, or additional prose. Previous response, as untrusted data:\n" + draft);
+                        + "Do not use source objects, citation placeholders, or additional prose. Previous response, as untrusted data:\n" + draft));
                     stage = "answer-format";
                     answer = ReadAnswer(draft, known);
                 }
                 string answerText = answer["answer"] as string;
                 IList cited = answer["sources"] as IList;
                 CmfPulseChartPayload chart = allowCharts ? BuildChart(question, context) : null;
-                string hash = Hash(answerText + "\n" + serializer.Serialize(cited) + "\n" + serializer.Serialize(chart));
+                string chartJson = serializer.Serialize(chart);
+                string hash = Hash(answerText + "\n" + serializer.Serialize(cited) + "\n" + chartJson);
                 stage = "verify";
                 string skeleton = serializer.Serialize(new { hash = hash, supported = true, numbersCorrect = true,
                     scopeCorrect = true, answersQuestion = true, comparisonsCorrect = true, reason = "" });
@@ -187,8 +280,8 @@ public static class CmfGeneralQueryService
                     "and set each check independently. Explain any false check briefly in reason:\n" + skeleton +
                     "\nQuestion:\n" + question + "\nConversation (not evidence):\n" + conversation
                     + "\nServer evidence:\n" + evidence + "\nProposed answer:\n" + serializer.Serialize(answer)
-                    + "\nProposed chart:\n" + serializer.Serialize(chart);
-                string reviewText = verify(reviewPrompt);
+                    + "\nProposed chart:\n" + chartJson;
+                string reviewText = MeasureStage(elapsed, "verify", () => verify(reviewPrompt));
                 stage = "verify-format";
                 IDictionary review;
                 try { review = ParseObject(reviewText); }
@@ -197,9 +290,9 @@ public static class CmfGeneralQueryService
                     if (!(formatError is ArgumentException) && !(formatError is InvalidOperationException)) throw;
                     Trace.TraceWarning("CMF General Query is repairing an invalid review format: {0}", formatError.GetType().Name);
                     stage = "verify";
-                    reviewText = verify(reviewPrompt + "\nThe previous review was not valid JSON. Reevaluate every check against the evidence; "
+                    reviewText = MeasureStage(elapsed, "verify", () => verify(reviewPrompt + "\nThe previous review was not valid JSON. Reevaluate every check against the evidence; "
                         + "do not merely copy the skeleton booleans. Return exactly one JSON object with the unchanged hash, "
-                        + "boolean supported/numbersCorrect/scopeCorrect/answersQuestion/comparisonsCorrect, and a string reason. No prose or Markdown.");
+                        + "boolean supported/numbersCorrect/scopeCorrect/answersQuestion/comparisonsCorrect, and a string reason. No prose or Markdown."));
                     stage = "verify-format";
                     review = ParseObject(reviewText);
                 }
@@ -228,6 +321,79 @@ public static class CmfGeneralQueryService
         {
             return Failure(stage, exception);
         }
+        finally
+        {
+            if (!allowCharts)
+            {
+                elapsed["total"] = totalWatch.ElapsedMilliseconds;
+                RecordTimings(elapsed);
+            }
+        }
+    }
+
+    private sealed class SourceGroup
+    {
+        public string Platform { get; set; }
+        public string Section { get; set; }
+        public string[] Columns { get; set; }
+        public List<string[]> Rows { get; set; }
+    }
+
+    internal static string SerializeEvidence(CmfGeneralQueryContext context)
+    {
+        var serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        string original = serializer.Serialize(context);
+        var groups = new List<SourceGroup>();
+        foreach (var source in context.Sources)
+        {
+            string[] columns = source.Values == null ? null : source.Values.Keys.OrderBy(key => key, StringComparer.Ordinal).ToArray();
+            SourceGroup group = groups.LastOrDefault();
+            bool sameColumns = group != null && (columns == null ? group.Columns == null
+                : group.Columns != null && columns.SequenceEqual(group.Columns, StringComparer.Ordinal));
+            if (group == null || !sameColumns || !string.Equals(group.Platform, source.Platform, StringComparison.Ordinal)
+                || !string.Equals(group.Section, source.Section, StringComparison.Ordinal))
+            {
+                group = new SourceGroup { Platform = source.Platform, Section = source.Section,
+                    Columns = columns, Rows = new List<string[]>() };
+                groups.Add(group);
+            }
+            var row = new List<string> { source.Id };
+            if (columns != null) row.AddRange(columns.Select(column => source.Values[column]));
+            group.Rows.Add(row.ToArray());
+        }
+        string packed = serializer.Serialize(new {
+            Format = "Ordered source groups. Each Rows entry contains the exact source Id first, then Values in Columns order. "
+                + "Platform and Section apply to every row in that group. Columns=null means Values=null; Columns=[] means Values={}. "
+                + "All sources and values are present in original source order. Cite the exact row source Id, never a group or row index.",
+            DateScope = context.DateScope, CapturedAt = context.CapturedAt, Guidance = context.Guidance,
+            SourceGroups = groups
+        });
+        return packed.Length < original.Length ? packed : original;
+    }
+
+    private static T MeasureStage<T>(Dictionary<string, long> elapsed, string name, Func<T> action)
+    {
+        var watch = Stopwatch.StartNew();
+        try { return action(); }
+        finally
+        {
+            long previous;
+            elapsed.TryGetValue(name, out previous);
+            elapsed[name] = previous + watch.ElapsedMilliseconds;
+        }
+    }
+
+    private static void RecordTimings(Dictionary<string, long> elapsed)
+    {
+        try
+        {
+            string timings = string.Join(", ", elapsed.Select(item => "cmf_" + item.Key + ";dur="
+                + item.Value.ToString(CultureInfo.InvariantCulture)).ToArray());
+            Trace.TraceInformation("CMF General Query timings: {0}", timings);
+            var current = System.Web.HttpContext.Current;
+            if (current != null) current.Response.AppendHeader("Server-Timing", timings);
+        }
+        catch { }
     }
 
     internal static string ResolveEvidenceQuestion(string question, List<CmfGlobalAssistantTurn> history)
@@ -355,7 +521,7 @@ public static class CmfGeneralQueryService
             @"\boverall(?=\s+(?:cmf\s+)?(?:tpt\b|turnaround\b))", string.Empty, RegexOptions.IgnoreCase);
         question = scopeText(question);
         var matched = CmfGlobalAssistantService.MatchPlatformsInText(question).Where(table => available.Contains(table, StringComparer.OrdinalIgnoreCase)).ToList();
-        bool all = Regex.IsMatch(question, @"\b(all\s+platforms|every\s+platform|across\s+platforms|compare\s+platforms|by\s+platform)\b", RegexOptions.IgnoreCase);
+        bool all = Regex.IsMatch(question, AllPlatformScopePattern, RegexOptions.IgnoreCase);
         if (all && matched.Count == 0) return available;
         if (Regex.IsMatch(question, @"\boverall\b", RegexOptions.IgnoreCase) && matched.Count == 0)
             return new List<string> { CmfPlatformCatalog.OverallPlatformTableName };
@@ -398,7 +564,16 @@ public static class CmfGeneralQueryService
     public static bool NeedsRecordEvidence(string question)
     {
         return Regex.IsMatch(question ?? string.Empty,
-            @"\b(executive|health|risks?|bottlenecks?|dispositions?|duplicates?|cmf_(?:ok|incomplete|duplicate|reject|ask)|components?|ingredients?|graphics|verified|complete|customers?|oems?|designs?|owners?|assignees?|assign\w*|responsib\w*|workloads?|who|drivers?|milestones?|los|line\s+of\s+sight|priorit\w*|showstoppers?|regress\w*|promot\w*|rvp|reasons?|workweeks?|submi\w*|recent|sightings?|issues?|tickets?|records?|details?|requests?|critical|impact\w*|sever\w*|expos\w*|reproduc\w*|fix\w*|famil\w*|releases?|steppings?|progress|operating\s+system|[a-z][a-z0-9]*_[a-z0-9_]+|\d{7,15}|[a-z][a-z0-9_]*-\d+)\b", RegexOptions.IgnoreCase);
+            @"\b(executive|health|risks?|bottlenecks?|dispositions?|duplicates?|cmf_(?:ok|incomplete|duplicate|reject|ask)|components?|ingredients?|graphics|verified|complete|customers?|oems?|designs?|owners?|assignees?|assign\w*|responsib\w*|workloads?|who|drivers?|milestones?|los|line\s+of\s+sight|priorit\w*|showstoppers?|regress\w*|promot\w*|rvp|reasons?|workweeks?|submi\w*|recent(?:ly)?|latest|newest|accepted|acceptance|approved|approval|decided|decision|closed|closures?|updated|updates?|modified|modification|sightings?|issues?|tickets?|records?|details?|requests?|critical|impact\w*|sever\w*|expos\w*|reproduc\w*|fix\w*|famil\w*|releases?|steppings?|progress|operating\s+system|[a-z][a-z0-9]*_[a-z0-9_]+|\d{7,15}|[a-z][a-z0-9_]*-\d+)\b", RegexOptions.IgnoreCase);
+    }
+
+    private static bool IsAggregateOnlyRecordQuestion(string question)
+    {
+        string text = question ?? string.Empty;
+        if (!Regex.IsMatch(text, @"\b(counts?|totals?|how\s+many|numbers?|distributions?|breakdowns?|shares?|percent(?:age)?s?|proportions?|rates?|[a-z]+[\s-]+wise)\b", RegexOptions.IgnoreCase))
+            return false;
+        return !Regex.IsMatch(text,
+            @"\b(\d{7,15}|[a-z][a-z0-9_]*-\d+|(?!cmf_(?:ok|duplicate|incomplete|reject|ask)\b)[a-z][a-z0-9]*_[a-z0-9_]+|ids?|identifiers?|details?|lists?|each(?!\s+(?:of\s+the\s+)?platforms?\b)|individual|specific|which|latest|newest|recent(?:ly)?|histories|history|titles?|descriptions?|comments?|discussions?|fields?|dates?|timestamps?|critical|impact\w*|sever\w*|expos\w*|reproduc\w*|fix\w*|famil\w*|releases?|steppings?|progress|operating\s+system)\b", RegexOptions.IgnoreCase);
     }
 
     public static void AddRecordEvidence(CmfGeneralQueryContext context, string platform,
@@ -416,7 +591,7 @@ public static class CmfGeneralQueryService
             { "Owner", "Actual customer_owner. iDST is a separate assessment contact, not the issue owner." },
             { "Driver / milestone", "The stored drivers field is the portal milestone label, not a software driver version." },
             { "Linked issue fields", "On pending records, issue_ fields come from the linked stored Issue List record; unprefixed fields belong to the assessment queue. Do not silently replace assessment values with linked issue values." },
-            { "Dates", "Recency uses submitted_date for sightings and date_cmf_ask for pending requests. Workweek submissions use stored ww_submitted, not acceptance events. Unknown dates sort last." }
+            { "Dates", "Acceptance recency uses date_cmf_decided, including accepted duplicates and already-closed CMFs. Closure recency uses closed_date. Record update recency uses updated_date, not status_updated_on or a linked issue_ timestamp. Submission recency uses submitted_date; pending request recency uses date_cmf_ask. Explicit date ordering takes precedence; otherwise use the event described as recent, not a cohort qualifier or another requested display field. These are assistant ordering conventions, not a universal portal sorting rule. Workweek submissions use stored ww_submitted, not acceptance events. Unknown ordering dates sort last and cannot establish a definitive latest record." }
         });
         var lifecycle = new Dictionary<string, string>();
         foreach (string status in new[] { "open", "implemented", "verified", "future", "complete", "rejected" })
@@ -477,7 +652,7 @@ public static class CmfGeneralQueryService
                 context.Add(platform, "Record breakdown " + field, values);
             }
         }
-        if (Regex.IsMatch(question, @"recent|sighting|details?|requests?|promoted|\b(list|show|which|issues?|tickets?|records?|closed_date|must_fix_for)\b|\b\d{7,15}\b|\b[a-z][a-z0-9_]*-\d+\b", RegexOptions.IgnoreCase))
+        if (!IsAggregateOnlyRecordQuestion(question) && Regex.IsMatch(question, @"recent|sighting|details?|requests?|promoted|\b(list|show|which|latest|newest|accepted|acceptance|approved|approval|decided|decision|date_cmf_decided|closed|closures?|updated|updates?|modified|modification|updated_date|issues?|tickets?|records?|closed_date|must_fix_for)\b|\b\d{7,15}\b|\b[a-z][a-z0-9_]*-\d+\b", RegexOptions.IgnoreCase))
         {
             const string referencePattern = @"\b\d{7,15}\b|\b[a-z][a-z0-9_]*-\d+\b";
             var requestedIds = Regex.Matches(question, referencePattern, RegexOptions.IgnoreCase).Cast<Match>().Select(match => match.Value.ToLowerInvariant()).ToList();
@@ -491,27 +666,50 @@ public static class CmfGeneralQueryService
             foreach (string status in new[] { "open", "implemented", "verified", "future", "complete", "rejected" })
                 if (Regex.IsMatch(question, @"\b" + status + @"\b", RegexOptions.IgnoreCase)) statuses.Add(status);
             if (statuses.Contains("implemented")) statuses.UnionWith(new[] { "verified", "future" });
-            if (Regex.IsMatch(question, @"\bclosed\b", RegexOptions.IgnoreCase)) statuses.UnionWith(new[] { "complete", "rejected" });
+            if (Regex.IsMatch(question, @"\b(closed|closures?)\b", RegexOptions.IgnoreCase)) statuses.UnionWith(new[] { "complete", "rejected" });
             if (requestedIds.Count == 0 && !pendingList && statuses.Count > 0)
                 details = details.Where(row => statuses.Contains(RecordValue(row, "status"))).ToList();
-            string dateField = pendingList ? "date_cmf_ask" : "submitted_date";
+            string dateField = RecordOrderingDate(question, pendingList);
             var ordered = details.OrderByDescending(row => RecordDate(row, dateField)).ThenBy(row => RecordValue(row, "cp_id"), StringComparer.Ordinal).ToList();
             context.Add(platform, "Record detail availability", new Dictionary<string, string> {
                 { "Matched records", Count(details.Count) }, { "Returned records", Count(details.Count) },
                 { "Ordering", dateField + " descending, then ID; unknown dates last" },
+                { "Unknown ordering dates", Count(details.Count(row => RecordDate(row, dateField) == DateTime.MinValue)) },
                 { "Population", requestedIds.Count > 0 ? "Matching scoped Issue List and pending records, including nonaccepted/closed issues" : pendingList ? "Active pending queue" : promotedOnly ? "Accepted CMFs with a populated promoted reference" : "All accepted CMFs, including duplicates and records without a promoted reference" },
                 { "Scope", "Selected platforms and active dashboard date filter; no match does not establish that an ID does not exist elsewhere." }
             });
             foreach (var row in ordered)
             {
                 var values = row.ToDictionary(field => field.Key, field => (field.Value ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase);
-                foreach (string field in new[] { "cp_id", "promoted_id", "title", "status", "cmf_request", "customer_owner", "idst", "component", "component_group", "customer_company", "customer_detail", "drivers", "priority", "regression", "repro_on_rvp", "los", "closed_reason", "date_cmf_ask", "submitted_date", "date_cmf_decided", "implemented_date", "closed_date", "must_fix_for", "sysdebug", "ww_submitted", "source_platform" })
+                foreach (string field in new[] { "cp_id", "promoted_id", "title", "status", "cmf_request", "customer_owner", "idst", "component", "component_group", "customer_company", "customer_detail", "drivers", "priority", "regression", "repro_on_rvp", "los", "closed_reason", "date_cmf_ask", "submitted_date", "date_cmf_decided", "implemented_date", "closed_date", "updated_date", "must_fix_for", "sysdebug", "ww_submitted", "source_platform" })
                     values[field] = RawRecordValue(row, field);
                 values["Queue"] = pending.Contains(row) ? "Pending assessment" : "Issue List";
                 values["Accepted CMF"] = IsAcceptedRecord(row) ? "Yes" : "No";
                 context.Add(platform, "Issue detail", values);
             }
         }
+    }
+
+    private static string RecordOrderingDate(string question, bool pendingList)
+    {
+        string text = question ?? string.Empty;
+        const string orderingPrefix = @"\b(?:by|using|based\s+on|according\s+to)\s+(?:(?:the|their|its|sighting|record)\s+)?";
+        var dates = new[] {
+            new { Field = "submitted_date", Pattern = @"submitted_date|(?:submission|submitted|reported)\s+(?:date|timestamp)" },
+            new { Field = "date_cmf_decided", Pattern = @"date_cmf_decided|(?:acceptance|accepted|decision|approval)\s+(?:date|timestamp)" },
+            new { Field = "closed_date", Pattern = @"closed_date|(?:closed|closure)\s+(?:date|timestamp)" },
+            new { Field = "updated_date", Pattern = @"updated_date|(?:last\s+)?(?:update|updated|modified|modification)\s+(?:date|timestamp|time)" }
+        };
+        foreach (var date in dates)
+            if (Regex.IsMatch(text, orderingPrefix + "(?:" + date.Pattern + @")\b", RegexOptions.IgnoreCase)) return date.Field;
+        Match recency = Regex.Match(text,
+            @"\b(?:latest|newest|recent(?:ly)?|most\s+recent(?:ly)?)\s+(?<event>submitted|reported|accepted|approved|closed|closures?|updated|updates?|modified)\b", RegexOptions.IgnoreCase);
+        if (!recency.Success && pendingList) return "date_cmf_ask";
+        string intent = recency.Success ? recency.Groups["event"].Value : text;
+        if (Regex.IsMatch(intent, @"\b(updated|updates?|modified|modification|updated_date)\b", RegexOptions.IgnoreCase)) return "updated_date";
+        if (Regex.IsMatch(intent, @"\b(closed|closures?|closed_date)\b", RegexOptions.IgnoreCase)) return "closed_date";
+        if (Regex.IsMatch(intent, @"\b(accepted|acceptance|approved|approval|decided|decision|date_cmf_decided)\b", RegexOptions.IgnoreCase)) return "date_cmf_decided";
+        return "submitted_date";
     }
 
     private static string Count(int value) { return value.ToString(CultureInfo.InvariantCulture); }
@@ -548,12 +746,470 @@ public static class CmfGeneralQueryService
         return DateTime.TryParse(RawRecordValue(row, field), CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out date) ? date : DateTime.MinValue;
     }
 
-    public static bool SupportsSummaryChart(string question)
+    public static bool SupportsTrendChart(string question)
     {
         string text = question ?? string.Empty;
+        return IsRemovedChart(text) || BusinessChartType(text) != null || SupportsSummaryChart(text) || (Regex.IsMatch(text,
+            @"\b(backlog|burndown|burn-down|flowcharts?|flow\s+charts?|issue\s+flow|weekly|over\s+time|trend)\b", RegexOptions.IgnoreCase)
+            && !Regex.IsMatch(text, @"\b(components?|designs?|owners?|oems?|los|aging|ageing|priority|regressions?|dispositions?|incomplete|approved|promoted|rvp)\b", RegexOptions.IgnoreCase));
+    }
+
+    internal static CmfPulseChartPayload BuildTrendChart(string question, CmfGeneralQueryContext context)
+    {
+        if (IsRemovedChart(question ?? string.Empty)) return null;
+        string type = BusinessChartType(question ?? string.Empty);
+        return type == null ? BuildCanonicalTrendChart(question, context) : BuildBusinessChart(question, type, context);
+    }
+
+    private static bool IsRemovedChart(string question)
+    {
+        return Regex.IsMatch(question, @"\b(bubbles?|sunbursts?|subursts?|ribbons?|heat[\s-]*maps?|tree[\s-]*maps?|pareto)\b", RegexOptions.IgnoreCase);
+    }
+
+    public static List<CmfPulseChartOption> BuildTrendChartOptions(string question, CmfPulseChartPayload chart)
+    {
+        var options = new List<CmfPulseChartOption>();
+        if (IsRemovedChart(question ?? string.Empty) || chart == null || IsRemovedChart(chart.ChartType ?? string.Empty)
+            || chart.Categories == null || chart.Categories.Count == 0
+            || chart.Series == null || chart.Series.Count == 0 || chart.Series.Any(series => series == null
+                || series.Data == null || series.Data.Count != chart.Categories.Count || series.Data.Any(value => value < 0))) return options;
+        bool temporal = new[] { "line", "area", "combo" }.Contains(chart.ChartType)
+            || Regex.IsMatch(question ?? string.Empty, @"\b(backlog|weekly|weeks?|over\s+time|trend)\b", RegexOptions.IgnoreCase);
+        bool backlogOnly = temporal && chart.Series.All(series => (series.Name ?? string.Empty).Contains("(estimate)"));
+        var metrics = new[] { "open", "implemented", "pending", "closed", "total|accepted" }
+            .Where(metric => Regex.IsMatch(question ?? string.Empty, @"\b(?:" + metric + @")\b", RegexOptions.IgnoreCase)).ToList();
+        bool composition = !temporal && !(metrics.Count > 1 && (metrics.Contains("pending") || metrics.Contains("total|accepted")))
+            && !Regex.IsMatch(question ?? string.Empty, @"\b(dispositions?|approved|incomplete|duplicates?|cmf_(?:ok|incomplete|duplicate|reject|ask))\b", RegexOptions.IgnoreCase);
+        bool mixedPopulationFlow = !temporal && metrics.Contains("pending") && !metrics.Contains("total|accepted")
+            && !Regex.IsMatch(question ?? string.Empty, @"\b(dispositions?|approved|incomplete|duplicates?|cmf_(?:ok|incomplete|duplicate|reject|ask))\b", RegexOptions.IgnoreCase)
+            && chart.Series.Any(series => series.Name == "Pending") && chart.Series.Any(series => series.Name != "Pending")
+            && chart.Series.All(series => new[] { "Open", "Implemented", "Closed", "Pending" }.Contains(series.Name))
+            && chart.Series.Select(series => series.Name).Distinct().Count() == chart.Series.Count;
+        bool separatePopulations = mixedPopulationFlow && Regex.IsMatch(question ?? string.Empty,
+            @"\b(?:separate|distinct|independent)\s+(?:population\s+)?(?:groups?|panels?|charts?|branches?|flows?)\b(?!\s+(?:for\s+)?(?:(?:each|every|all)\s+platforms?|(?:by|per)\s+platforms?)\b)"
+            + @"|\b(?:group(?:ed)?|split|separate)\s+by\s+populations?\b"
+            + @"|\b(?:keep|show|plot|render|display|present|separate|split)\s+(?:the\s+)?pending(?:\s+(?:issues?|assessments?|queue|records?))?\s+(?:separate(?:ly)?|apart|from\b|on\s+(?:its|their)\s+own)"
+            + @"|\b(?:status\s+groups?|as\s+one\s+group)\s+(?:versus|vs\.?)\s+pending\s+(?:assessments?|queue|population)\b",
+            RegexOptions.IgnoreCase) && !Regex.IsMatch(question ?? string.Empty,
+                @"\b(?:do\s+not|don't|dont|never|without|no)\s+(?:separat(?:e|ing|ion)|split(?:ting)?|independent|distinct)\b"
+                + @"|\b(?:together|same\s+(?:chart|graph|panel|flow))\b", RegexOptions.IgnoreCase);
+            bool allowAlluvial = GetRequestedTrendChartType(question) == "alluvial" || RequestsMultiStageBreakdown(question);
+        bool positive = chart.Series.Any(series => series.Data.Any(value => value > 0));
+        var types = new[] {
+            new { Type = "bar", Label = "Column", Allowed = true },
+            new { Type = "horizontal-bar", Label = "Horizontal Bar", Allowed = true },
+            new { Type = "line", Label = "Line", Allowed = temporal },
+            new { Type = "area", Label = "Area", Allowed = backlogOnly },
+            new { Type = "stacked", Label = "Stacked Bar", Allowed = composition || backlogOnly },
+            new { Type = "stacked-percent", Label = "100% Stacked Bar", Allowed = positive && (composition || backlogOnly) },
+            new { Type = "pie", Label = "Pie", Allowed = positive && composition && chart.Series.Count == 1 },
+            new { Type = "donut", Label = "Donut", Allowed = positive && composition && chart.Series.Count == 1 },
+            new { Type = "sankey", Label = "Sankey", Allowed = positive && (composition || mixedPopulationFlow) },
+            new { Type = "alluvial", Label = "Alluvial", Allowed = allowAlluvial && positive && (composition || mixedPopulationFlow) },
+            new { Type = "scatter", Label = "Scatter", Allowed = !temporal && chart.Series.Count == 2 },
+            new { Type = "combo", Label = "Combination", Allowed = chart.ChartType == "combo" }
+        };
+        foreach (var type in types.Where(item => item.Allowed)
+            .OrderByDescending(item => item.Type == chart.ChartType))
+        {
+            var payload = new CmfPulseChartPayload { Title = chart.Title, Subtitle = chart.Subtitle,
+                ChartType = type.Type, Categories = chart.Categories.ToList(), Series = chart.Series.Select(series =>
+                    new CmfPulseChartSeries { Name = series.Name, Color = series.Color, Data = series.Data.ToList() }).ToList() };
+            if (type.Type == "sankey" || type.Type == "alluvial")
+            {
+                if (mixedPopulationFlow)
+                {
+                    payload.SeparatePopulations = separatePopulations;
+                    foreach (var series in payload.Series)
+                        series.Population = series.Name == "Pending" ? "pending-assessment" : "accepted-status";
+                    payload.Subtitle = (payload.Subtitle ?? string.Empty)
+                        + " | Counts by category; no combined total";
+                }
+                payload.Subtitle = (payload.Subtitle ?? string.Empty) + " | Current distribution, not transition history";
+            }
+            options.Add(new CmfPulseChartOption { Type = type.Type, Label = type.Label, Chart = payload });
+        }
+        return options;
+    }
+
+    private static bool RequestsMultiStageBreakdown(string question)
+    {
+        string text = question ?? string.Empty;
+        if (Regex.IsMatch(text, @"\b(?:no|not|without|don't|do\s+not)\s+(?:(?:a|any)\s+)?(?:multi[\s-]*(?:stage|level)|hierarchical|nested)\b",
+            RegexOptions.IgnoreCase)) return false;
+        if (Regex.IsMatch(text, @"\b(?:multi[\s-]*(?:stage|level)|(?:three|four|3|4)[\s-]*(?:stage|level)|hierarchical|nested)\s+(?:cmf\s+)?(?:breakdowns?|splits?|flows?|charts?|graphs?|comparisons?)\b",
+            RegexOptions.IgnoreCase)) return true;
+        int dimensions = new[] { @"\bplatforms?\b", @"\b(?:components?|ingredients?)\b", @"\bstatus(?:es)?\b",
+            @"\b(?:customers?|oems?)\b", @"\bdesigns?\b", @"\b(?:owners?|assignees?)\b",
+            @"\bpriorit(?:y|ies)\b", @"\bmilestones?\b" }
+            .Count(pattern => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase));
+        return dimensions >= 3 && Regex.IsMatch(text,
+            @"->|\u2192|\b(?:then|followed\s+by|within|nested|hierarchical|break\s*down|broken\s+down|breakdowns?|splits?|by)\b",
+            RegexOptions.IgnoreCase);
+    }
+
+    public static string GetRequestedTrendChartType(string question)
+    {
+        var request = ReadTrendChartRequest(question ?? string.Empty);
+        return request.Types.Count == 1 && !request.Unclear ? request.Types[0] : null;
+    }
+
+    private sealed class TrendChartRequest
+    {
+        public List<string> Types = new List<string>();
+        public string DataQuestion;
+        public bool Unclear;
+    }
+
+    private static TrendChartRequest ReadTrendChartRequest(string question)
+    {
+        var request = new TrendChartRequest { DataQuestion = question };
+        var patterns = new[] {
+            new { Type = "stacked-percent", Pattern = @"(?:100\s*%|percentage|percent|normalized|normalised)\s*(?:stacked\s*)?(?:bars?|columns?|charts?)|stacked\s+(?:bars?|columns?)\s+(?:percent|percentage)" },
+            new { Type = "stacked", Pattern = @"\bstacked\s+(?:bars?|columns?|charts?)\b" },
+            new { Type = "horizontal-bar", Pattern = @"\bhorizontal\s+(?:bars?|charts?|graphs?|plots?)\b" },
+            new { Type = "combo", Pattern = @"\b(?:combo|combination)\s*(?:charts?|graphs?|plots?)?\b|\bbar\s*(?:and|\+)\s*line\b" },
+            new { Type = "area", Pattern = @"\b(?:stacked\s+)?area\s+(?:charts?|graphs?|plots?)\b" },
+            new { Type = "donut", Pattern = @"\b(?:donut|doughnut)\b" },
+            new { Type = "pie", Pattern = @"\bpie\b" },
+            new { Type = "sankey", Pattern = @"\bsankey\b" },
+            new { Type = "alluvial", Pattern = @"\balluvial\b" },
+            new { Type = "scatter", Pattern = @"\bscatter(?:[\s-]*plot)?\b" },
+            new { Type = "line", Pattern = @"\bline(?!\s+(?:of\s+sight|items?))\b" },
+            new { Type = "bar", Pattern = @"\b(?:vertical\s+)?(?:bars?|columns?)\b" }
+        };
+        foreach (var item in patterns)
+        {
+            if (!Regex.IsMatch(request.DataQuestion, item.Pattern, RegexOptions.IgnoreCase)) continue;
+            request.Types.Add(item.Type);
+            request.DataQuestion = Regex.Replace(request.DataQuestion, item.Pattern, " graph ", RegexOptions.IgnoreCase);
+        }
+        if (request.Types.Count > 0 && Regex.IsMatch(question, @"\b(maybe|perhaps|possibly|similar\s+to|like|style)\b|-(?:like|ish)\b", RegexOptions.IgnoreCase))
+            request.Unclear = true;
+        var aliases = new[] {
+            new { Pattern = @"\b(?:circular|ring)\s+(?:charts?|graphs?|plots?)\b", Types = new[] { "pie", "donut" } },
+            new { Pattern = @"\b(?:flow\s*(?:charts?|diagrams?)|flowcharts?)\b", Types = new[] { "sankey", "alluvial" } }
+        };
+        foreach (var alias in aliases)
+        {
+            if (!Regex.IsMatch(request.DataQuestion, alias.Pattern, RegexOptions.IgnoreCase)) continue;
+            request.Unclear = true;
+            request.Types.AddRange(alias.Types);
+            request.DataQuestion = Regex.Replace(request.DataQuestion, alias.Pattern, " graph ", RegexOptions.IgnoreCase);
+        }
+        foreach (Match candidate in Regex.Matches(request.DataQuestion, @"\b([a-z][a-z-]*)\s+(?:chart|graph|plot|diagram)\b", RegexOptions.IgnoreCase))
+        {
+            string name = candidate.Groups[1].Value.ToLowerInvariant();
+            if (new[] { "a", "an", "the", "this", "that", "graph", "trend", "cmf", "cmfs", "comparison", "status", "statuses", "issue", "issues", "backlog", "weekly", "platform", "platforms", "distribution", "open", "pending", "accepted", "closed", "implemented", "total", "events", "event", "data", "count", "counts", "best", "suitable", "appropriate", "any", "my", "your", "overview" }.Contains(name)) continue;
+            request.Unclear = true;
+            var names = new[] { "bar", "column", "line", "area", "pie", "donut", "doughnut", "sankey", "alluvial", "scatter", "stacked", "combo" };
+            var matches = names.Select(value => new { Name = value, Distance = ChartNameDistance(name, value) }).ToList();
+            int distance = matches.Min(value => value.Distance);
+            if (distance <= (name.Length < 5 ? 1 : 2))
+                foreach (var match in matches.Where(value => value.Distance == distance))
+                    request.Types.Add(match.Name == "column" ? "bar" : match.Name == "doughnut" ? "donut" : match.Name);
+            request.DataQuestion = request.DataQuestion.Replace(candidate.Value, " graph ");
+        }
+        request.Types = request.Types.Distinct().ToList();
+        return request;
+    }
+
+    private static int ChartNameDistance(string name, string expected)
+    {
+        int[] previous = Enumerable.Range(0, expected.Length + 1).ToArray();
+        for (int sourceIndex = 0; sourceIndex < name.Length; sourceIndex++)
+        {
+            int[] current = new int[expected.Length + 1];
+            current[0] = sourceIndex + 1;
+            for (int targetIndex = 0; targetIndex < expected.Length; targetIndex++)
+                current[targetIndex + 1] = Math.Min(Math.Min(current[targetIndex] + 1, previous[targetIndex + 1] + 1),
+                    previous[targetIndex] + (name[sourceIndex] == expected[targetIndex] ? 0 : 1));
+            previous = current;
+        }
+        return previous[expected.Length];
+    }
+
+    private static string BusinessChartType(string question)
+    {
+        var patterns = new[] {
+            new { Type = "stacked-percent", Pattern = @"(?:100\s*%|percentage|percent|normalized|normalised)\s*(?:stacked\s*)?(?:bars?|columns?|charts?)|stacked\s+(?:bars?|columns?)\s+(?:percent|percentage)" },
+            new { Type = "stacked", Pattern = @"\bstacked\s+(?:bars?|columns?|charts?)\b" },
+            new { Type = "horizontal-bar", Pattern = @"\bhorizontal\s+(?:bars?|charts?)\b" },
+            new { Type = "donut", Pattern = @"\b(?:donut|doughnut)\b" },
+            new { Type = "pie", Pattern = @"\bpie\b" },
+            new { Type = "alluvial", Pattern = @"\balluvial\b" },
+            new { Type = "scatter", Pattern = @"\bscatter(?:plot)?\b" },
+            new { Type = "combo", Pattern = @"\b(?:combo|combination)\s+charts?\b|\bbar\s*(?:and|\+)\s*line\b" },
+            new { Type = "area", Pattern = @"\b(?:stacked\s+)?area\s+(?:charts?|graphs?|plots?)\b" }
+        };
+        return patterns.Where(item => Regex.IsMatch(question, item.Pattern, RegexOptions.IgnoreCase))
+            .Select(item => item.Type).FirstOrDefault();
+    }
+
+    private static CmfPulseChartPayload BuildBusinessChart(string question, string type, CmfGeneralQueryContext context)
+    {
+        question = NormalizeGroupedSummaryStatuses(question);
+        if (context == null || context.Sources == null || Regex.IsMatch(question,
+            @"\b(history|historical|daily|monthly|forecast|target|gantt|waterfall|los|regressions?|promoted|rvp|dispositions?|approved|incomplete|rejected|verified|future|duplicates?|critical|showstoppers?|top|bottom|\d{7,15})\b", RegexOptions.IgnoreCase)) return null;
+        if (Regex.IsMatch(question, @"\b(aging|ageing|age|oldest)\b", RegexOptions.IgnoreCase))
+            return BuildBusinessAgingChart(question, type, context);
+        bool temporal = Regex.IsMatch(question, @"\b(backlog|weekly|weeks?|over\s+time|trend)\b", RegexOptions.IgnoreCase);
+        if (type == "area" || type == "combo" || (temporal && new[] { "stacked", "stacked-percent", "horizontal-bar" }.Contains(type)))
+        {
+            if (Regex.IsMatch(question, @"\b(components?|ingredients?|designs?|owners?|customers?|oems?|priorit\w*|milestones?)\b", RegexOptions.IgnoreCase)) return null;
+            string weeklyQuestion = type == "combo" ? Regex.Replace(question, @"\b(backlog|open|implemented)\b", "", RegexOptions.IgnoreCase) : question;
+            var weekly = BuildCanonicalTrendChart(weeklyQuestion + " weekly", context);
+            if (weekly == null) return null;
+            weekly.ChartType = type;
+            if (type == "combo")
+            {
+                var backlog = BuildCanonicalTrendChart(question + " weekly open backlog", context);
+                if (backlog == null) return null;
+                weekly.Series.AddRange(backlog.Series);
+                weekly.Title = "Weekly CMF events / open backlog (estimated)";
+            }
+            return weekly;
+        }
+        if (temporal) return null;
+        bool composition = new[] { "stacked", "stacked-percent", "pie", "donut", "alluvial" }.Contains(type);
+        var requested = new[] { "Open", "Implemented", "Pending", "Closed", "Total CMFs" }
+            .Where(metric => Regex.IsMatch(question, @"\b" + (metric == "Total CMFs" ? "total|accepted" : metric) + @"\b", RegexOptions.IgnoreCase)).ToList();
+        if (Regex.IsMatch(question, @"\bunique\b", RegexOptions.IgnoreCase) && requested.Contains("Pending")) return null;
+        if (composition && requested.Count > 1 && (requested.Contains("Pending") || requested.Contains("Total CMFs"))) return null;
+        var dimensions = new[] {
+            new { Field = "component_group", Pattern = @"\b(components?|ingredients?|graphics)\b" },
+            new { Field = "customer_company", Pattern = @"\b(customers?|oems?)\b" },
+            new { Field = "customer_detail", Pattern = @"\bdesigns?\b" },
+            new { Field = "customer_owner", Pattern = @"\b(owners?|assignees?)\b" },
+            new { Field = "priority", Pattern = @"\bpriorit\w*\b" },
+            new { Field = "drivers", Pattern = @"\bmilestones?\b" },
+            new { Field = "closed_reason", Pattern = @"\bclosure\s+reasons?\b" }
+        }.Where(item => Regex.IsMatch(question, item.Pattern, RegexOptions.IgnoreCase)).ToList();
+        if (dimensions.Count > 1) return null;
+        if (dimensions.Count == 1)
+        {
+            if (Regex.IsMatch(question, @"\bstatus(?:es)?\b", RegexOptions.IgnoreCase)) return null;
+            if (requested.Count == 0) requested.AddRange(dimensions[0].Field == "closed_reason" ? new[] { "Closed" }
+                : type == "scatter" ? new[] { "Open", "Pending" } : new[] { "Total CMFs" });
+            if (dimensions[0].Field == "closed_reason" && requested.Any(metric => metric != "Closed")) return null;
+            if ((type == "scatter" && requested.Count != 2)
+                || (new[] { "pie", "donut", "alluvial" }.Contains(type) && requested.Count != 1)) return null;
+            return BuildBusinessDimensionChart(question, type, dimensions[0].Field, requested, context);
+        }
+        bool statuses = Regex.IsMatch(question, @"\bstatus(?:es)?\b", RegexOptions.IgnoreCase)
+            || ((type == "stacked" || type == "stacked-percent" || type == "alluvial") && requested.Count == 0);
+        CmfPulseChartPayload chart;
+        if (statuses)
+        {
+            if (requested.Contains("Pending")) return null;
+            var split = BuildCanonicalTrendChart("issue flow chart" + (Regex.IsMatch(question, @"\bunique\b", RegexOptions.IgnoreCase) ? " unique" : ""), context);
+            if (split == null) return null;
+            chart = new CmfPulseChartPayload { Title = split.Title, Subtitle = context.DateScope, ChartType = type,
+                Categories = split.Series.Select(series => series.Name.Replace(" accepted", "")).ToList(), Series = new List<CmfPulseChartSeries>() };
+            for (int index = 0; index < split.Categories.Count; index++)
+                chart.Series.Add(new CmfPulseChartSeries { Name = split.Categories[index], Data = split.Series.Select(series => series.Data[index]).ToList() });
+            if (type == "pie" || type == "donut")
+                chart = new CmfPulseChartPayload { Title = split.Title, Subtitle = context.DateScope, ChartType = type,
+                    Categories = split.Categories, Series = new List<CmfPulseChartSeries> { new CmfPulseChartSeries {
+                        Name = "Accepted CMFs", Data = Enumerable.Range(0, split.Categories.Count).Select(index => checked(split.Series.Sum(series => series.Data[index]))).ToList() } } };
+            if (type == "alluvial") { chart = split; chart.ChartType = type; }
+        }
+        else
+        {
+            if (requested.Count == 0) requested.AddRange(type == "scatter" ? new[] { "Open", "Pending" } : new[] { "Total CMFs" });
+            if ((type == "scatter" && requested.Count != 2)
+                || (new[] { "pie", "donut", "alluvial" }.Contains(type) && requested.Count != 1)) return null;
+            chart = BuildChart("compare " + string.Join(" ", requested.Select(metric => metric == "Total CMFs" ? "total" : metric).ToArray())
+                + (Regex.IsMatch(question, @"\bunique\b", RegexOptions.IgnoreCase) ? " unique" : ""), context);
+            if (chart == null) return null;
+            chart.ChartType = type;
+            chart.Subtitle = context.DateScope;
+        }
+        if (chart.Series.Any(series => series.Data.Any(value => value < 0))) return null;
+        if (type == "pie" || type == "donut" || type == "stacked-percent" || type == "alluvial")
+            if (chart.Series.All(series => series.Data.All(value => value == 0))) return null;
+        chart.Subtitle += " | " + (Regex.IsMatch(question, @"\bunique\b", RegexOptions.IgnoreCase) ? "unique accepted records" : "accepted counts include duplicates")
+            + (requested.Contains("Pending") ? "; Pending is a separate queue" : "");
+        if (type == "alluvial") chart.Subtitle += " | Current distribution, not transition history";
+        return chart;
+    }
+
+    private static CmfPulseChartPayload BuildBusinessAgingChart(string question, string type, CmfGeneralQueryContext context)
+    {
+        if (!new[] { "horizontal-bar", "stacked", "stacked-percent", "pie", "donut", "alluvial" }.Contains(type)
+            || !Regex.IsMatch(question, @"\bpending\b", RegexOptions.IgnoreCase)
+            || Regex.IsMatch(question, @"\b(unique|open|implemented|closed|components?|owners?|oems?|designs?|weekly|history|historical)\b", RegexOptions.IgnoreCase)) return null;
+        var rows = context.Sources.Where(source => source.Section == "Pending aging").ToList();
+        if (rows.Count == 0 || rows.Select(row => row.Platform).Distinct(StringComparer.OrdinalIgnoreCase).Count() != rows.Count) return null;
+        string[] buckets = { "0-3 days", "4-7 days", "8-14 days", "Over 14 days", "Unknown request date", "Future request date" };
+        var chart = new CmfPulseChartPayload { Title = "Pending request age distribution", ChartType = type,
+            Subtitle = context.DateScope + " | Calendar days since request; unknown/future dates separate",
+            Categories = buckets.ToList(), Series = new List<CmfPulseChartSeries>() };
+        if (type == "alluvial") chart.Subtitle += " | Current distribution, not transition history";
+        foreach (var row in rows)
+        {
+            int total;
+            string text;
+            var series = new CmfPulseChartSeries { Name = row.Platform, Data = new List<int>() };
+            foreach (string bucket in buckets)
+            {
+                int value;
+                if (!row.Values.TryGetValue(bucket, out text) || !int.TryParse(text, out value) || value < 0) return null;
+                series.Data.Add(value);
+            }
+            if (!row.Values.TryGetValue("Total pending", out text) || !int.TryParse(text, out total) || series.Data.Sum() != total) return null;
+            chart.Series.Add(series);
+        }
+        if (new[] { "pie", "donut" }.Contains(type))
+            chart.Series = new List<CmfPulseChartSeries> { new CmfPulseChartSeries { Name = "Pending requests",
+                Data = Enumerable.Range(0, buckets.Length).Select(index => checked(chart.Series.Sum(series => series.Data[index]))).ToList() } };
+        return chart.Series.All(series => series.Data.All(value => value == 0)) && type != "horizontal-bar" ? null : chart;
+    }
+
+    private static CmfPulseChartPayload BuildBusinessDimensionChart(string question, string type, string field, List<string> metrics, CmfGeneralQueryContext context)
+    {
+        bool unique = Regex.IsMatch(question, @"\bunique\b", RegexOptions.IgnoreCase);
+        if (unique && metrics.Any(metric => metric != "Total CMFs")) return null;
+        var rows = context.Sources.Where(source => source.Section == "Record breakdown " + field).ToList();
+        var platforms = context.Sources.Where(source => source.Section == "Summary").Select(source => source.Platform)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (rows.Count == 0 || platforms.Count == 0) return null;
+        var groups = rows.Select(row => row.Values["Value"]).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToList();
+        var chart = new CmfPulseChartPayload { Title = "CMF " + field.Replace("customer_", "").Replace("component_group", "component")
+            + " / " + string.Join(" / ", metrics.ToArray()), ChartType = type, Subtitle = context.DateScope
+            + " | " + (unique ? "unique accepted records" : "accepted counts include duplicates")
+            + (metrics.Contains("Pending") ? "; Pending is a separate queue" : ""), Categories = groups, Series = new List<CmfPulseChartSeries>() };
+        if (type == "alluvial") chart.Subtitle += " | Current distribution, not transition history";
+        bool points = type == "scatter";
+        if (points) chart.Categories = platforms.SelectMany(platform => groups.Select(group => platform + " / " + group)).ToList();
+        foreach (string metric in metrics)
+        {
+            var pointSeries = new CmfPulseChartSeries { Name = metric, Data = new List<int>() };
+            foreach (string platform in platforms)
+            {
+                var platformRows = rows.Where(row => row.Platform == platform).ToList();
+                if (platformRows.Count == 0)
+                {
+                    var totals = context.Sources.Where(row => row.Section == "Summary" && row.Platform == platform
+                        && (row.Values["Metric"] == "Total CMFs" || row.Values["Metric"] == "Pending")).ToList();
+                    if (totals.Count != 2 || totals.Any(row => row.Values["Value"] != "0")) return null;
+                }
+                var series = new CmfPulseChartSeries { Name = platform + " - " + metric, Data = new List<int>() };
+                foreach (string group in groups)
+                {
+                    var row = platformRows.SingleOrDefault(item => string.Equals(item.Values["Value"], group, StringComparison.OrdinalIgnoreCase));
+                    int value = 0;
+                    string text;
+                    string key = metric == "Total CMFs" ? (unique ? "Unique accepted" : "Accepted CMFs") : metric;
+                    if (row != null && (!row.Values.TryGetValue(key, out text) || !int.TryParse(text, out value) || value < 0)) return null;
+                    series.Data.Add(value);
+                }
+                if (points) pointSeries.Data.AddRange(series.Data); else chart.Series.Add(series);
+            }
+            if (points) chart.Series.Add(pointSeries);
+        }
+        if (type == "pie" || type == "donut")
+            chart.Series = new List<CmfPulseChartSeries> { new CmfPulseChartSeries { Name = metrics[0],
+                Data = Enumerable.Range(0, groups.Count).Select(index => checked(chart.Series.Sum(series => series.Data[index]))).ToList() } };
+        return chart.Series.All(series => series.Data.All(value => value == 0))
+            && new[] { "pie", "donut", "stacked-percent", "alluvial" }.Contains(type) ? null : chart;
+    }
+
+    private static CmfPulseChartPayload BuildCanonicalTrendChart(string question, CmfGeneralQueryContext context)
+    {
+        var summary = BuildChart(question, context);
+        if (summary != null) { summary.Subtitle = context.DateScope; return summary; }
+        if (!SupportsTrendChart(question)) return null;
+        bool weekly = Regex.IsMatch(question, @"\b(backlog|burndown|burn-down|weekly|over\s+time|trend)\b", RegexOptions.IgnoreCase);
+        bool unique = Regex.IsMatch(question, @"\bunique\b", RegexOptions.IgnoreCase);
+        var chart = new CmfPulseChartPayload { Categories = new List<string>(), Series = new List<CmfPulseChartSeries>(),
+            Subtitle = context.DateScope };
+        if (weekly)
+        {
+            if (Regex.IsMatch(question, @"\bpending\b", RegexOptions.IgnoreCase)) return null;
+            var rows = context.Sources.Where(source => source.Section == "Weekly Trend").ToList();
+            var platforms = rows.Select(source => source.Platform).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var dated = rows.Select(source => new { Source = source, Date = DateTime.ParseExact(source.Values["Week start"],
+                "yyyy-MM-dd", CultureInfo.InvariantCulture) }).OrderBy(item => item.Date).ToList();
+            var weeks = dated.Select(item => item.Date).Distinct().ToList();
+            var requested = Regex.Match(question, @"\b(?:last|past)\s+(\d+)\s+weeks?\b", RegexOptions.IgnoreCase);
+            if (requested.Success)
+            {
+                int count;
+                if (!int.TryParse(requested.Groups[1].Value, out count) || count <= 0 || count > weeks.Count) return null;
+                weeks = weeks.Skip(weeks.Count - count).ToList();
+            }
+            if (weeks.Count == 0 || platforms.Count == 0) return null;
+            chart.ChartType = "line";
+            bool backlog = Regex.IsMatch(question, @"\b(backlog|burndown|burn-down)\b", RegexOptions.IgnoreCase);
+            chart.Title = backlog ? "CMF backlog (estimated)" : "Weekly CMF acceptance / closure events";
+            chart.Categories = weeks.Select(date => dated.First(item => item.Date == date).Source.Values["Week"]).ToList();
+            string[] metrics = backlog ? new[] { "Open", "Implemented" } : new[] { "Accepted", "Closed" };
+            if (Regex.IsMatch(question, @"\bopen\b", RegexOptions.IgnoreCase) && !Regex.IsMatch(question, @"\bimplemented\b", RegexOptions.IgnoreCase) && backlog)
+                metrics = new[] { "Open" };
+            if (Regex.IsMatch(question, @"\bimplemented\b", RegexOptions.IgnoreCase) && !Regex.IsMatch(question, @"\bopen\b", RegexOptions.IgnoreCase) && backlog)
+                metrics = new[] { "Implemented" };
+            string[] colors = { "#0f72b8", "#14836e", "#b56483", "#b77b18", "#5b66a5", "#c34d43" };
+            foreach (string label in platforms)
+                foreach (string metric in metrics)
+                {
+                    string field = backlog ? metric + " unique backlog estimate" : metric == "Accepted" ? "Accepted unique" : "Closed unique events";
+                    string duplicateField = backlog ? metric + " duplicate backlog estimate" : metric == "Accepted" ? "Accepted duplicates" : "Closed duplicate events";
+                    var series = new CmfPulseChartSeries { Name = label + " - " + metric + (backlog ? " (estimate)" : " events")
+                        + (unique ? " - unique" : ""), Color = colors[chart.Series.Count % colors.Length], Data = new List<int>() };
+                    foreach (var week in weeks)
+                    {
+                        var source = dated.SingleOrDefault(item => item.Date == week && item.Source.Platform == label);
+                        int value, duplicates;
+                        if (source == null || !source.Source.Values.ContainsKey(field) || !source.Source.Values.ContainsKey(duplicateField)
+                            || !int.TryParse(source.Source.Values[field], out value) || !int.TryParse(source.Source.Values[duplicateField], out duplicates)
+                            || value < 0 || duplicates < 0) return null;
+                        series.Data.Add(checked(value + (unique ? 0 : duplicates)));
+                    }
+                    chart.Series.Add(series);
+                }
+            return chart;
+        }
+        chart.Title = "Accepted CMF current status split";
+        chart.ChartType = "sankey";
+        var labels = context.Sources.Where(source => source.Section == "Summary").Select(source => source.Platform)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (labels.Count == 0) return null;
+        chart.Categories.AddRange(new[] { "Open", "Implemented", "Closed", "Other accepted statuses" });
+        foreach (string label in labels)
+        {
+            var counts = new List<int>();
+            foreach (string metric in new[] { "Open", "Implemented", "Closed", "Total CMFs" })
+            {
+                var source = context.Sources.SingleOrDefault(item => item.Section == "Summary" && item.Platform == label && item.Values["Metric"] == metric);
+                string value;
+                int count;
+                if (source == null || !source.Values.TryGetValue(unique ? "Unique" : "Value", out value)
+                    || !int.TryParse(value, out count) || count < 0) return null;
+                counts.Add(count);
+            }
+            int other = counts[3] - counts[0] - counts[1] - counts[2];
+            if (other < 0) return null;
+            chart.Series.Add(new CmfPulseChartSeries { Name = label + " accepted", Color = "#0f72b8",
+                Data = new List<int> { counts[0], counts[1], counts[2], other } });
+        }
+        if (chart.Series.All(series => series.Data.All(value => value == 0))) chart.ChartType = "bar";
+        if (unique) chart.Title += " - unique";
+        return chart;
+    }
+
+    private static string NormalizeGroupedSummaryStatuses(string question)
+    {
+        return Regex.Replace(question ?? string.Empty, @"\bimplemented\s*/\s*verified\s*/\s*future\b",
+            "implemented", RegexOptions.IgnoreCase);
+    }
+
+    public static bool SupportsSummaryChart(string question)
+    {
+        string text = NormalizeGroupedSummaryStatuses(question);
         return Regex.IsMatch(text, @"\b(compare|comparison|vs|versus|chart|graph|plot)\b", RegexOptions.IgnoreCase)
             && Regex.IsMatch(text, @"\b(open|implemented|pending|closed|total)\b", RegexOptions.IgnoreCase)
-            && !Regex.IsMatch(text, @"\b(trend|history|historical|weekly|week|over\s+time|ingredients?|components?|designs?|owners?|oems?|los|line\s+of\s+sight|age|aging|ageing|buckets?|days?|oldest|dispositions?|approved|incomplete|duplicates?|cmf_(?:ok|incomplete|duplicate|reject|ask)|verified|complete|future|rejected|accepted|priority|regressions?|promoted|rvp)\b", RegexOptions.IgnoreCase);
+            && !Regex.IsMatch(text, @"\b(backlog|burndown|burn-down|trend|history|historical|weekly|week|over\s+time|ingredients?|components?|designs?|owners?|oems?|los|line\s+of\s+sight|age|aging|ageing|buckets?|days?|oldest|dispositions?|approved|incomplete|duplicates?|cmf_(?:ok|incomplete|duplicate|reject|ask)|verified|complete|future|rejected|accepted|priority|regressions?|promoted|rvp)\b", RegexOptions.IgnoreCase);
     }
 
     internal static CmfPulseChartPayload BuildChart(string question, CmfGeneralQueryContext context)
@@ -652,6 +1308,7 @@ public static class CmfGeneralQueryService
         bool saved = SaveDiagnostic(reference, stage, details);
         string message = stage == "data" ? "Could not load the current portal data. No partial counts were used."
             : stage == "scope" ? "Could not resolve the requested platforms. Specify a platform or family."
+            : stage == "graph" ? "The requested chart cannot be built from the current portal data. Use a supported CMF comparison or trend."
             : stage == "grounding" ? "The answer did not pass the evidence check. No unverified answer was published. Please retry."
             : stage == "answer-format" ? "The AI provider returned an invalid answer format. Please retry."
             : stage == "verify-format" ? "The evidence reviewer returned an invalid format. No unverified answer was published. Please retry."

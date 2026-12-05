@@ -102,6 +102,44 @@ public static class DebugSummaryServiceTests
         records[2]["customer_impact"] = "1-critical";
         records[2]["ext_additional_info"] = new string('e', 42000);
         records[3]["promoted_id"] = "https://jira.example/browse/CMF-42";
+        var aggregateRecords = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(aggregateRecords, "Fixture", records, new[] { pendingRecord },
+            "bring out the total cmf issues across platforms with component wise share", 4, 1);
+        Check(!aggregateRecords.Sources.Any(source => source.Section == "Issue detail" || source.Section == "Record detail availability"),
+            "Aggregate component-share questions must not attach unrelated full record bodies to the model request.");
+        var aggregateComponent = aggregateRecords.Sources.Single(source => source.Section == "Record breakdown component_group").Values;
+        Check(aggregateRecords.Sources.Single(source => source.Section == "Record evidence definitions").Values["Accepted CMFs"] == "4"
+            && aggregateComponent["Accepted CMFs"] == "4" && aggregateComponent["Unique accepted"] == "3"
+            && aggregateComponent["Duplicate accepted"] == "1" && aggregateComponent["Pending"] == "1",
+            "Aggregate routing must preserve complete canonical populations, component counts and duplicate/queue distinctions.");
+        foreach (string question in new[] {
+            "bring up the total cmf issues across each platform, wiith component wise split",
+            "Show total CMF issues for each of the platforms with component-wise split"
+        })
+        {
+            var eachPlatformAggregate = new CmfGeneralQueryContext();
+            CmfGeneralQueryService.AddRecordEvidence(eachPlatformAggregate, "Fixture", records, new[] { pendingRecord }, question, 4, 1);
+            Check(!eachPlatformAggregate.Sources.Any(source => source.Section == "Issue detail" || source.Section == "Record detail availability")
+                && eachPlatformAggregate.Sources.Single(source => source.Section == "Record breakdown component_group").Values["Accepted CMFs"] == "4",
+                "Each-platform aggregate wording must retain component counts without unrelated full record bodies: " + question);
+        }
+        var eachRecordDetails = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(eachRecordDetails, "Fixture", records, new[] { pendingRecord },
+            "Show the total count and priority of each record", 4, 1);
+        Check(eachRecordDetails.Sources.Count(source => source.Section == "Issue detail") == 4,
+            "Each-record wording must still receive complete per-record evidence, even alongside an aggregate count.");
+        var aggregateWithList = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(aggregateWithList, "Fixture", records, new[] { pendingRecord },
+            "Show the total count and list all accepted CMF issues", 4, 1);
+        Check(aggregateWithList.Sources.Count(source => source.Section == "Issue detail") == 4
+            && aggregateWithList.Sources.Single(source => source.Section == "Issue detail" && source.Values["cp_id"] == "10000003").Values["ext_additional_info"].Length == 42000,
+            "A mixed count/list request must retain every matching record and its full stored fields.");
+        var aggregateWithField = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(aggregateWithField, "Fixture", records, new[] { pendingRecord },
+            "How many CMF issues have customer_impact 1-critical?", 4, 1);
+        Check(aggregateWithField.Sources.Count(source => source.Section == "Issue detail") == 4
+            && aggregateWithField.Sources.Single(source => source.Section == "Issue detail" && source.Values["cp_id"] == "10000003").Values["customer_impact"] == "1-critical",
+            "Named stored-field filters must retain full record evidence even when the question asks for a count.");
         var rich = new CmfGeneralQueryContext();
         CmfGeneralQueryService.AddRecordEvidence(rich, "Fixture", records, new[] { pendingRecord },
             "executive customer component owner driver milestone priority workweek submissions closure reasons recent sighting details 10000003", 4, 1);
@@ -145,6 +183,97 @@ public static class DebugSummaryServiceTests
             "List recent CMF sightings with sighting IDs, promoted IDs, titles, owners, components and statuses", 4, 1);
         Check(recentDetails.Sources.Count(source => source.Section == "Issue detail") == 4,
             "Asking for a promoted-ID column must not filter unpromoted recent sightings out of the list.");
+        var recencyRecords = new[] { record("10000011", "open", "cmf_ok"), record("10000012", "complete", "cmf_duplicate"),
+            record("10000013", "open", "cmf_incomplete"), record("10000014", "open", "cmf_ok") };
+        recencyRecords[0]["submitted_date"] = "2026-11-30T07:45:00";
+        recencyRecords[0]["date_cmf_decided"] = "2026-11-30T08:00:00";
+        recencyRecords[1]["submitted_date"] = "2026-11-20T07:45:00";
+        recencyRecords[1]["date_cmf_decided"] = "2026-12-03T17:22:00";
+        recencyRecords[2]["date_cmf_decided"] = "2026-12-04T17:22:00";
+        recencyRecords[3]["date_cmf_decided"] = "invalid";
+        foreach (string question in new[] { "fetch the hsd id of latest accepted cmf issue in NVL-H", "Latest accepted CMF", "Most recently approved CMF",
+            "List recent acceptance records", "Latest accepted CMF; include its submitted date" })
+        {
+            Check(CmfGeneralQueryService.NeedsRecordEvidence(question), "Acceptance questions must load record evidence: " + question);
+            var acceptanceContext = new CmfGeneralQueryContext();
+            CmfGeneralQueryService.AddRecordEvidence(acceptanceContext, "Fixture", recencyRecords, new[] { pendingRecord }, question, 3, 1);
+            var acceptanceDetails = acceptanceContext.Sources.Where(source => source.Section == "Issue detail").ToList();
+            var availability = acceptanceContext.Sources.Single(source => source.Section == "Record detail availability").Values;
+            Check(acceptanceDetails.Select(source => source.Values["cp_id"]).SequenceEqual(new[] { "10000012", "10000011", "10000014" }),
+                "Latest acceptance must use decision dates, include closed duplicates, exclude nonaccepted records and leave unknown dates last: " + question);
+            Check(availability["Ordering"].StartsWith("date_cmf_decided descending") && availability["Unknown ordering dates"] == "1",
+                "Acceptance evidence must expose its ordering date and incomplete date coverage.");
+        }
+        foreach (string question in new[] { "Latest accepted CMF by submitted date", "Latest accepted CMF using submitted_date", "Latest submitted accepted CMF", "List recent sightings" })
+        {
+            var submissionContext = new CmfGeneralQueryContext();
+            CmfGeneralQueryService.AddRecordEvidence(submissionContext, "Fixture", recencyRecords, new[] { pendingRecord }, question, 3, 1);
+            Check(submissionContext.Sources.First(source => source.Section == "Issue detail").Values["cp_id"] == "10000014"
+                && submissionContext.Sources.Single(source => source.Section == "Record detail availability").Values["Ordering"].StartsWith("submitted_date descending"),
+                "Explicit submission ordering and unqualified sightings must retain submission-date ordering: " + question);
+        }
+        var pendingRecency = new CmfGeneralQueryContext();
+        pendingRecord["date_cmf_ask"] = "2026-12-02T08:00:00";
+        CmfGeneralQueryService.AddRecordEvidence(pendingRecency, "Fixture", recencyRecords, new[] { pendingRecord }, "Show latest pending request and its acceptance date", 3, 1);
+        Check(pendingRecency.Sources.Single(source => source.Section == "Record detail availability").Values["Ordering"].StartsWith("date_cmf_ask descending"),
+            "Pending request ordering must remain based on the queue request date, not acceptance.");
+        var lifecycleRecords = new[] { record("10000021", "complete", "cmf_ok"), record("10000022", "rejected", "cmf_duplicate"),
+            record("10000023", "complete", "cmf_ok"), record("10000024", "open", "cmf_ok") };
+        lifecycleRecords[0]["submitted_date"] = "2026-12-04T08:00:00";
+        lifecycleRecords[0]["date_cmf_decided"] = "2026-12-04T09:00:00";
+        lifecycleRecords[0]["closed_date"] = "2026-12-02T08:00:00";
+        lifecycleRecords[0]["updated_date"] = "2026-12-02T09:00:00";
+        lifecycleRecords[1]["closed_date"] = "2026-12-03T08:00:00";
+        lifecycleRecords[1]["updated_date"] = "2026-12-01T09:00:00";
+        lifecycleRecords[2]["closed_date"] = "invalid";
+        lifecycleRecords[2]["updated_date"] = "invalid";
+        lifecycleRecords[2]["status_updated_on"] = "2026-12-05T09:00:00";
+        lifecycleRecords[3]["closed_date"] = "2026-12-04T08:00:00";
+        lifecycleRecords[3]["updated_date"] = "2026-12-04T09:00:00";
+        foreach (string question in new[] { "recently closed", "Latest closed accepted CMF", "List recent CMF closures", "Which accepted CMF was closed most recently?" })
+        {
+            Check(CmfGeneralQueryService.NeedsRecordEvidence(question), "Closure recency must load detail evidence: " + question);
+            var closureContext = new CmfGeneralQueryContext();
+            CmfGeneralQueryService.AddRecordEvidence(closureContext, "Fixture", lifecycleRecords, new[] { pendingRecord }, question, 4, 1);
+            Check(closureContext.Sources.Where(source => source.Section == "Issue detail").Select(source => source.Values["cp_id"])
+                .SequenceEqual(new[] { "10000022", "10000021", "10000023" }), "Closure recency must sort closed records by closure date, not submission or acceptance: " + question);
+            Check(closureContext.Sources.Single(source => source.Section == "Record detail availability").Values["Ordering"].StartsWith("closed_date descending")
+                && closureContext.Sources.Single(source => source.Section == "Record detail availability").Values["Unknown ordering dates"] == "1",
+                "Invalid closure dates must remain unknown and sort last.");
+        }
+        foreach (string question in new[] { "recently updated", "Latest updated accepted CMFs", "List recently modified CMFs", "Which accepted CMF was updated most recently?",
+            "Show recently updated accepted CMFs with closed_date and submission date" })
+        {
+            Check(CmfGeneralQueryService.NeedsRecordEvidence(question), "Update recency must load detail evidence: " + question);
+            var updateContext = new CmfGeneralQueryContext();
+            CmfGeneralQueryService.AddRecordEvidence(updateContext, "Fixture", lifecycleRecords, new[] { pendingRecord }, question, 4, 1);
+            Check(updateContext.Sources.Where(source => source.Section == "Issue detail").Select(source => source.Values["cp_id"])
+                .SequenceEqual(new[] { "10000024", "10000021", "10000022", "10000023" }), "Update recency must use record updates, not status changes or requested display dates: " + question);
+            Check(updateContext.Sources.Single(source => source.Section == "Record detail availability").Values["Ordering"].StartsWith("updated_date descending")
+                && updateContext.Sources.Single(source => source.Section == "Record detail availability").Values["Unknown ordering dates"] == "1",
+                "Invalid update timestamps must not fall back to status_updated_on.");
+        }
+        foreach (var ordering in new[] {
+            new { Question = "Show recently closed CMFs by submitted date", Field = "submitted_date" },
+            new { Question = "Show recently updated CMFs by decision date", Field = "date_cmf_decided" },
+            new { Question = "Show recently accepted closed CMFs", Field = "date_cmf_decided" },
+            new { Question = "Show recent closed CMFs using closure timestamp", Field = "closed_date" },
+            new { Question = "Show latest accepted CMFs by update timestamp", Field = "updated_date" },
+            new { Question = "Show recently updated pending requests", Field = "updated_date" }
+        })
+        {
+            var orderingContext = new CmfGeneralQueryContext();
+            CmfGeneralQueryService.AddRecordEvidence(orderingContext, "Fixture", lifecycleRecords, new[] { pendingRecord }, ordering.Question, 4, 1);
+            Check(orderingContext.Sources.Single(source => source.Section == "Record detail availability").Values["Ordering"].StartsWith(ordering.Field + " descending"),
+                "Explicit date ordering and the recency event must take precedence over cohort wording: " + ordering.Question);
+        }
+        var missingUpdateRecords = lifecycleRecords.Select(row => new Dictionary<string, string>(row)).ToList();
+        foreach (var row in missingUpdateRecords) row.Remove("updated_date");
+        var missingUpdates = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(missingUpdates, "Fixture", missingUpdateRecords, new[] { pendingRecord }, "Show recently updated CMFs", 4, 1);
+        Check(missingUpdates.Sources.Single(source => source.Section == "Record detail availability").Values["Unknown ordering dates"] == "4"
+            && missingUpdates.Sources.Where(source => source.Section == "Issue detail").All(source => source.Values["updated_date"] == ""),
+            "Unavailable update timestamps must stay explicitly unknown, never borrowed from other dates.");
         var onlyPromoted = new CmfGeneralQueryContext();
         CmfGeneralQueryService.AddRecordEvidence(onlyPromoted, "Fixture", records, new[] { pendingRecord },
             "Summarize promoted CMF bug counts and available promoted sighting IDs", 4, 1);
@@ -169,6 +298,52 @@ public static class DebugSummaryServiceTests
             context.Add(labels[index], "Summary", new Dictionary<string, string> {
                 { "Metric", "Implemented" }, { "Value", counts[index].ToString() }, { "Unique", unique[index].ToString() }
             });
+        Check(CmfGeneralQueryService.SerializeEvidence(context) == serializer.Serialize(context),
+            "Small evidence must keep its original JSON when shared-column packing would be larger.");
+        var packedContext = new CmfGeneralQueryContext { DateScope = "All dates", CapturedAt = "2026-12-05", Guidance = "Complete fixture guidance" };
+        for (int index = 0; index < 120; index++)
+        {
+            var values = new Dictionary<string, string> {
+                { "Metric", "Accepted component total" }, { "Value", index.ToString() },
+                { "Component", "Component-" + index }, { "Unique", "0014" }, { "Duplicates", "0" },
+                { "Unknown flag", null }, { "Empty text", "" }, { "Multiline text", "line one\nline two\t\"quoted\"" },
+                { "Unicode text", "\u65e5\u672c\u8a9e" }, { "Case", "Upper" }, { "case", "Lower" }
+            };
+            if (index == 17) values.Add("Only this source has this field", new string('q', 42000) + "full-field-end-marker");
+            packedContext.Add(index < 80 ? "NVL-H" : "NVL-Hx", index % 40 == 0 ? "Alternate section" : "Component breakdown", values);
+        }
+        packedContext.Add(null, null, null);
+        packedContext.Add(null, null, new Dictionary<string, string>());
+        packedContext.Add("NVL-H", "Component breakdown", new Dictionary<string, string> { { "Value", "last-source-marker" } });
+        var unlimitedSerializer = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        string originalEvidence = unlimitedSerializer.Serialize(packedContext);
+        string packedEvidence = CmfGeneralQueryService.SerializeEvidence(packedContext);
+        var packedObject = (IDictionary)unlimitedSerializer.DeserializeObject(packedEvidence);
+        Check(packedObject.Contains("SourceGroups") && packedEvidence.Length < originalEvidence.Length,
+            "Repeated evidence fields must use a smaller lossless source-group encoding.");
+        Check((string)packedObject["DateScope"] == packedContext.DateScope && (string)packedObject["CapturedAt"] == packedContext.CapturedAt
+            && (string)packedObject["Guidance"] == packedContext.Guidance, "Packing must preserve date scope, capture time and all guidance.");
+        int sourceIndex = 0;
+        foreach (IDictionary group in (IList)packedObject["SourceGroups"])
+        {
+            var columns = group["Columns"] as IList;
+            foreach (IList row in (IList)group["Rows"])
+            {
+                var expectedSource = packedContext.Sources[sourceIndex++];
+                Check((string)row[0] == expectedSource.Id && (string)group["Platform"] == expectedSource.Platform
+                    && (string)group["Section"] == expectedSource.Section, "Packing must preserve exact source IDs, labels and original source order.");
+                Check((columns == null) == (expectedSource.Values == null), "Packing must distinguish null fields from an empty field dictionary.");
+                Check(row.Count == 1 + (expectedSource.Values == null ? 0 : expectedSource.Values.Count), "Every source must retain all fields with no caps.");
+                if (columns != null)
+                    for (int columnIndex = 0; columnIndex < columns.Count; columnIndex++)
+                        Check(expectedSource.Values.ContainsKey((string)columns[columnIndex])
+                            && expectedSource.Values[(string)columns[columnIndex]] == (string)row[columnIndex + 1],
+                            "Packing must preserve exact field names and values, including case, Unicode, nulls and long text.");
+            }
+        }
+        Check(sourceIndex == packedContext.Sources.Count && unlimitedSerializer.Serialize(packedContext) == originalEvidence,
+            "Packing must neither lose sources nor mutate the canonical context.");
+        Console.WriteLine("General Query evidence packing: original=" + originalEvidence.Length + "; packed=" + packedEvidence.Length + "; sources=" + sourceIndex);
         string valid = serializer.Serialize(new { answer = "NVL-H: 14; NVL-Hx: 3; NVL-S: 4.", sources = new[] { "source-1", "source-2", "source-3" } });
         Func<string, string> approve = text => {
             Check(text.Contains("\nProposed chart:\n") && (text.Contains("\"ChartType\":\"bar\"") || text.Contains("\nProposed chart:\nnull")), "The exact chart or its absence must be included in the independent evidence review.");
@@ -200,6 +375,24 @@ public static class DebugSummaryServiceTests
             });
         Check(textOnly.Success && !textOnly.HasChart && textOnly.Chart == null && textOnly.Answer.Contains("NVL-H"),
             "General Query comparisons retain textual analysis but never generate charts, even when requested.");
+        var packedPipelineContext = new CmfGeneralQueryContext { DateScope = packedContext.DateScope,
+            CapturedAt = packedContext.CapturedAt, Guidance = packedContext.Guidance,
+            Sources = packedContext.Sources.Where(source => source.Section != null).ToList() };
+        string packedPipelineEvidence = CmfGeneralQueryService.SerializeEvidence(packedPipelineContext);
+        string packedGeneration = null;
+        var packedResult = CmfGeneralQueryService.RunQuery("Compare implemented CMFs in the NVL family", platforms[0], "Dashboard",
+            null, platforms, (tables, question) => packedPipelineContext, text => {
+                packedGeneration = text;
+                Check(text.Contains("\nServer evidence:\n" + packedPipelineEvidence + "\nConversation (not evidence):\n"),
+                    "General generation must receive the complete packed evidence, not the repeated original JSON.");
+                return valid;
+            }, text => {
+                Check(text.Contains("\nServer evidence:\n" + packedPipelineEvidence + "\nProposed answer:\n")
+                    && packedGeneration != null, "Independent review must receive exactly the same complete packed evidence as generation.");
+                return approve(text);
+            });
+        Check(packedResult.Success && packedResult.Answer == textOnly.Answer,
+            "Packing must preserve answer/citation schemas and the full independent verification pipeline: " + packedResult.Message);
         string ticketQuestion = "What is its exact stored priority?";
         int ticketFetches = 0;
         var ticketResult = CmfGeneralQueryService.RunQuery(ticketQuestion, platforms[0], "Dashboard",
@@ -274,6 +467,306 @@ public static class DebugSummaryServiceTests
         Check(ambiguous.Contains("14028713965") && ambiguous.Contains("14028739343"), "Ambiguous multiple-ticket context must not silently choose one ticket.");
         Check(CmfGeneralQueryService.BuildChart("Compare unique implemented counts", context).Series[0].Data.SequenceEqual(unique), "Unique charts must use unique evidence.");
         Check(CmfGeneralQueryService.BuildChart("How many implemented CMFs?", context) == null, "Simple counts must not invent a chart.");
+        var graphContext = new CmfGeneralQueryContext { DateScope = "All dates" };
+        foreach (var metric in new[] { new { Name = "Open", Count = 3 }, new { Name = "Implemented", Count = 4 },
+            new { Name = "Closed", Count = 2 }, new { Name = "Total CMFs", Count = 10 }, new { Name = "Pending", Count = 7 } })
+            graphContext.Add("NVL-H", "Summary", new Dictionary<string, string> { { "Metric", metric.Name },
+                { "Value", metric.Count.ToString() }, { "Unique", metric.Count.ToString() } });
+        for (int index = 0; index < 12; index++)
+            graphContext.Add("NVL-H", "Weekly Trend", new Dictionary<string, string> {
+                { "Week", "WW" + (index + 1) }, { "Week start", new DateTime(2026, 1, 5).AddDays(index * 7).ToString("yyyy-MM-dd") },
+                { "Open unique backlog estimate", (index + 1).ToString() }, { "Open duplicate backlog estimate", "2" },
+                { "Implemented unique backlog estimate", "4" }, { "Implemented duplicate backlog estimate", "1" },
+                { "Accepted unique", "3" }, { "Accepted duplicates", "1" }, { "Closed unique events", "2" }, { "Closed duplicate events", "1" }
+            });
+        var flow = CmfGeneralQueryService.BuildTrendChart("Show an issue flow chart", graphContext);
+        Check(flow.ChartType == "sankey" && flow.Series.Single().Data.SequenceEqual(new[] { 3, 4, 2, 1 })
+            && !flow.Categories.Contains("Pending"), "Status flow must reconcile accepted CMFs without adding the separate pending queue or inventing transitions.");
+        var backlog = CmfGeneralQueryService.BuildTrendChart("Show open backlog for the last 4 weeks", graphContext);
+        Check(backlog.ChartType == "line" && backlog.Title.Contains("estimated") && backlog.Categories.Count == 4
+            && backlog.Series.Single().Data.SequenceEqual(new[] { 11, 12, 13, 14 }), "Backlog charts must honor week selection, duplicates and estimate labeling.");
+        var uniqueBacklog = CmfGeneralQueryService.BuildTrendChart("Show unique open backlog", graphContext);
+        Check(uniqueBacklog.Categories.Count == 12 && uniqueBacklog.Series.Single().Data.SequenceEqual(Enumerable.Range(1, 12)),
+            "Default backlog charts must retain all supplied weeks and honor unique-only population.");
+        var events = CmfGeneralQueryService.BuildTrendChart("Show weekly issue flow", graphContext);
+        Check(events.Series.Count == 2 && events.Series[0].Data.All(value => value == 4) && events.Series[1].Data.All(value => value == 3),
+            "Weekly event flow must use acceptance and closure events, never backlog balances.");
+        Check(CmfGeneralQueryService.BuildTrendChart("Show pending backlog", graphContext) == null
+            && CmfGeneralQueryService.BuildTrendChart("Show backlog for the last 999 weeks", graphContext) == null,
+            "Unavailable pending history and excess requested weeks must not be fabricated.");
+        var graphResult = CmfGeneralQueryService.ProcessTrendGraph("Show a backlog graph", platforms[0], "Dashboard", null,
+            platforms, (tables, question) => graphContext);
+        Check(graphResult.Success && graphResult.HasChart && graphResult.Mode == "chart" && graphResult.Answer == string.Empty,
+            "Canonical Trend graphs must return chart-only results without requiring model generation.");
+        var backlogOptions = CmfGeneralQueryService.BuildTrendChartOptions("Show unique open backlog", uniqueBacklog);
+        Check(backlogOptions.First().Type == "line" && backlogOptions.Any(option => option.Type == "area")
+            && !backlogOptions.Any(option => option.Type == "pie" || option.Type == "sankey"),
+            "Temporal suggestions must not offer current-state composition charts.");
+        foreach (var option in backlogOptions)
+            Check(option.Chart.Categories.SequenceEqual(uniqueBacklog.Categories)
+                && option.Chart.Series.Single().Data.SequenceEqual(uniqueBacklog.Series.Single().Data),
+                "Every suggestion must preserve the query's exact date window, metric and count population.");
+        backlogOptions[0].Chart.Series[0].Data[0] = 999;
+        Check(uniqueBacklog.Series[0].Data[0] == 1 && backlogOptions[1].Chart.Series[0].Data[0] == 1,
+            "Chart options must not mutate the source or one another.");
+        var comparisonOptions = CmfGeneralQueryService.BuildTrendChartOptions("Compare open and pending CMFs",
+            CmfGeneralQueryService.BuildChart("Compare open and pending CMFs", graphContext));
+        Check(comparisonOptions.Any(option => option.Type == "scatter")
+            && comparisonOptions.Any(option => option.Type == "sankey") && !comparisonOptions.Any(option => option.Type == "alluvial")
+            && !comparisonOptions.Any(option => option.Type == "stacked" || option.Type == "stacked-percent" || option.Type == "pie" || option.Type == "donut"),
+            "Suggestions may show independently labeled flows, but must not compose the separate pending and accepted populations.");
+        string groupedStatusQuestion = "compare the open, implemented/verified/future, closed, pending issues in each platform";
+        var groupedStatusContext = new CmfGeneralQueryContext { DateScope = "All dates" };
+        string[] groupedStatusMetrics = { "Open", "Implemented", "Pending", "Closed" };
+        for (int index = 0; index < platforms.Count; index++)
+            for (int metric = 0; metric < groupedStatusMetrics.Length; metric++)
+                groupedStatusContext.Add(platforms[index], "Summary", new Dictionary<string, string> {
+                    { "Metric", groupedStatusMetrics[metric] }, { "Value", (index + metric + 1).ToString() }
+                });
+        int groupedStatusLoads = 0;
+        var groupedStatusResult = CmfGeneralQueryService.SuggestTrendCharts(groupedStatusQuestion, platforms[0], null,
+            platforms, (tables, question) => {
+                groupedStatusLoads++;
+                Check(tables.SequenceEqual(platforms), "Each-platform status comparisons must retain the full platform catalog.");
+                return groupedStatusContext;
+            });
+        Check(groupedStatusResult.Success && groupedStatusResult.Mode == "chart-options" && groupedStatusLoads == 1,
+            "The exact grouped-status request must produce deterministic suggestions from one snapshot.");
+        Check(groupedStatusResult.ChartOptions.Select(option => option.Type).OrderBy(type => type)
+            .SequenceEqual(new[] { "bar", "horizontal-bar", "sankey" }),
+            "Ordinary four-metric comparisons must offer Sankey without redundant Alluvial or composition charts.");
+        foreach (string multiStageQuestion in new[] {
+            "Show a multi-stage breakdown of " + groupedStatusQuestion,
+            "Show a nested breakdown of " + groupedStatusQuestion,
+            "Break down by platform -> component -> status; " + groupedStatusQuestion,
+            "Break down by platform, component and status; " + groupedStatusQuestion
+        })
+            Check(CmfGeneralQueryService.BuildTrendChartOptions(multiStageQuestion, groupedStatusResult.ChartOptions[0].Chart)
+                .Any(option => option.Type == "alluvial"),
+                "Alluvial suggestions require multi-stage or nested dimension breakdown intent and existing data compatibility.");
+        foreach (string singleStageQuestion in new[] {
+            groupedStatusQuestion,
+            "Break down by platform and component; " + groupedStatusQuestion,
+            "Compare platforms and statuses; " + groupedStatusQuestion,
+            "Show separate population groups; " + groupedStatusQuestion,
+            "Show a flow diagram of " + groupedStatusQuestion,
+            "Show a curvy chart of " + groupedStatusQuestion,
+            "Without a multi-stage breakdown, " + groupedStatusQuestion
+        })
+            Check(!CmfGeneralQueryService.CompleteTrendChartRequest(singleStageQuestion, groupedStatusResult.ChartOptions[0].Chart,
+                "All platforms").ChartOptions.Any(option => option.Type == "alluvial"),
+                "Multiple metrics, platform scope, population grouping and ambiguous chart names must not reintroduce Alluvial suggestions.");
+        foreach (var explicitRequest in new[] {
+            new { Prompt = "Show a column chart of " + groupedStatusQuestion, Type = "bar" },
+            new { Prompt = "Show a vertical bar chart of " + groupedStatusQuestion, Type = "bar" },
+            new { Prompt = "Show a Sankey chart of " + groupedStatusQuestion, Type = "sankey" },
+            new { Prompt = "Show an alluvial chart of " + groupedStatusQuestion, Type = "alluvial" },
+            new { Prompt = "Show a horizontal bar chart of " + groupedStatusQuestion, Type = "horizontal-bar" }
+        })
+        {
+            int explicitLoads = 0;
+            var explicitResult = CmfGeneralQueryService.SuggestTrendCharts(explicitRequest.Prompt, platforms[0], null,
+                platforms, (tables, question) => { explicitLoads++; return groupedStatusContext; });
+            Check(explicitResult.Success && explicitResult.Mode == "chart" && explicitResult.HasChart
+                && explicitResult.Chart.ChartType == explicitRequest.Type && explicitResult.ChartOptions == null && explicitLoads == 1,
+                "An explicitly supported type must render directly from one snapshot, without suggesting alternatives.");
+        }
+        Check(groupedStatusResult.ChartOptions.Select(option => option.Type).SequenceEqual(new[] { "bar", "horizontal-bar", "sankey" })
+            && groupedStatusResult.Message == string.Empty,
+            "Compatible suggestions must use deterministic order without an AI-ranking notice.");
+        var fuzzy = CmfGeneralQueryService.SuggestTrendCharts("Show a sanky chart of " + groupedStatusQuestion,
+            platforms[0], null, platforms, (tables, question) => groupedStatusContext);
+        Check(fuzzy.Success && !fuzzy.HasChart && fuzzy.ChartOptions.Count == 1 && fuzzy.ChartOptions[0].Type == "sankey"
+            && fuzzy.Message.Contains("Possibly related"), "A close typo must mention a related compatible type, not silently draw it.");
+        var ambiguousChart = CmfGeneralQueryService.SuggestTrendCharts("Show a bar or Sankey chart of " + groupedStatusQuestion,
+            platforms[0], null, platforms, (tables, question) => groupedStatusContext);
+        Check(ambiguousChart.Success && ambiguousChart.ChartOptions.Select(option => option.Type).SequenceEqual(new[] { "bar", "sankey" })
+            && ambiguousChart.Message == "The chart type is unclear. Possibly related compatible types: Column, Sankey.",
+            "Multiple possible types must retain deterministic compatible choices and only an ambiguity explanation.");
+        var incompatible = CmfGeneralQueryService.SuggestTrendCharts("Show a pie chart of " + groupedStatusQuestion,
+            platforms[0], null, platforms, (tables, question) => groupedStatusContext);
+        Check(!incompatible.Success && incompatible.UnsupportedRequest && incompatible.Message.Contains("not compatible"),
+            "Supported but incompatible types must warn rather than substitute a different graph.");
+        foreach (string unsupported in new[] { "radar", "histogram", "waterfall", "box plot" })
+            Check(!CmfGeneralQueryService.SuggestTrendCharts("Show a " + unsupported + " chart of open CMFs", platforms[0], null,
+                platforms, (tables, question) => { throw new Exception("Known unsupported types must not load data."); }).Success,
+                "Known unsupported types must stop before data or AI calls.");
+        var repeatedSuggestions = CmfGeneralQueryService.SuggestTrendCharts(groupedStatusQuestion, platforms[0], null, platforms,
+            (tables, question) => groupedStatusContext);
+        Check(repeatedSuggestions.Success && repeatedSuggestions.Message == string.Empty
+            && repeatedSuggestions.ChartOptions.Select(option => option.Type).SequenceEqual(groupedStatusResult.ChartOptions.Select(option => option.Type)),
+            "Repeated suggestions must preserve stable ordering without provider-dependent results.");
+        foreach (string separationQuestion in new[] {
+            "Show separate panels for " + groupedStatusQuestion,
+            "Keep Pending separate from the other statuses; " + groupedStatusQuestion,
+            "Group by population: " + groupedStatusQuestion,
+            "Open, Implemented and Closed as one group versus Pending assessments; " + groupedStatusQuestion
+        })
+        {
+            var separatedOptions = CmfGeneralQueryService.BuildTrendChartOptions(separationQuestion, groupedStatusResult.ChartOptions[0].Chart);
+            Check(separatedOptions.Where(option => option.Type == "sankey" || option.Type == "alluvial")
+                .Count(option => option.Chart.SeparatePopulations) == 1,
+                "Population grouping must preserve separated Sankey without itself suggesting Alluvial.");
+            var explicitSeparatedOptions = CmfGeneralQueryService.BuildTrendChartOptions("Show an Alluvial chart; " + separationQuestion,
+                groupedStatusResult.ChartOptions[0].Chart);
+            Check(explicitSeparatedOptions.Single(option => option.Type == "alluvial").Chart.SeparatePopulations,
+                "An explicitly requested Alluvial chart must retain requested population grouping.");
+        }
+        foreach (string jointQuestion in new[] {
+            groupedStatusQuestion,
+            "Show separate charts for each platform: " + groupedStatusQuestion,
+            "Show separate charts per platform: " + groupedStatusQuestion,
+            "Compare Open versus Pending; " + groupedStatusQuestion,
+            "Do not separate Pending; " + groupedStatusQuestion,
+            "Show separate panels but keep these together: " + groupedStatusQuestion
+        })
+            Check(CmfGeneralQueryService.BuildTrendChartOptions(jointQuestion, groupedStatusResult.ChartOptions[0].Chart)
+                .All(option => !option.Chart.SeparatePopulations),
+                "Metric names, platform grouping or a rejected separation must not split Pending from the requested comparison.");
+        var directSeparated = CmfGeneralQueryService.SuggestTrendCharts("Show a Sankey chart of " + groupedStatusQuestion
+            + "; keep Pending separate from the other statuses", platforms[0], null, platforms, (tables, question) => groupedStatusContext);
+        Check(directSeparated.Success && directSeparated.HasChart && directSeparated.Chart.SeparatePopulations,
+            "A directly requested chart must preserve explicit population grouping intent.");
+        var unknownType = CmfGeneralQueryService.SuggestTrendCharts("Show a curvy chart of " + groupedStatusQuestion,
+            platforms[0], null, platforms, (tables, question) => groupedStatusContext);
+        Check(unknownType.Success && unknownType.ChartOptions.Count == 3 && unknownType.Message.Contains("Compatible alternatives"),
+            "Unrecognized terminology must offer compatible alternatives without declaring a definite unsupported type.");
+        var namedLine = CmfGeneralQueryService.SuggestTrendCharts("Show a line chart of unique open backlog", platforms[0], null,
+            platforms, (tables, question) => graphContext);
+        Check(namedLine.Success && namedLine.HasChart && namedLine.Chart.ChartType == "line"
+            && namedLine.Chart.Series.Single().Data.SequenceEqual(uniqueBacklog.Series.Single().Data),
+            "Explicit Line must render the original temporal counts directly.");
+        var legacyChart = new CmfPulseChartPayload { ChartType = "bar", Categories = new List<string> { "Approved", "Incomplete" },
+            Series = new List<CmfPulseChartSeries> { new CmfPulseChartSeries { Name = "Disposition", Data = new List<int> { 4, 2 } } } };
+        var legacyDirect = CmfGeneralQueryService.CompleteTrendChartRequest("Show a horizontal bar chart of dispositions", legacyChart,
+            "NVL-H");
+        Check(legacyDirect.Success && legacyDirect.HasChart && legacyDirect.Chart.ChartType == "horizontal-bar"
+            && legacyDirect.Chart.Series.Single().Data.SequenceEqual(new[] { 4, 2 }),
+            "The legacy chart path must use the same direct-routing contract and retain its counts.");
+        foreach (var option in groupedStatusResult.ChartOptions)
+        {
+            Check(option.Chart.Categories.SequenceEqual(platforms)
+                && option.Chart.Series.Select(series => series.Name).SequenceEqual(groupedStatusMetrics),
+                "Implemented/verified/future must use one Implemented metric alongside Open, Closed and Pending.");
+            bool populationFlow = option.Type == "sankey" || option.Type == "alluvial";
+            Check(!option.Chart.SeparatePopulations && option.Chart.Series.All(series => series.Population == (populationFlow
+                    ? series.Name == "Pending" ? "pending-assessment" : "accepted-status" : null)),
+                "Flow provenance must distinguish populations without separating an ordinary requested comparison.");
+            if (populationFlow)
+                Check(option.Chart.Subtitle.Contains("no combined total") && option.Chart.Subtitle.Contains("not transition history"),
+                    "Joint comparisons must not imply a combined accepted total or observed transitions.");
+            for (int metric = 0; metric < groupedStatusMetrics.Length; metric++)
+                Check(option.Chart.Series[metric].Data.SequenceEqual(Enumerable.Range(metric + 1, platforms.Count)),
+                    "Grouped-status suggestions must preserve every canonical platform count.");
+        }
+        foreach (string overlapQuestion in new[] { "Compare open and total", "Compare open, pending and total", "Compare accepted and pending" })
+            Check(!CmfGeneralQueryService.BuildTrendChartOptions(overlapQuestion,
+                CmfGeneralQueryService.BuildChart("Compare open and pending", graphContext))
+                .Any(option => option.Type == "sankey" || option.Type == "alluvial"),
+                "Separate-flow eligibility must not bypass the overlapping total/accepted guard.");
+        var emptyComparison = CmfGeneralQueryService.BuildChart("Compare open and pending", graphContext);
+        foreach (var series in emptyComparison.Series) series.Data = series.Data.Select(value => 0).ToList();
+        Check(!CmfGeneralQueryService.BuildTrendChartOptions("Compare open and pending", emptyComparison)
+            .Any(option => option.Type == "sankey" || option.Type == "alluvial"), "Empty populations must not offer a Flow chart.");
+        emptyComparison.Series[0].Name = "Unknown";
+        emptyComparison.Series[0].Data[0] = 1;
+        Check(!CmfGeneralQueryService.BuildTrendChartOptions("Compare open and pending", emptyComparison)
+            .Any(option => option.Type == "sankey" || option.Type == "alluvial"), "Unknown metrics must not be assigned accepted-status provenance.");
+        Check(CmfGeneralQueryService.BuildTrendChart("Show a horizontal bar chart of " + groupedStatusQuestion,
+            groupedStatusContext) != null, "Explicit business chart types must recognize the same grouped status alias.");
+        Check(CmfGeneralQueryService.BuildChart("Compare open, implemented and verified issues", graphContext) == null
+            && CmfGeneralQueryService.BuildChart("Compare open, implemented and future issues", graphContext) == null,
+            "Separate Verified or Future metrics must not be silently replaced by grouped Implemented counts.");
+        var unsupportedGraph = CmfGeneralQueryService.SuggestTrendCharts("Show a bubble chart", platforms[0], null,
+            platforms, (tables, question) => { throw new Exception("Removed chart requests must not load data."); });
+        Check(!unsupportedGraph.Success && unsupportedGraph.ErrorCode == "general-graph"
+            && unsupportedGraph.Message.Contains("chart") && !unsupportedGraph.Message.Contains("AI provider"),
+            "Deterministic chart failures must not be reported as AI-provider failures.");
+        Check(CmfGeneralQueryService.BuildTrendChartOptions("Show a bubble chart", flow).Count == 0,
+            "Suggestions must not reintroduce removed chart types through a fallback.");
+        foreach (var business in new[] {
+            new { Question = "Show a stacked bar chart of statuses", Type = "stacked" },
+            new { Question = "Show a 100% stacked bar chart of statuses", Type = "stacked-percent" },
+            new { Question = "Show a horizontal bar chart of open CMFs", Type = "horizontal-bar" },
+            new { Question = "Show a pie chart of open CMFs", Type = "pie" },
+            new { Question = "Show a donut chart of accepted statuses", Type = "donut" },
+            new { Question = "Show an alluvial chart of accepted statuses", Type = "alluvial" },
+            new { Question = "Show a scatter plot of open and pending CMFs", Type = "scatter" },
+            new { Question = "Show an area chart of open backlog for the last 4 weeks", Type = "area" },
+            new { Question = "Show a combo chart of weekly CMF events", Type = "combo" }
+        }) {
+            var businessChart = CmfGeneralQueryService.BuildTrendChart(business.Question, graphContext);
+            Check(CmfGeneralQueryService.SupportsTrendChart(business.Question) && businessChart != null && businessChart.ChartType == business.Type,
+                "An explicit corporate chart type must reach its own builder: " + business.Question);
+            var directBusiness = CmfGeneralQueryService.SuggestTrendCharts(business.Question, platforms[0], null,
+                platforms, (tables, question) => graphContext);
+            Check(directBusiness.Success && directBusiness.HasChart && directBusiness.Chart.ChartType == business.Type
+                && directBusiness.ChartOptions == null, "Each supported explicit business type must bypass suggestions: " + business.Question);
+        }
+        var stacked = CmfGeneralQueryService.BuildTrendChart("Show a stacked bar chart of statuses", graphContext);
+        Check(stacked.Series.Sum(series => series.Data[0]) == 10 && !stacked.Series.Any(series => series.Name == "Pending"),
+            "Accepted-status stacks must reconcile to the total without the separate Pending queue.");
+        for (int index = 0; index < 8; index++)
+            graphContext.Add("NVL-H", "Record breakdown component_group", new Dictionary<string, string> {
+                { "Field", "component_group" }, { "Value", "Component " + index }, { "Accepted CMFs", (index + 1).ToString() },
+                { "Unique accepted", index.ToString() }, { "Open", index.ToString() }, { "Implemented", "1" }, { "Pending", "2" }, { "Closed", "0" }
+            });
+        foreach (string type in new[] { "donut", "horizontal bar", "stacked bar", "100% stacked bar", "scatter", "alluvial" })
+        {
+            var dimensional = CmfGeneralQueryService.BuildTrendChart("Show a " + type + " chart of "
+                + (type == "scatter" ? "open and pending" : "total") + " CMFs by component", graphContext);
+            Check(dimensional != null && dimensional.Categories.Count == 8, "Corporate dimensional charts must keep every supplied component: " + type);
+        }
+        var uniqueComponents = CmfGeneralQueryService.BuildTrendChart("Show a donut chart of unique total CMFs by component", graphContext);
+        Check(uniqueComponents.Series[0].Data.SequenceEqual(Enumerable.Range(0, 8)), "Unique component totals must use unique accepted evidence.");
+        int suggestionLoads = 0;
+        var suggestions = CmfGeneralQueryService.SuggestTrendCharts("Show unique total CMFs by component", platforms[0], null,
+            platforms, (tables, question) => { suggestionLoads++; return graphContext; });
+        Check(suggestions.Success && suggestions.Mode == "chart-options" && suggestions.Chart == null
+            && suggestions.Answer == string.Empty && !suggestions.HasPptx && suggestionLoads == 1,
+            "Suggestions must load one data snapshot without generating charts, model prose or a report.");
+        Check(suggestions.ChartOptions.Any(option => option.Type == "donut")
+            && !suggestions.ChartOptions.Any(option => option.Type == "treemap")
+            && !suggestions.ChartOptions.Any(option => option.Type == "line"),
+            "An untyped component request must offer compatible distribution types, not time-series charts.");
+        foreach (var option in suggestions.ChartOptions)
+            Check(option.Chart.Categories.Count == 8 && option.Chart.Series[0].Data.SequenceEqual(Enumerable.Range(0, 8)),
+                "Every component choice must preserve all categories and exact unique counts.");
+        var circular = CmfGeneralQueryService.SuggestTrendCharts("Show a circular chart of unique total CMFs by component", platforms[0], null,
+            platforms, (tables, question) => graphContext);
+        Check(circular.Success && circular.ChartOptions.Select(option => option.Type).OrderBy(type => type).SequenceEqual(new[] { "donut", "pie" })
+            && circular.Message == "The chart type is unclear. Possibly related compatible types: Pie, Donut.",
+            "Circular wording must clarify related compatible pie/donut types without ranking.");
+        var overlapSuggestions = CmfGeneralQueryService.SuggestTrendCharts("Compare open and total CMFs", platforms[0], null,
+            platforms, (tables, question) => graphContext);
+        Check(overlapSuggestions.Success && !overlapSuggestions.ChartOptions.Any(option => option.Type == "stacked"
+            || option.Type == "donut" || option.Type == "sankey"), "Open and Total must not be offered as disjoint parts.");
+        CmfGeneralQueryService.AddPendingAgingEvidence(graphContext, "NVL-H", new int?[] { 1, 4, 8, 18, null, -1, 2 }, 7);
+        var agingDonut = CmfGeneralQueryService.BuildTrendChart("Show a donut chart of pending aging", graphContext);
+        Check(agingDonut != null && agingDonut.Series[0].Data.Sum() == 7 && agingDonut.Categories.Contains("Unknown request date"),
+            "Age distributions must retain missing/future request dates and reconcile with Pending.");
+        var alluvial = CmfGeneralQueryService.BuildTrendChart("Show an alluvial chart of accepted statuses", graphContext);
+        Check(alluvial.ChartType == "alluvial" && alluvial.Series[0].Data.Sum() == 10 && !alluvial.Categories.Contains("Pending")
+            && alluvial.Subtitle.Contains("not transition history"), "Alluvial status distributions must preserve the accepted population and label current-state semantics.");
+        Check(CmfGeneralQueryService.BuildTrendChart("Show an alluvial chart of open and pending CMFs", graphContext) == null,
+            "Alluvial composition must not mix Pending with accepted statuses.");
+        foreach (string removed in new[] { "Show a bubble chart of open CMFs", "Compare open CMFs in a sunburst chart", "Show a suburst of total CMFs", "Show a bubble chart of weekly backlog",
+            "Show a ribbon chart of weekly accepted CMFs for the last 12 weeks", "Show a ribbon chart of open backlog", "Show ribbons of unique implemented backlog",
+            "Show a heatmap of open CMFs by component", "Show a heat map of weekly open backlog", "Show heat-maps of pending aging", "Show a Pareto chart of total CMFs by component",
+            "Show a treemap of total CMFs", "Show a tree map of weekly open backlog", "Show tree-maps of pending aging" })
+            Check(CmfGeneralQueryService.SupportsTrendChart(removed) && CmfGeneralQueryService.BuildTrendChart(removed, graphContext) == null,
+                "Removed types must fail in the canonical route rather than falling back to another graph: " + removed);
+        Check(CmfGeneralQueryService.BuildTrendChartOptions("Show total CMFs", new CmfPulseChartPayload {
+            ChartType = "treemap", Categories = flow.Categories, Series = flow.Series }).Count == 0,
+            "Removed Treemap payloads must not seed suggestions for another type.");
+        var explicitCombination = CmfGeneralQueryService.BuildTrendChart("Show a combination chart of weekly accepted and closed events with open backlog for the last 4 weeks", graphContext);
+        Check(explicitCombination != null && explicitCombination.ChartType == "combo" && explicitCombination.Series.Count == 3
+            && explicitCombination.Series[0].Data.All(value => value == 4) && explicitCombination.Series[2].Data.SequenceEqual(new[] { 11, 12, 13, 14 }),
+            "Combination requests must keep event counts separate from explicitly requested estimated backlog.");
+        foreach (string invalidGraph in new[] { "Show a stacked bar chart of open and pending", "Show a donut chart of total and open",
+            "Show a heatmap of monthly history", "Show a scatter chart of open only", "Show a donut chart of unique open by component",
+            "Show a donut chart of duplicate CMFs", "Show a heatmap of showstopper CMFs" })
+            Check(CmfGeneralQueryService.BuildTrendChart(invalidGraph, graphContext) == null, "Unsupported business comparisons must not silently become a different chart: " + invalidGraph);
         Check(!CmfGeneralQueryService.SupportsSummaryChart("Plot current platform CMF pending, approved, incomplete and duplicate counts"),
             "Legacy Trend disposition presets must not be narrowed to a pending-only canonical chart.");
         Check(CmfGeneralQueryService.BuildChart("Compare pending aging across platforms", context) == null, "An aging question must not receive an unrelated total-pending chart.");
@@ -283,6 +776,38 @@ public static class DebugSummaryServiceTests
             Check(CmfGeneralQueryService.BuildChart(question, openContext) == null, "A dimensional question must not receive an unrelated Open-total chart: " + question);
         Check(CmfGeneralQueryService.ResolvePlatforms("all platforms", "", null, platforms).Count == platforms.Count && platforms.Count > 6, "All platforms must not be capped at six.");
         Check(CmfGeneralQueryService.ResolvePlatforms("regression counts by platform", "", null, platforms).Count == platforms.Count, "By-platform breakdowns must load every canonical platform.");
+        foreach (string question in new[] {
+            "bring up the total cmf issues across each platform, wiith component wise split",
+            "Show totals for each of the platforms", "Compare every platform", "Show counts per platform", "Show platform-wise counts",
+            "which is the last accepted cmf across any platform?", "Which is the latest accepted CMF on any platform?",
+            "Show recently accepted CMFs from any of the platforms", "Compare open CMFs across any platforms", "Show totals for ANY PLATFORM"
+        })
+            Check(CmfGeneralQueryService.ResolvePlatforms(question, "CMF_NVL_Hx_ALL_COMPONENTS_TABLE", ticketHistory, platforms).SequenceEqual(platforms),
+                "Explicit all/each/any/per-platform scope must override the active dashboard and prior platform context: " + question);
+        var eachNvlPlatform = CmfGeneralQueryService.ResolvePlatforms("Show totals for each platform in the NVL family", "CMF_WCL_ALL_COMPONENTS_TABLE", null, platforms);
+        Check(eachNvlPlatform.Count == platforms.Count(table => table.StartsWith("CMF_NVL_", StringComparison.OrdinalIgnoreCase))
+            && eachNvlPlatform.All(table => table.StartsWith("CMF_NVL_", StringComparison.OrdinalIgnoreCase)),
+            "An explicit family restriction must retain its named platform subset rather than expanding globally.");
+        Check(CmfGeneralQueryService.ResolvePlatforms("Show recently accepted CMFs from any platform in the NVL family",
+            "CMF_WCL_ALL_COMPONENTS_TABLE", ticketHistory, platforms).SequenceEqual(eachNvlPlatform),
+            "Any-platform wording must preserve an explicit named family restriction.");
+        var anyPlatformContext = new CmfGeneralQueryContext { DateScope = "All dates" };
+        foreach (string table in platforms)
+            anyPlatformContext.Add(table, "Summary", new Dictionary<string, string> { { "Metric", "Accepted" }, { "Value", "1" } });
+        foreach (string question in new[] { "which is the last accepted cmf across any platform?",
+            "Which of those is the latest accepted CMF across any platform?" })
+        {
+            var anyPlatformResult = CmfGeneralQueryService.RunQuery(question, "CMF_NVL_H_ALL_COMPONENTS_TABLE", "Dashboard",
+                ticketHistory, platforms, (tables, evidenceQuestion) => {
+                    Check(tables.SequenceEqual(platforms), "The evidence loader must receive all platforms for any-platform questions, including follow-ups.");
+                    return anyPlatformContext;
+                }, text => serializer.Serialize(new { answer = "Every available platform is included in the supplied evidence.",
+                    sources = anyPlatformContext.Sources.Select(source => source.Id).ToArray() }), approve);
+            Check(anyPlatformResult.Success && anyPlatformResult.ScopeLabel == string.Join(", ", platforms.ToArray()),
+                "Any-platform answers must retain the full loaded scope through generation and independent verification.");
+        }
+        Check(CmfGeneralQueryService.ResolvePlatforms("Show the total count for the current platform", "CMF_NVL_Hx_ALL_COMPONENTS_TABLE", null, platforms).Single()
+            == "CMF_NVL_Hx_ALL_COMPONENTS_TABLE", "Unqualified current-platform requests must retain their dashboard context.");
         Check(CmfGeneralQueryService.ResolvePlatforms("Summarize disposition TPT, resolution TPT and overall TPT in days", "CMF_NVL_H_ALL_COMPONENTS_TABLE", null, platforms).Single()
             == "CMF_NVL_H_ALL_COMPONENTS_TABLE", "Overall TPT is a metric, not a command to leave the selected platform.");
         Check(CmfGeneralQueryService.ResolvePlatforms("Show overall TPT for the Overall dashboard", "CMF_NVL_H_ALL_COMPONENTS_TABLE", null, platforms).Single()

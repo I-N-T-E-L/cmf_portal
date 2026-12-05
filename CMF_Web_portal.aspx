@@ -11849,9 +11849,10 @@ td:nth-child(odd), th:nth-child(odd) {
     .cmf-pulse-heartbeat { color: #ff5b73; }
     .cmf-pulse-gradient-band { stroke: none; animation: cmfPulseHeartbeatRgb 4s infinite linear; }
     .cmf-pulse-drawer-title .cmf-pulse-icon-track { stroke: rgba(255, 255, 255, 0.25); }
-    .cmf-pulse-drawer-title .cmf-pulse-icon-trace { stroke: #fff; stroke-dasharray: 25 100; stroke-dashoffset: 125; animation: cmfPulseHeaderTrace 4s infinite linear; }
+    .cmf-pulse-drawer-title .cmf-pulse-icon-trace { stroke: #fff; stroke-dasharray: 25 100; stroke-dashoffset: 25; animation: cmfPulseHeaderTrace 5s infinite linear; }
     .cmf-pulse-msg.cmf-pulse-loading { display: flex; width: fit-content; align-items: center; gap: 4px; }
     .cmf-pulse-loading > :first-child { min-width: 0; }
+    #cmfPulsePanel_general .cmf-pulse-loading > .cmf-pulse-chat-icon { transform: translateY(-2px); }
 
     @keyframes cmfPulseIconDot {
         0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
@@ -11862,8 +11863,8 @@ td:nth-child(odd), th:nth-child(odd) {
         to { transform: translateX(20px); }
     }
     @keyframes cmfPulseHeaderTrace {
-        from { stroke-dashoffset: 125; }
-        to { stroke-dashoffset: 0; }
+        0% { stroke-dashoffset: 25; visibility: visible; }
+        80%, 100% { stroke-dashoffset: -100; visibility: hidden; }
     }
     @media (prefers-reduced-motion: reduce) {
         .cmf-pulse-icon-option,
@@ -12200,6 +12201,168 @@ td:nth-child(odd), th:nth-child(odd) {
         overflow-x: auto;
     }
 
+    .cmf-pulse-drawer .cmf-pulse-msg.is-chart-options {
+        --cmf-pulse-choice-rgb: 0, 166, 120;
+        --cmf-pulse-choice-ink: #075b43;
+        --cmf-pulse-choice-accent: #008c68;
+        width: max-content;
+        min-width: calc((100% + 28px) / 3);
+        max-width: 100%;
+        align-self: flex-start;
+        flex: 0 0 auto;
+        padding: 12px;
+        border: 1px solid #c8ddeb;
+        border-radius: 8px;
+        background: #ffffff;
+        box-shadow: none;
+        cursor: pointer;
+    }
+
+    .cmf-pulse-drawer .cmf-pulse-msg.is-chart-options:not(:has(input:disabled)):is(:hover, :focus-within) {
+        background: #effaf5;
+        border-color: #008c68;
+        box-shadow: inset 0 0 0 1px rgba(0, 140, 104, 0.16);
+    }
+
+    .cmf-pulse-drawer .cmf-pulse-msg.is-chart-options[aria-disabled="true"] {
+        cursor: default;
+    }
+
+    .cmf-pulse-chart-options-title {
+        margin: 0 0 1lh;
+        padding: 0;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+    }
+
+    .cmf-pulse-chart-options-title:focus-visible {
+        outline: 2px solid #008c68;
+        outline-offset: 2px;
+    }
+
+    .cmf-pulse-chart-options-notice {
+        margin: 0 0 10px;
+        font-size: 12px;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+    }
+
+    .cmf-pulse-chart-type-fieldset {
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+    }
+
+    .cmf-pulse-chart-type-fieldset legend {
+        float: none;
+        width: auto;
+        margin: 0 0 6px;
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    .cmf-pulse-chart-type-list {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 6px;
+        margin: 0;
+    }
+
+    .cmf-pulse-chart-type-button {
+        --cmf-pulse-glass-rgb: 0, 166, 120;
+        --cmf-pulse-glass-fill: 0.18;
+        --cmf-pulse-glass-edge: 2px;
+        width: 100%;
+        justify-content: flex-start;
+        text-align: left;
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    .cmf-pulse-chart-type-button:has(input:checked) {
+        --cmf-pulse-glass-fill: 0.58 !important;
+        border-color: #008c68;
+        font-weight: 600;
+    }
+
+    .cmf-pulse-chart-type-button span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .cmf-pulse-chart-type-button:has(input:focus-visible) {
+        outline: 2px solid #008c68;
+        outline-offset: 2px;
+    }
+
+    .cmf-pulse-chart-type-list .cmf-pulse-chart-type-button:not(:has(input:disabled)):is(:hover, :focus-within) {
+        --cmf-pulse-glass-fill: 0.38 !important;
+        border-color: #008c68;
+        box-shadow: inset 0 0 0 1px #008c68;
+    }
+
+    .cmf-pulse-chart-type-list .cmf-pulse-chart-type-button:has(input:checked):not(:has(input:disabled)):is(:hover, :focus-within) {
+        --cmf-pulse-glass-fill: 0.76 !important;
+    }
+
+    .cmf-pulse-chart-results {
+        display: flex;
+        flex: 0 0 auto;
+        flex-direction: column;
+        gap: 12px;
+        min-width: 0;
+        width: 100%;
+    }
+
+    .cmf-pulse-table-block {
+        min-width: 0;
+        max-width: 100%;
+        margin: 8px 0;
+    }
+
+    .cmf-pulse-table-toolbar {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 8px;
+        min-height: 30px;
+    }
+
+    .cmf-pulse-table-status {
+        min-width: 0;
+        font-size: 11px;
+        overflow-wrap: anywhere;
+    }
+
+    .cmf-pulse-markdown .cmf-pulse-table-copy {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 28px;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 1px solid #dbe5f0;
+        border-radius: 4px;
+        background: #edf3f8;
+        color: #0f5ea8;
+    }
+
+    .cmf-pulse-markdown .cmf-pulse-table-copy:hover {
+        background: #dceaf5;
+    }
+
+    .cmf-pulse-markdown .cmf-pulse-table-copy:focus-visible {
+        outline: 2px solid #0f5ea8;
+        outline-offset: 2px;
+    }
+
+    .cmf-pulse-table-scroll {
+        max-width: 100%;
+        overflow-x: auto;
+    }
+
     .cmf-pulse-markdown table {
         width: 100%;
         border-collapse: collapse;
@@ -12254,6 +12417,18 @@ td:nth-child(odd), th:nth-child(odd) {
         background: #0f5ea8;
         color: #ffffff;
         border-color: #0f5ea8;
+        cursor: pointer;
+    }
+
+    .cmf-pulse-msg.is-user:is(:hover, :focus-visible) {
+        background: #1674c6;
+        border-color: #1674c6;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+    }
+
+    .cmf-pulse-msg.is-user:focus-visible {
+        outline: 2px solid #0f5ea8;
+        outline-offset: 2px;
     }
 
     .cmf-pulse-msg.is-pptx {
@@ -12292,16 +12467,48 @@ td:nth-child(odd), th:nth-child(odd) {
     }
 
     .cmf-pulse-chart-card {
-        margin-top: 10px;
+        position: relative;
+        margin-top: 0;
         padding: 8px;
         border: 1px solid #cbd5e1;
-        border-radius: 10px;
+        border-radius: 4px;
         background: #ffffff;
     }
 
     .cmf-pulse-chart-canvas {
         width: 100%;
-        height: 220px;
+        min-width: 0;
+        height: 320px;
+    }
+
+    .cmf-pulse-drawer .cmf-pulse-msg.is-graph {
+        width: 100%;
+        max-width: 100%;
+        padding: 0;
+        border: 0;
+        background: transparent;
+    }
+
+    .cmf-pulse-chart-download {
+        position: absolute;
+        top: 10px;
+        right: 10px;
+        z-index: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 1px solid #c8def6;
+        border-radius: 4px;
+        background: #eef6ff;
+        color: #0f5ea8;
+    }
+
+    .cmf-pulse-chart-download:focus-visible {
+        outline: 2px solid #0f5ea8;
+        outline-offset: 2px;
     }
 
     .cmf-pulse-pptx-card {
@@ -12438,7 +12645,8 @@ td:nth-child(odd), th:nth-child(odd) {
 
     .cmf-pulse-platform-selector,
     .cmf-pulse-platform-family,
-    .cmf-pulse-platform-children .cmf-pulse-platform-check {
+    .cmf-pulse-platform-children .cmf-pulse-platform-check,
+    .cmf-pulse-chart-type-list .cmf-pulse-chart-type-button {
         background: linear-gradient(110deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.12) 25%, transparent 48%),
             linear-gradient(180deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.22) 44%, rgba(255, 255, 255, 0.04) 49%, rgba(var(--cmf-pulse-glass-rgb), 0.14) 51%, rgba(255, 255, 255, 0.12)),
             linear-gradient(rgba(var(--cmf-pulse-glass-rgb), var(--cmf-pulse-glass-fill)), rgba(var(--cmf-pulse-glass-rgb), var(--cmf-pulse-glass-fill))),
@@ -12589,7 +12797,9 @@ td:nth-child(odd), th:nth-child(odd) {
         background: #1768b2;
     }
 
-    .cmf-pulse-submit-btn[data-feature="ppt"]:disabled {
+    .cmf-pulse-submit-btn[data-feature="general"]:disabled,
+    .cmf-pulse-submit-btn[data-feature="ppt"]:disabled,
+    .cmf-pulse-submit-btn[data-feature="trend"]:disabled {
         background: #e5e7eb;
         color: #667085;
         opacity: 1;
@@ -12616,7 +12826,7 @@ td:nth-child(odd), th:nth-child(odd) {
         flex: 0 0 auto;
         display: flex;
         align-items: flex-start;
-        justify-content: flex-end;
+        justify-content: flex-start;
         height: 0;
         min-height: 0;
         margin: 0 0 -12px;
@@ -26932,6 +27142,15 @@ td:nth-child(odd), th:nth-child(odd) {
             return states[feature];
         }
 
+        function disposeCmfPulseCharts(container) {
+            Array.prototype.forEach.call(container.querySelectorAll('.cmf-pulse-chart-canvas'), function (canvas) {
+                if (canvas._cmfPulseChartResizeObserver) canvas._cmfPulseChartResizeObserver.disconnect();
+                if (typeof echarts === 'undefined') return;
+                var chart = echarts.getInstanceByDom(canvas);
+                if (chart) chart.dispose();
+            });
+        }
+
         function clearCmfPulseHistory() {
             var feature = window._cmfPulseFeature || 'general';
             if (feature !== 'general' && feature !== 'trend') return;
@@ -26939,11 +27158,7 @@ td:nth-child(odd), th:nth-child(odd) {
             if (state.busy) return;
             var container = document.getElementById('cmfPulseMessages' + (feature === 'general' ? '' : '_trend'));
             if (!container) return;
-            Array.prototype.forEach.call(container.querySelectorAll('.cmf-pulse-chart-canvas'), function (canvas) {
-                if (typeof echarts === 'undefined') return;
-                var chart = echarts.getInstanceByDom(canvas);
-                if (chart) chart.dispose();
-            });
+            disposeCmfPulseCharts(container);
             Array.prototype.forEach.call(container.querySelectorAll('.cmf-pulse-pptx-card'), function (card) {
                 if (card._cmfPulseDisposeDownload) card._cmfPulseDisposeDownload();
             });
@@ -26951,12 +27166,14 @@ td:nth-child(odd), th:nth-child(odd) {
                 if (window._cmfPulseFeedbackPrompts) delete window._cmfPulseFeedbackPrompts[status.id.replace('cmfPulseFbStatus_', '')];
             });
             state.history = [];
+            state.chartPicker = null;
             var actions = document.getElementById('cmfPulseMessageActions');
             container.replaceChildren();
             if (actions) container.appendChild(actions);
             container.scrollTop = 0;
             var input = document.getElementById('cmfPulseInput');
             if (input) input.focus();
+            syncCmfPulseSubmitButton();
         }
 
         function getCmfPulsePptPlatforms() {
@@ -27087,9 +27304,18 @@ td:nth-child(odd), th:nth-child(odd) {
             if (download) download.hidden = !hasDownload;
             button.setAttribute('data-feature', feature);
             button.hidden = hasDownload;
+            var chartPicker = feature === 'trend' ? state.chartPicker : null;
+            var hasChartSelection = chartPicker && chartPicker.node.parentNode === document.getElementById('cmfPulseMessages_trend')
+                && chartPicker.selectedCount > 0;
+            var chartMessages = feature === 'trend' ? document.getElementById('cmfPulseMessages_trend') : null;
+            if (chartMessages) Array.prototype.forEach.call(chartMessages.querySelectorAll('.is-chart-options'), function (picker) {
+                if (picker._cmfPulseChartSelection) picker._cmfPulseChartSelection.setBusy(state.busy);
+            });
             button.disabled = state.busy || (feature === 'ppt'
-                && (!getCmfPulseSelectedPlatforms().length || !getCmfPulseSelectedContent().length));
-            button.textContent = state.busy ? 'Working...' : { general: 'Send', ppt: 'Generate', trend: 'Generate Graph' }[feature];
+                && (!getCmfPulseSelectedPlatforms().length || !getCmfPulseSelectedContent().length))
+                || (feature === 'general' && !(input && String(input.value || '').trim()))
+                || (feature === 'trend' && !(input && String(input.value || '').trim()) && !hasChartSelection);
+            button.textContent = feature === 'trend' ? 'Generate' : state.busy ? 'Working...' : { general: 'Send', ppt: 'Generate' }[feature];
         }
 
         function getCmfPulseSelectedContent() {
@@ -27380,6 +27606,132 @@ td:nth-child(odd), th:nth-child(odd) {
             return '<div class="cmf-pulse-plain-text">' + escapeHtml(source) + '</div>';
         }
 
+        function buildCmfPulseTableClipboard(table) {
+            var text = Array.from(table.rows).map(function (row) {
+                return Array.from(row.cells).map(function (cell) {
+                    var value = (cell.innerText || cell.textContent || '').trim();
+                    return /[\t\r\n"]/.test(value) ? '"' + value.replace(/"/g, '""') + '"' : value;
+                }).join('\t');
+            }).join('\r\n');
+            var copy = table.cloneNode(true);
+            copy.style.cssText = 'border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:12px;color:#1e293b;background:#ffffff;';
+            Array.from(copy.querySelectorAll('th, td')).forEach(function (cell) {
+                cell.style.cssText = 'border:1px solid #dbe5f0;padding:6px 8px;text-align:left;vertical-align:top;';
+                if (cell.tagName === 'TH') {
+                    cell.style.backgroundColor = '#edf3f8';
+                    cell.style.fontWeight = '700';
+                }
+            });
+            return { text: text, html: '<html><head><meta charset="utf-8"></head><body>' + copy.outerHTML + '</body></html>' };
+        }
+
+        function copyCmfPulseTableFallback(payload) {
+            var active = document.activeElement;
+            var start = active && active.selectionStart;
+            var end = active && active.selectionEnd;
+            var selection = window.getSelection();
+            var ranges = [];
+            if (selection) {
+                for (var index = 0; index < selection.rangeCount; index++) ranges.push(selection.getRangeAt(index).cloneRange());
+            }
+            var staging = document.createElement('textarea');
+            staging.value = payload.text;
+            staging.setAttribute('readonly', '');
+            staging.style.cssText = 'position:fixed;left:-9999px;top:0;';
+            staging.addEventListener('copy', function (event) {
+                if (!event.clipboardData) return;
+                event.preventDefault();
+                event.clipboardData.setData('text/html', payload.html);
+                event.clipboardData.setData('text/plain', payload.text);
+            });
+            document.body.appendChild(staging);
+            try {
+                staging.focus({ preventScroll: true });
+                staging.select();
+                return document.execCommand('copy');
+            } finally {
+                staging.remove();
+                if (active && active.isConnected) {
+                    active.focus({ preventScroll: true });
+                    if (typeof start === 'number' && active.setSelectionRange) active.setSelectionRange(start, end);
+                }
+                if (selection) {
+                    selection.removeAllRanges();
+                    ranges.forEach(function (range) { selection.addRange(range); });
+                }
+            }
+        }
+
+        async function copyCmfPulseTable(table, button, status) {
+            button.disabled = true;
+            Array.from(document.querySelectorAll('.cmf-pulse-table-status')).forEach(function (previousStatus) {
+                previousStatus.textContent = '';
+            });
+            status.textContent = '';
+            try {
+                var payload = buildCmfPulseTableClipboard(table);
+                if (navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem !== 'undefined') {
+                    try {
+                        await navigator.clipboard.write([new ClipboardItem({
+                            'text/html': new Blob([payload.html], { type: 'text/html' }),
+                            'text/plain': new Blob([payload.text], { type: 'text/plain' })
+                        })]);
+                    } catch (error) {
+                        if (!copyCmfPulseTableFallback(payload)) throw error;
+                    }
+                } else if (!copyCmfPulseTableFallback(payload)) {
+                    throw new Error('Clipboard unavailable');
+                }
+                status.textContent = 'Table copied';
+            } catch (error) {
+                status.textContent = 'Unable to copy table. Check clipboard permissions.';
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        function addCmfPulseTableCopyButtons(container) {
+            Array.from(container.querySelectorAll('.cmf-pulse-markdown table')).forEach(function (table, index) {
+                if (table.closest('.cmf-pulse-table-block')) return;
+                var block = document.createElement('div');
+                block.className = 'cmf-pulse-table-block';
+                var toolbar = document.createElement('div');
+                toolbar.className = 'cmf-pulse-table-toolbar';
+                var status = document.createElement('span');
+                status.className = 'cmf-pulse-table-status';
+                status.setAttribute('role', 'status');
+                status.setAttribute('aria-live', 'polite');
+                var button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'cmf-pulse-icon-btn cmf-pulse-table-copy';
+                button.title = 'Copy table';
+                button.setAttribute('aria-label', 'Copy table ' + (index + 1));
+                button.innerHTML = '<i class="fas fa-copy" aria-hidden="true"></i>';
+                button.addEventListener('click', function () { copyCmfPulseTable(table, button, status); });
+                toolbar.appendChild(status);
+                toolbar.appendChild(button);
+                var scroll = document.createElement('div');
+                scroll.className = 'cmf-pulse-table-scroll';
+                table.parentNode.insertBefore(block, table);
+                block.appendChild(toolbar);
+                block.appendChild(scroll);
+                scroll.appendChild(table);
+            });
+        }
+
+        function reuseCmfPulseUserMessage(text, feature) {
+            feature = feature || window._cmfPulseFeature || 'general';
+            if (!/^(general|trend)$/.test(feature) || getCmfPulseFeatureState(feature).busy) return;
+            var input = document.getElementById('cmfPulseInput');
+            if (!input) return;
+            if (window._cmfPulseFeature !== feature) setCmfPulseFeature(feature);
+            input.value = String(text || '');
+            getCmfPulseFeatureState(feature).draft = input.value;
+            syncCmfPulseSubmitButton();
+            input.focus();
+            if (typeof input.setSelectionRange === 'function') input.setSelectionRange(input.value.length, input.value.length);
+        }
+
         function appendCmfPulseMessage(role, text, chartPayload, pptxUrl, pptxFileName, promptContext, scopeLabel, feature, slideCount, isWarning) {
             feature = feature || window._cmfPulseFeature || 'general';
             if (feature === 'ppt') return renderCmfPulsePptResult(role, text, pptxUrl, pptxFileName, slideCount, isWarning);
@@ -27391,24 +27743,45 @@ td:nth-child(odd), th:nth-child(odd) {
 
             if (role === 'user') {
                 msgDiv.textContent = text || '';
-            } else if (isWarning) {
+                msgDiv.setAttribute('role', 'button');
+                msgDiv.setAttribute('tabindex', '0');
+                msgDiv.setAttribute('title', 'Use message in text input');
+                msgDiv.onclick = function () { reuseCmfPulseUserMessage(text, feature); };
+                msgDiv.onkeydown = function (event) {
+                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                    event.preventDefault();
+                    reuseCmfPulseUserMessage(text, feature);
+                };
+            } else if (isWarning || (feature === 'trend' && text && !chartPayload)) {
                 msgDiv.className += ' is-warning';
                 var warningIcon = document.createElement('i');
                 warningIcon.className = 'fas fa-exclamation-triangle cmf-pulse-warning-icon';
                 warningIcon.setAttribute('aria-hidden', 'true');
                 var warningText = document.createElement('span');
-                warningText.textContent = text || 'Unsupported request. Enter platform names, select tables using the checkboxes, and generate a PowerPoint report.';
+                var warningReason = text || (feature === 'trend' ? 'No supported graph is available for this request.'
+                    : 'Unsupported request. Enter platform names, select tables using the checkboxes, and generate a PowerPoint report.');
                 msgDiv.appendChild(warningIcon);
-                msgDiv.appendChild(warningText);
+                if (feature === 'trend') {
+                    msgDiv.setAttribute('role', 'alert');
+                    msgDiv.setAttribute('aria-label', warningReason);
+                    msgDiv.setAttribute('title', warningReason);
+                    msgDiv.setAttribute('tabindex', '0');
+                }
+                if (feature !== 'trend' || isWarning) {
+                    warningText.textContent = warningReason;
+                    msgDiv.appendChild(warningText);
+                }
             } else {
-                msgDiv.innerHTML = text ? renderCmfPulseMessageText(text) : '';
+                msgDiv.innerHTML = feature !== 'trend' && text ? renderCmfPulseMessageText(text) : '';
+                if (feature !== 'trend') addCmfPulseTableCopyButtons(msgDiv);
 
                 if (feature === 'trend' && chartPayload && chartPayload.Categories && chartPayload.Categories.length > 0 && typeof echarts !== 'undefined') {
+                    msgDiv.className += ' is-graph';
                     window._cmfPulseChartCounter = (window._cmfPulseChartCounter || 0) + 1;
                     var chartDomId = 'cmfPulseChart_' + window._cmfPulseChartCounter;
                     var chartCard = document.createElement('div');
                     chartCard.className = 'cmf-pulse-chart-card';
-                    chartCard.innerHTML = '<div style="font-size:11px;font-weight:800;color:#0f355c;margin-bottom:4px;">' + escapeHtml(chartPayload.Title || 'CMF Trend Comparison') + '</div><div id="' + chartDomId + '" class="cmf-pulse-chart-canvas"></div>';
+                    chartCard.innerHTML = '<button type="button" class="cmf-pulse-chart-download" title="Download graph as PNG" aria-label="Download graph as PNG" onclick="downloadCmfPulseChart(\'' + chartDomId + '\')"><i class="fas fa-download" aria-hidden="true"></i></button><div id="' + chartDomId + '" class="cmf-pulse-chart-canvas" role="img" aria-label="' + escapeHtml(chartPayload.Title || 'CMF graph') + '"></div>';
                     msgDiv.appendChild(chartCard);
                     setTimeout(function () {
                         renderCmfPulseInlineChart(chartDomId, chartPayload);
@@ -27425,32 +27798,132 @@ td:nth-child(odd), th:nth-child(odd) {
                         '<a class="cmf-pulse-pptx-dl" href="' + escapeHtml(pptxUrl) + '" download="' + escapeHtml(pptxFileName || 'CMF_Pulse_Executive_Deck.pptx') + '" target="_blank" rel="noopener noreferrer">&#11015; Download PPTX</a>';
                     msgDiv.appendChild(pptxCard);
                 }
-
-                if (promptContext && feature === 'trend' && !pptxUrl) {
-                    window._cmfPulseFeedbackSeq = (window._cmfPulseFeedbackSeq || 0) + 1;
-                    var fbId = window._cmfPulseFeedbackSeq;
-                    window._cmfPulseFeedbackPrompts = window._cmfPulseFeedbackPrompts || {};
-                    window._cmfPulseFeedbackPrompts[fbId] = { prompt: promptContext, scope: scopeLabel || '' };
-
-                    var fbBar = document.createElement('div');
-                    fbBar.className = 'cmf-pulse-feedback-bar';
-                    fbBar.style.cssText = 'margin-top:8px;padding-top:6px;border-top:1px dashed #dbe5f0;display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11px;color:#526980;';
-                    fbBar.innerHTML = '<span>Helpful?</span>' +
-                        '<button type="button" class="cmf-pulse-chip" style="padding:2px 8px;font-size:10.5px;" onclick="submitCmfPulseFeedback(' + fbId + ', true)">&#128077; Accurate</button>' +
-                        '<button type="button" class="cmf-pulse-chip" style="padding:2px 8px;font-size:10.5px;" onclick="toggleCmfPulseFeedbackEditor(' + fbId + ')">&#9998; Suggest Fix / Teach Jargon</button>' +
-                        '<span id="cmfPulseFbStatus_' + fbId + '" style="font-weight:600;color:#059669;"></span>' +
-                        '<div id="cmfPulseFbEditor_' + fbId + '" style="display:none;width:100%;margin-top:4px;">' +
-                        '<input type="text" id="cmfPulseFbNote_' + fbId + '" placeholder="e.g., Map MTL to Meteor Lake, or include OEM freeze dates..." style="width:74%;padding:4px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;" />' +
-                        '<button type="button" class="cmf-pulse-chip" style="margin-left:4px;padding:3px 8px;font-size:10.5px;background:#0f5ea8;color:#fff;" onclick="submitCmfPulseFeedback(' + fbId + ', false)">Save Scenario</button>' +
-                        '</div>';
-                    msgDiv.appendChild(fbBar);
-                }
             }
 
             container.appendChild(msgDiv);
             if (pptxUrl && pptxCard) prepareCmfPulsePptxDownload(pptxCard, pptxUrl);
             container.scrollTop = container.scrollHeight;
             return msgDiv;
+        }
+
+        function appendCmfPulseChartOptions(options, promptText, scopeLabel, notice) {
+            var container = document.getElementById('cmfPulseMessages_trend');
+            var seen = new Set();
+            options = (Array.isArray(options) ? options : []).filter(function (option) {
+                if (!option || !/^(bar|horizontal-bar|line|area|stacked|stacked-percent|pie|donut|sankey|alluvial|scatter|combo)$/.test(option.Type)
+                    || seen.has(option.Type) || !option.Chart || option.Chart.ChartType !== option.Type
+                    || !Array.isArray(option.Chart.Categories) || !option.Chart.Categories.length
+                    || !Array.isArray(option.Chart.Series) || !option.Chart.Series.length
+                    || option.Chart.Series.some(function (series) {
+                        return !series || !Array.isArray(series.Data) || series.Data.length !== option.Chart.Categories.length
+                            || series.Data.some(function (value) { return !Number.isInteger(value) || value < 0; });
+                    })) return false;
+                seen.add(option.Type);
+                return true;
+            });
+            if (!container || !options.length) return null;
+            var picker = document.createElement('div');
+            picker.className = 'cmf-pulse-msg is-assistant is-chart-options';
+            picker.setAttribute('aria-label', 'Suggested Chart Types');
+            picker.setAttribute('role', 'group');
+            var title = document.createElement('div');
+            title.className = 'cmf-pulse-chart-options-title';
+            title.textContent = 'Suggested Chart Types';
+            if (notice) {
+                var noticeNode = document.createElement('p');
+                noticeNode.className = 'cmf-pulse-chart-options-notice';
+                noticeNode.textContent = String(notice);
+                picker.appendChild(noticeNode);
+            }
+            title.setAttribute('role', 'button');
+            title.setAttribute('tabindex', '0');
+            title.setAttribute('aria-label', 'Toggle all suggested chart types');
+            title.onkeydown = function (event) {
+                if (event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return;
+                event.preventDefault();
+                toggleSelection();
+            };
+            picker.onclick = function (event) {
+                if (event.target.closest('.cmf-pulse-chart-type-button')) return;
+                toggleSelection();
+            };
+            picker.appendChild(title);
+            var fieldset = document.createElement('fieldset');
+            fieldset.className = 'cmf-pulse-chart-type-fieldset';
+            fieldset.setAttribute('aria-label', 'Suggested Chart Types');
+            var list = document.createElement('div');
+            list.className = 'cmf-pulse-chart-type-list';
+            var choices = options.map(function (option, index) {
+                var label = document.createElement('label');
+                label.className = 'cmf-pulse-platform-check cmf-pulse-chart-type-button';
+                var choice = document.createElement('input');
+                choice.type = 'checkbox';
+                choice.value = option.Type;
+                choice.checked = index === 0;
+                choice.onchange = function () {
+                    if (getCmfPulseFeatureState('trend').busy) return;
+                    syncSelection();
+                };
+                label.appendChild(choice);
+                var text = document.createElement('span');
+                text.textContent = option.Label || option.Type;
+                label.appendChild(text);
+                list.appendChild(label);
+                return choice;
+            });
+            fieldset.appendChild(list);
+            picker.appendChild(fieldset);
+            var results = document.createElement('div');
+            results.className = 'cmf-pulse-chart-results';
+            var turn = { Role: 'assistant', Text: '' };
+            var state = getCmfPulseFeatureState('trend');
+            state.history.push({ Role: 'user', Text: promptText }, turn);
+            var selection = { node: picker, selectedCount: 0, expired: false, generate: generateSelection, setBusy: function (busy) {
+                var disabled = busy || selection.expired;
+                choices.forEach(function (choice) { choice.disabled = disabled; });
+                title.setAttribute('aria-disabled', String(disabled));
+                title.setAttribute('tabindex', disabled ? '-1' : '0');
+                picker.setAttribute('aria-disabled', String(disabled));
+                if (selection.expired) {
+                    title.setAttribute('title', 'Superseded by a newer query');
+                    picker.setAttribute('title', title.getAttribute('title'));
+                }
+            } };
+            picker._cmfPulseChartSelection = selection;
+            function syncSelection() {
+                if (selection.expired) return;
+                selection.selectedCount = choices.filter(function (choice) { return choice.checked; }).length;
+                var allSelected = selection.selectedCount === choices.length;
+                title.setAttribute('aria-pressed', String(allSelected));
+                title.setAttribute('title', allSelected ? 'Unselect all chart types' : 'Select all chart types');
+                picker.setAttribute('title', title.getAttribute('title'));
+                state.chartPicker = selection;
+                if (window._cmfPulseFeature === 'trend') syncCmfPulseSubmitButton();
+            }
+            function toggleSelection() {
+                if (state.busy || choices.some(function (choice) { return choice.disabled; }) || picker.parentNode !== container) return;
+                var checked = choices.some(function (choice) { return !choice.checked; });
+                choices.forEach(function (choice) { choice.checked = checked; });
+                syncSelection();
+            }
+            function generateSelection() {
+                if (state.busy || selection.expired || picker.parentNode !== container || results.parentNode !== container) return;
+                var selected = options.filter(function (option, index) { return choices[index].checked; });
+                if (!selected.length) return;
+                disposeCmfPulseCharts(results);
+                results.replaceChildren();
+                selected.forEach(function (option) {
+                    var message = appendCmfPulseMessage('assistant', '', option.Chart, '', '', promptText, scopeLabel, 'trend');
+                    if (message) results.appendChild(message);
+                });
+                turn.Text = JSON.stringify(selected.map(function (option) { return option.Chart; }));
+                container.scrollTop = container.scrollHeight;
+            }
+            container.appendChild(picker);
+            container.appendChild(results);
+            syncSelection();
+            container.scrollTop = container.scrollHeight;
+            return picker;
         }
 
         function toggleCmfPulseFeedbackEditor(fbId) {
@@ -27481,12 +27954,12 @@ td:nth-child(odd), th:nth-child(odd) {
             .then(function (r) { return r.json(); })
             .then(function (data) {
                 var res = data && data.d ? data.d : data;
-                if (statusNode) statusNode.textContent = (res && res.Message) ? res.Message : 'Saved to scenario log.';
+                if (statusNode) { statusNode.textContent = ''; statusNode.title = (res && res.Message) ? res.Message : 'Saved to scenario log.'; }
                 var ed = document.getElementById('cmfPulseFbEditor_' + fbId);
                 if (ed) ed.style.display = 'none';
             })
             .catch(function () {
-                if (statusNode) statusNode.textContent = 'Could not save feedback.';
+                if (statusNode) { statusNode.textContent = ''; statusNode.title = 'Could not save feedback.'; }
             });
         }
 
@@ -27581,29 +28054,291 @@ td:nth-child(odd), th:nth-child(odd) {
             });
         }
 
+        function getCmfPulseChartColors() {
+            return ['#0077d9', '#00a878', '#ef476f', '#f59e0b', '#7c3aed', '#06b6d4', '#84cc16', '#e6492d', '#d633a6', '#16a34a'];
+        }
+
         function renderCmfPulseInlineChart(domId, chartPayload) {
             var dom = document.getElementById(domId);
             if (!dom || typeof echarts === 'undefined') return;
             dom._cmfPulseChartPayload = chartPayload;
             if (!dom.clientWidth) return;
-            var chart = echarts.getInstanceByDom(dom) || echarts.init(dom);
-            var seriesList = (chartPayload.Series || []).map(function (s) {
+            var corporate = ['stacked', 'stacked-percent', 'horizontal-bar', 'pie', 'donut', 'alluvial', 'scatter', 'area', 'combo'];
+            if (['bar', 'line', 'sankey'].concat(corporate).indexOf(chartPayload.ChartType) < 0) return;
+            var chart = echarts.getInstanceByDom(dom) || echarts.init(dom, null, { renderer: 'canvas', devicePixelRatio: Math.max(2, window.devicePixelRatio || 1) });
+            var line = chartPayload.ChartType === 'line';
+            var sankey = chartPayload.ChartType === 'sankey';
+            var font = typeof getComputedStyle === 'function' ? getComputedStyle(dom).fontFamily : 'Intel Clear, sans-serif';
+            var title = { text: chartPayload.Title || 'CMF graph', subtext: '', left: 6, top: 4,
+                textStyle: { fontFamily: font, fontSize: 12, color: '#24354e', width: dom.clientWidth - 48, overflow: 'break' },
+                subtextStyle: { fontFamily: font, fontSize: 10, color: '#526980', width: dom.clientWidth - 48, overflow: 'truncate' } };
+            var colors = getCmfPulseChartColors();
+            var seriesList = (chartPayload.Series || []).map(function (s, index) {
+                var color = colors[index % colors.length];
                 return {
                     name: s.Name,
-                    type: 'bar',
+                    type: line ? 'line' : 'bar',
+                    smooth: false,
+                    symbol: 'circle',
+                    symbolSize: 4,
+                    showSymbol: (s.Data || []).length <= 16,
+                    lineStyle: { width: 2.5, color: color },
                     barMaxWidth: 22,
-                    itemStyle: { color: s.Color || '#0f5ea8', borderRadius: [3, 3, 0, 0] },
+                    itemStyle: { color: color, borderRadius: [3, 3, 0, 0] },
                     data: s.Data || []
                 };
             });
-            chart.setOption({
-                tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-                legend: { top: 2, itemWidth: 12, itemHeight: 10, textStyle: { fontSize: 10 } },
-                grid: { left: 36, right: 14, top: 44, bottom: 26 },
-                xAxis: { type: 'category', data: chartPayload.Categories || [], axisLabel: { fontSize: 10, interval: 0 } },
-                yAxis: { type: 'value', axisLabel: { fontSize: 10 } },
+            var option = {
+                color: colors,
+                backgroundColor: '#ffffff',
+                textStyle: { fontFamily: font },
+                title: title,
+                tooltip: { trigger: 'axis', confine: true, textStyle: { fontFamily: font, fontSize: 11 },
+                    extraCssText: 'max-width:min(280px,calc(100vw - 80px));max-height:260px;overflow:auto;white-space:normal;', axisPointer: { type: 'shadow' } },
+                legend: { type: 'scroll', top: 60, left: 6, right: 6, itemWidth: 12, itemHeight: 10, textStyle: { fontSize: 10 } },
+                grid: { left: 14, right: 14, top: 106, bottom: line ? 54 : 34, containLabel: true },
+                xAxis: { type: 'category', boundaryGap: !line, data: chartPayload.Categories || [],
+                    axisLabel: { fontSize: 10, interval: line ? 'auto' : 0, rotate: !line && (chartPayload.Categories || []).length > 4 ? 35 : 0, hideOverlap: true } },
+                yAxis: { type: 'value', minInterval: 1, axisLabel: { fontSize: 10 }, splitLine: { lineStyle: { color: '#e6edf3' } } },
+                dataZoom: line ? [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 6, borderColor: '#dbe5f0', showDetail: false }] : [],
                 series: seriesList
+            };
+            var populationFlow = (sankey || chartPayload.ChartType === 'alluvial')
+                && (chartPayload.Series || []).some(function (series) { return !!series.Population; });
+            if (populationFlow) {
+                option = buildCmfPulseSeparatedFlowOption(chartPayload, option, dom);
+                if (!option) return;
+                chart.resize();
+            } else if (sankey) {
+                var nodes = (chartPayload.Categories || []).map(function (name, index) { return { name: name, itemStyle: { color: colors[index % colors.length] } }; });
+                var links = [];
+                (chartPayload.Series || []).forEach(function (series, index) {
+                    nodes.push({ name: series.Name, itemStyle: { color: colors[index % colors.length] } });
+                    (series.Data || []).forEach(function (value, index) {
+                        if (Number.isFinite(value) && value > 0 && chartPayload.Categories[index] !== series.Name)
+                            links.push({ source: series.Name, target: chartPayload.Categories[index], value: value });
+                    });
+                });
+                dom.style.height = Math.max(320, Math.max(chartPayload.Categories.length, chartPayload.Series.length) * 40 + 112) + 'px';
+                chart.resize();
+                option = { color: colors, backgroundColor: '#ffffff', textStyle: { fontFamily: font }, title: title,
+                    tooltip: { trigger: 'item', confine: true, textStyle: { fontFamily: font, fontSize: 11 },
+                        extraCssText: 'max-width:min(280px,calc(100vw - 80px));max-height:260px;overflow:auto;white-space:normal;' },
+                    series: [{ type: 'sankey', left: 78, right: 116, top: 76, bottom: 18, nodeWidth: 12, nodeGap: 26,
+                        data: nodes, links: links, lineStyle: { color: 'source', opacity: 0.35, curveness: 0.5 },
+                        label: { show: true, fontSize: 10, lineHeight: 12, width: 108, overflow: 'truncate', formatter: function (params) { return params.name + '\n' + (params.value || 0); } },
+                        labelLayout: { hideOverlap: false, moveOverlap: 'shiftY' },
+                        levels: [{ depth: 0, label: { position: 'left', width: 72 } }, { depth: 1, label: { position: 'right' } }],
+                        emphasis: { focus: 'adjacency' } }] };
+            }
+            if (!populationFlow && corporate.indexOf(chartPayload.ChartType) >= 0) {
+                option = buildCmfPulseCorporateChartOption(chartPayload, option);
+                if (!option) return;
+                dom.style.height = chartPayload.ChartType === 'horizontal-bar' ? Math.max(320, Math.min(600, chartPayload.Categories.length * 24 + 136)) + 'px'
+                    : chartPayload.ChartType === 'alluvial' ? Math.max(320, Math.max(chartPayload.Categories.length, chartPayload.Series.length) * 40 + 112) + 'px' : '320px';
+                if (chartPayload.ChartType === 'alluvial') dom.style.overflow = 'hidden';
+                chart.resize();
+            }
+            chart.setOption(option, true);
+            if (typeof ResizeObserver !== 'undefined' && !dom._cmfPulseChartResizeObserver) {
+                dom._cmfPulseChartResizeObserver = new ResizeObserver(function () {
+                    var current = echarts.getInstanceByDom(dom);
+                    if (current) {
+                        current.dispatchAction({ type: 'hideTip' });
+                        if (dom._cmfPulseChartPayload && ['alluvial', 'sankey'].indexOf(dom._cmfPulseChartPayload.ChartType) >= 0)
+                            renderCmfPulseInlineChart(dom.id, dom._cmfPulseChartPayload);
+                        else current.resize();
+                    }
+                });
+                dom._cmfPulseChartResizeObserver.observe(dom);
+            }
+        }
+
+        function buildCmfPulseSeparatedFlowOption(payload, option, dom) {
+            var categories = payload.Categories || [], rows = payload.Series || [];
+            if (!categories.length || !rows.length || rows.some(function (row) {
+                return !Array.isArray(row.Data) || row.Data.length !== categories.length
+                    || row.Data.some(function (value) { return !Number.isFinite(value) || value < 0; })
+                    || (row.Population === 'pending-assessment' ? row.Name !== 'Pending'
+                        : row.Population !== 'accepted-status' || ['Open', 'Implemented', 'Closed'].indexOf(row.Name) < 0);
+            }) || new Set(rows.map(function (row) { return row.Name; })).size !== rows.length) return null;
+            var groups = [{ key: 'accepted-status', label: 'Accepted Statuses', note: 'Selected statuses only' },
+                { key: 'pending-assessment', label: 'Pending Assessments', note: 'Independent assessment counts; not transitions' }];
+            if (groups.some(function (group) { return !rows.some(function (row) { return row.Population === group.key; }); })) return null;
+            var separate = payload.SeparatePopulations === true;
+            if (!separate) groups = [{ key: 'comparison', label: 'Requested Categories' }];
+            var colors = getCmfPulseChartColors();
+            var leftWidth = Math.min(96, Math.floor(dom.clientWidth * 0.25));
+            var rightWidth = Math.min(separate ? 108 : 140, Math.floor(dom.clientWidth * (separate ? 0.27 : 0.34)));
+            var headingStyle = Object.assign({}, option.title.textStyle, { fontSize: 11, width: dom.clientWidth - 12 });
+            var noteStyle = Object.assign({}, option.title.subtextStyle, { width: dom.clientWidth - 12 });
+            var titles = [option.title], flows = [], top = separate ? 104 : 80;
+            function escape(value) { return String(value).replace(/[&<>"']/g, function (character) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]; }); }
+            groups.forEach(function (group) {
+                var members = separate ? rows.filter(function (row) { return row.Population === group.key; }) : rows;
+                var totals = categories.map(function (_, column) { return members.reduce(function (sum, row) { return sum + row.Data[column]; }, 0); });
+                var positiveRows = members.filter(function (row) { return row.Data.some(function (value) { return value > 0; }); });
+                var rowHeight = 54;
+                var height = Math.max(240, Math.max(totals.filter(function (value) { return value > 0; }).length, positiveRows.length) * rowHeight + 72);
+                var nodes = [], links = [];
+                if (separate) titles.push({ text: group.label, subtext: group.note, left: 6, top: top,
+                    textStyle: headingStyle, subtextStyle: noteStyle });
+                categories.forEach(function (name, column) {
+                    var metricCounts = members.map(function (row) { return row.Name + ': ' + row.Data[column]; });
+                    if (totals[column] > 0) nodes.push({ name: group.key + '-category-' + column, displayName: name,
+                        populationLabel: group.label, value: totals[column], depth: 1,
+                        metricCounts: separate ? null : metricCounts,
+                        itemStyle: { color: colors[column % colors.length] },
+                        label: { formatter: name + '\n' + (separate ? totals[column] : members.map(function (row) { return row.Data[column]; }).join(' / ')), width: rightWidth } });
+                });
+                positiveRows.forEach(function (row) {
+                    var index = rows.indexOf(row), total = row.Data.reduce(function (sum, value) { return sum + value; }, 0);
+                    var populationLabel = row.Population === 'pending-assessment' ? 'Pending Assessments' : 'Accepted Statuses';
+                    nodes.push({ name: group.key + '-source-' + index, displayName: row.Name, populationLabel: populationLabel,
+                        value: total, depth: 0, itemStyle: { color: colors[index % colors.length] },
+                        label: { formatter: row.Name + '\n' + total, width: leftWidth } });
+                    row.Data.forEach(function (value, column) {
+                        if (value > 0) links.push({ source: group.key + '-source-' + index, target: group.key + '-category-' + column,
+                            sourceLabel: row.Name, targetLabel: categories[column], populationLabel: populationLabel, value: value });
+                    });
+                });
+                if (!links.length && separate) titles[titles.length - 1].subtext = '0 records';
+                flows.push({ name: group.label, type: 'sankey', nodeAlign: 'justify',
+                    layoutIterations: payload.ChartType === 'alluvial' ? 0 : 32, data: nodes, links: links,
+                    left: leftWidth + 12, right: rightWidth + 12, top: top + (separate ? 48 : 0), height: height - 64,
+                    nodeWidth: 8, nodeGap: 26, label: { show: true, fontSize: 10, lineHeight: 12, overflow: 'truncate' },
+                    labelLayout: { hideOverlap: false, moveOverlap: 'shiftY' },
+                    levels: [{ depth: 0, label: { position: 'left' } }, { depth: 1, label: { position: 'right' } }],
+                    lineStyle: { color: 'source', opacity: payload.ChartType === 'alluvial' ? 0.45 : 0.35, curveness: 0.45 },
+                    emphasis: { focus: 'adjacency' } });
+                if (!separate) titles.push({ text: members.map(function (row) { return row.Name; }).join(' / '),
+                    left: 6, top: top + height, textStyle: Object.assign({}, headingStyle, { fontSize: 10 }) });
+                top += height + 24;
             });
+            delete option.xAxis; delete option.yAxis; delete option.grid; delete option.dataZoom;
+            option.title = titles; option.legend.show = false; option.tooltip.trigger = 'item';
+            option.tooltip.formatter = function (params) {
+                if (params.data.metricCounts) return escape(params.data.displayName) + '<br>' + params.data.metricCounts.map(escape).join('<br>');
+                return escape(params.data.populationLabel) + '<br>'
+                + (params.dataType === 'edge' ? escape(params.data.sourceLabel) + ' -> ' + escape(params.data.targetLabel)
+                    : escape(params.data.displayName)) + ': ' + params.data.value; };
+            option.series = flows;
+            dom.style.height = top + 'px'; dom.style.overflow = 'hidden';
+            return option;
+        }
+
+        function buildCmfPulseCorporateChartOption(payload, option) {
+            var type = payload.ChartType;
+            var categories = (payload.Categories || []).slice();
+            var rows = payload.Series || [];
+            var colors = getCmfPulseChartColors();
+            if (!categories.length || !rows.length || rows.some(function (row) {
+                return !Array.isArray(row.Data) || row.Data.length !== categories.length || row.Data.some(function (value) { return !Number.isFinite(value) || value < 0; });
+            })) return null;
+            function color(index) { return colors[index % colors.length]; }
+            function escape(value) { return String(value).replace(/[&<>"']/g, function (character) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]; }); }
+            function zoom(axis) { return [{ type: 'inside', xAxisIndex: axis === 'x' ? 0 : [], yAxisIndex: axis === 'y' ? 0 : [] },
+                { type: 'slider', xAxisIndex: axis === 'x' ? 0 : [], yAxisIndex: axis === 'y' ? 0 : [], orient: axis === 'y' ? 'vertical' : 'horizontal',
+                    height: axis === 'x' ? 16 : undefined, width: axis === 'y' ? 12 : undefined,
+                    bottom: axis === 'x' ? 6 : 34, right: axis === 'y' ? 2 : 14, borderColor: '#dbe5f0', showDetail: false }]; }
+            option.color = colors;
+            option.series.forEach(function (series, index) { series.itemStyle.color = color(index); series.lineStyle.color = color(index); });
+            if (type === 'stacked' || type === 'stacked-percent') {
+                var totals = categories.map(function (_, index) { return rows.reduce(function (sum, row) { return sum + row.Data[index]; }, 0); });
+                option.series.forEach(function (series, index) {
+                    series.stack = 'cmf-count';
+                    series.barMaxWidth = 36;
+                    series.itemStyle.borderRadius = 0;
+                    if (type === 'stacked-percent') series.data = rows[index].Data.map(function (value, column) {
+                        return { value: totals[column] ? value * 100 / totals[column] : null, count: value };
+                    });
+                });
+                if (type === 'stacked-percent') {
+                    option.yAxis.max = 100;
+                    option.yAxis.axisLabel.formatter = '{value}%';
+                    option.tooltip.formatter = function (params) {
+                        return params.map(function (item) { return escape(item.seriesName) + ': '
+                            + (Number.isFinite(item.value) ? item.value.toFixed(1) + '% (' + item.data.count + ' records)' : 'No population'); }).join('<br>');
+                    };
+                }
+            } else if (type === 'horizontal-bar') {
+                option.xAxis = { type: 'value', minInterval: 1, axisLabel: { fontSize: 10 } };
+                option.yAxis = { type: 'category', inverse: true, data: categories, axisLabel: { fontSize: 10, width: 120, overflow: 'truncate' } };
+                option.grid.right = categories.length > 15 ? 34 : 14;
+                if (categories.length > 15) { option.dataZoom = zoom('y'); option.dataZoom[1].startValue = 0; option.dataZoom[1].endValue = 14; }
+                option.series.forEach(function (series) { series.itemStyle.borderRadius = [0, 3, 3, 0]; });
+            } else if (type === 'area' || type === 'combo') {
+                option.xAxis.boundaryGap = type === 'combo';
+                option.grid.bottom = 54;
+                option.dataZoom = zoom('x');
+                option.series.forEach(function (series, index) {
+                    series.type = type === 'area' || /estimate/.test(rows[index].Name) ? 'line' : 'bar';
+                    if (type === 'area') { series.stack = 'cmf-count'; series.areaStyle = { opacity: 0.42 }; }
+                });
+            } else if (type === 'pie' || type === 'donut') {
+                if (rows.length !== 1 || rows[0].Data.every(function (value) { return value === 0; })) return null;
+                delete option.xAxis; delete option.yAxis; delete option.grid; delete option.dataZoom;
+                option.tooltip.trigger = 'item';
+                option.legend.data = categories;
+                option.series = [{ name: rows[0].Name, type: 'pie', radius: type === 'donut' ? ['36%', '59%'] : '59%', center: ['50%', '65%'],
+                    avoidLabelOverlap: true, minShowLabelAngle: 10,
+                    label: { position: 'inside', formatter: '{d}%', color: '#ffffff', fontSize: 10 }, labelLine: { show: false },
+                    data: categories.map(function (name, index) { return { name: name, value: rows[0].Data[index], itemStyle: { color: colors[index % colors.length] } }; }) }];
+            } else if (type === 'alluvial') {
+                var flowNodes = [], flowLinks = [];
+                var chartWidth = option.title.textStyle.width + 48;
+                var leftWidth = Math.min(96, Math.floor(chartWidth * 0.25));
+                var rightWidth = Math.min(108, Math.floor(chartWidth * 0.27));
+                categories.forEach(function (name, index) {
+                    var total = rows.reduce(function (sum, row) { return sum + row.Data[index]; }, 0);
+                    if (total > 0) flowNodes.push({ name: 'category-' + index, displayName: name, depth: 1,
+                        itemStyle: { color: colors[index % colors.length] }, label: { formatter: name + '\n' + total, width: rightWidth } });
+                });
+                rows.forEach(function (row, index) {
+                    var total = row.Data.reduce(function (sum, value) { return sum + value; }, 0);
+                    if (!total) return;
+                    flowNodes.push({ name: 'source-' + index, displayName: row.Name, depth: 0, itemStyle: { color: color(index) },
+                        label: { formatter: row.Name + '\n' + total, width: leftWidth } });
+                    row.Data.forEach(function (value, column) {
+                        if (value > 0) flowLinks.push({ source: 'source-' + index, target: 'category-' + column,
+                            sourceLabel: row.Name, targetLabel: categories[column], value: value });
+                    });
+                });
+                if (!flowLinks.length) return null;
+                delete option.xAxis; delete option.yAxis; delete option.grid; delete option.dataZoom;
+                option.legend.show = false; option.tooltip.trigger = 'item';
+                option.tooltip.formatter = function (params) { return params.dataType === 'edge'
+                    ? escape(params.data.sourceLabel) + ' → ' + escape(params.data.targetLabel) + ': ' + params.data.value
+                    : escape(params.data.displayName) + ': ' + params.value; };
+                option.series = [{ type: 'sankey', nodeAlign: 'justify', layoutIterations: 0, data: flowNodes, links: flowLinks,
+                    left: leftWidth + 12, right: rightWidth + 12, top: 86, bottom: 24, nodeWidth: 8,
+                    nodeGap: 26,
+                    label: { show: true, fontSize: 10, lineHeight: 12, overflow: 'truncate' }, labelLayout: { hideOverlap: false, moveOverlap: 'shiftY' },
+                    levels: [{ depth: 0, label: { position: 'left' } }, { depth: 1, label: { position: 'right' } }],
+                    lineStyle: { color: 'source', opacity: 0.45, curveness: 0.45 }, emphasis: { focus: 'adjacency' } }];
+            } else if (type === 'scatter') {
+                if (rows.length !== 2) return null;
+                option.legend.show = false;
+                option.xAxis = { type: 'value', name: rows[0].Name, nameLocation: 'middle', nameGap: 28, minInterval: 1, axisLabel: { fontSize: 10 }, nameTextStyle: { fontSize: 10 } };
+                option.yAxis = { type: 'value', name: rows[1].Name, nameLocation: 'middle', nameGap: 30, minInterval: 1, axisLabel: { fontSize: 10 }, nameTextStyle: { fontSize: 10 } };
+                option.grid.top = 86; option.grid.bottom = 48; option.grid.left = 30;
+                option.tooltip.trigger = 'item';
+                option.tooltip.formatter = function (params) { return escape(params.name) + '<br>' + rows.map(function (row, index) { return escape(row.Name) + ': ' + params.value[index]; }).join('<br>'); };
+                option.series = [{ type: 'scatter', symbolSize: 12,
+                    label: { show: categories.length <= 6, position: 'top', formatter: '{b}', fontSize: 9, width: 90, overflow: 'truncate' },
+                    data: categories.map(function (name, index) { return { name: name, value: rows.map(function (row) { return row.Data[index]; }), itemStyle: { color: colors[index % colors.length], opacity: 0.95 } }; }) }];
+            } else return null;
+            return option;
+        }
+
+        function downloadCmfPulseChart(domId) {
+            var dom = document.getElementById(domId);
+            var chart = dom && typeof echarts !== 'undefined' ? echarts.getInstanceByDom(dom) : null;
+            if (!chart) return;
+            var link = document.createElement('a');
+            link.href = chart.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: '#ffffff', excludeComponents: ['dataZoom'] });
+            link.download = 'CMF_Trend_Graph.png';
+            link.click();
         }
 
         function collectLiveDashboardContext() {
@@ -27663,7 +28398,19 @@ td:nth-child(odd), th:nth-child(odd) {
                 }
                 return Promise.resolve();
             }
-            if (!promptText) return Promise.resolve();
+            if (!promptText) {
+                if (feature === 'trend' && state.chartPicker) state.chartPicker.generate();
+                return Promise.resolve();
+            }
+            if (feature === 'trend') {
+                var chartMessages = document.getElementById('cmfPulseMessages_trend');
+                if (chartMessages) Array.prototype.forEach.call(chartMessages.querySelectorAll('.is-chart-options'), function (picker) {
+                    if (!picker._cmfPulseChartSelection) return;
+                    picker._cmfPulseChartSelection.expired = true;
+                    picker._cmfPulseChartSelection.setBusy(true);
+                });
+                state.chartPicker = null;
+            }
             if (input) input.value = '';
             state.draft = '';
             state.busy = true;
@@ -27672,10 +28419,12 @@ td:nth-child(odd), th:nth-child(odd) {
             appendCmfPulseMessage('user', promptText, null, '', '', '', '', feature);
 
             var loadingNode = appendCmfPulseMessage('assistant', feature === 'ppt' ? 'Generating your PowerPoint report...'
-                : feature === 'general' ? 'Reading current portal data and checking the answer...' : 'Analyzing live HSDES & CMF database metrics...', null, '', '', '', '', feature);
+                : '', null, '', '', '', '', feature);
             if (loadingNode && (feature === 'general' || feature === 'trend')) {
                 loadingNode.className += ' cmf-pulse-loading';
                 loadingNode.setAttribute('role', 'status');
+                if (feature === 'general') loadingNode.setAttribute('aria-label', 'Reading current portal data and checking the answer...');
+                if (feature === 'trend') loadingNode.setAttribute('aria-label', 'Preparing the graph from current portal data...');
                 var loadingIcon = document.createElement('span');
                 loadingIcon.className = 'cmf-pulse-icon-option cmf-pulse-chat-icon';
                 loadingIcon.setAttribute('aria-hidden', 'true');
@@ -27692,18 +28441,13 @@ td:nth-child(odd), th:nth-child(odd) {
                 selectedPlatforms: selectedPlatforms.map(function (platform) { return platform.table; }),
                 contentSections: contentSections
             } : {
-                prompt: feature === 'trend' ? 'Create a trend graph for this request: ' + promptText : promptText,
+                prompt: promptText,
                 platform: currentPlatform || '',
                 activeTab: activeTab,
                 history: feature === 'general' ? state.history.slice() : state.history.slice(-6)
             };
-            if (feature === 'trend') {
-                requestBody.dashboardContext = collectLiveDashboardContext() || '';
-                requestBody.contentSections = null;
-            }
-
             return fetch(feature === 'ppt' ? 'CMF_Web_portal.aspx/GeneratePulsePowerPoint'
-                : feature === 'trend' ? 'CMF_Web_portal.aspx/AskPortalTrendGraph' : 'CMF_Web_portal.aspx/AskGlobalPortalAssistant', {
+                : feature === 'trend' ? 'CMF_Web_portal.aspx/SuggestPortalTrendCharts' : 'CMF_Web_portal.aspx/AskGlobalPortalAssistant', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json; charset=utf-8' },
                 body: JSON.stringify(requestBody)
@@ -27719,8 +28463,17 @@ td:nth-child(odd), th:nth-child(odd) {
                     updateCmfPulseContentSelection();
                     if (state.pptSelectionRevision !== pptSelectionRevision) return;
                 }
-                if (!res || res.Success !== true) {
-                    if (feature === 'general') {
+                var directChart = feature === 'trend' && res && res.HasChart && res.Chart
+                    && (!Array.isArray(res.ChartOptions) || !res.ChartOptions.length)
+                    && /^(bar|horizontal-bar|line|area|stacked|stacked-percent|pie|donut|sankey|alluvial|scatter|combo)$/.test(res.Chart.ChartType)
+                    && Array.isArray(res.Chart.Categories) && res.Chart.Categories.length
+                    && Array.isArray(res.Chart.Series) && res.Chart.Series.length
+                    && res.Chart.Series.every(function (series) {
+                        return series && Array.isArray(series.Data) && series.Data.length === res.Chart.Categories.length
+                            && series.Data.every(function (value) { return Number.isInteger(value) && value >= 0; });
+                    });
+                if (!res || res.Success !== true || (feature === 'trend' && ((!directChart && (!Array.isArray(res.ChartOptions) || !res.ChartOptions.length)) || res.HasPptx))) {
+                    if (feature === 'general' || feature === 'trend') {
                         state.draft = promptText;
                         if (window._cmfPulseFeature === feature && input && !input.value) input.value = promptText;
                     }
@@ -27728,13 +28481,19 @@ td:nth-child(odd), th:nth-child(odd) {
                     return;
                 }
                 var deckOnly = feature === 'ppt' || res.HasPptx;
+                var graphOnly = feature === 'trend' && !deckOnly;
+                if (graphOnly && !directChart) {
+                    if (!appendCmfPulseChartOptions(res.ChartOptions, promptText, res.ScopeLabel || '', res.Message || ''))
+                        throw new Error('No compatible chart options returned');
+                    return;
+                }
                 if (feature !== 'ppt') {
                     state.history.push({ Role: 'user', Text: promptText });
-                    state.history.push({ Role: 'assistant', Text: deckOnly ? '' : (res.Answer || '') });
+                    state.history.push({ Role: 'assistant', Text: deckOnly ? '' : graphOnly ? JSON.stringify(res.Chart || null) : (res.Answer || '') });
                 }
                 appendCmfPulseMessage(
                     'assistant',
-                    deckOnly ? '' : (res.Answer || 'Completed.'),
+                    deckOnly || graphOnly ? '' : (res.Answer || 'Completed.'),
                     feature === 'trend' && !deckOnly && res.HasChart ? res.Chart : null,
                     res.HasPptx ? res.PptxUrl : '',
                     res.PptxFileName || '',
@@ -27746,7 +28505,7 @@ td:nth-child(odd), th:nth-child(odd) {
             })
             .catch(function () {
                 if (loadingNode && loadingNode.parentNode) loadingNode.parentNode.removeChild(loadingNode);
-                if (feature === 'general') {
+                if (feature === 'general' || feature === 'trend') {
                     state.draft = promptText;
                     if (window._cmfPulseFeature === feature && input && !input.value) input.value = promptText;
                 }
@@ -30373,20 +31132,6 @@ Submit
                         <div id="cmfPulsePptStatus" class="cmf-pulse-ppt-status" role="status" aria-live="polite" aria-atomic="true" hidden="hidden"></div>
                     </section>
                     <section id="cmfPulsePanel_trend" class="cmf-pulse-feature-panel" role="tabpanel" aria-labelledby="cmfPulseTab_trend" hidden="hidden">
-                        <div class="cmf-pulse-chips" aria-label="Trend graph suggestions">
-                            <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Plot current platform CMF pending, approved, incomplete and duplicate counts')"><i class="fas fa-chart-bar" aria-hidden="true"></i> Platform Status</button>
-                            <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Plot the component breakdown of CMF pending, approved, incomplete and duplicate counts')"><i class="fas fa-microchip" aria-hidden="true"></i> Component Breakdown</button>
-                            <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Compare NVL-H vs NVL-S CMF pending, approved, incomplete and duplicate counts')"><i class="fas fa-chart-line" aria-hidden="true"></i> NVL-H vs NVL-S</button>
-                            <details class="cmf-pulse-suggestion-menu">
-                                <summary><i class="fas fa-chevron-down" aria-hidden="true"></i> More suggestions</summary>
-                                <div class="cmf-pulse-suggestion-list">
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Compare NVL-H vs NVL-S vs PTL CMF pending, approved, incomplete and duplicate counts')">NVL-H vs NVL-S vs PTL</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Compare NovaLake vs PantherLake CMF pending, approved, incomplete and duplicate counts')">NovaLake vs PantherLake</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Compare NVL-H vs NVL-S graphics component CMF pending, approved, incomplete and duplicate counts')">Graphics Across Platforms</button>
-                                    <button type="button" class="cmf-pulse-chip" onclick="sendCmfPulseSuggestion('Plot the PTL component breakdown of CMF pending, approved, incomplete and duplicate counts')">PTL Component Breakdown</button>
-                                </div>
-                            </details>
-                        </div>
                         <div id="cmfPulseMessages_trend" class="cmf-pulse-messages" aria-live="polite"></div>
                     </section>
                     <div class="cmf-pulse-input-bar">

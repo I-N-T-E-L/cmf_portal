@@ -919,7 +919,8 @@ public static class AiSummaryService
                     if (configurationSignature != DashboardInsightsProviderSignature())
                         throw new OperationCanceledException("The dashboard AI configuration changed during cooldown.");
                 }
-                return SendModelRequest(endpoint, apiKey, payloadJson, useAnthropic, useGnai, timeoutMilliseconds, insights);
+                return SendModelRequest(endpoint, apiKey, payloadJson, useAnthropic, useGnai, timeoutMilliseconds, insights,
+                    string.Equals(issueId, "general-query", StringComparison.Ordinal));
             };
             string responseBody;
             if (insights)
@@ -1002,7 +1003,7 @@ public static class AiSummaryService
     }
 
     private static string SendModelRequest(string endpoint, string apiKey, string payload, bool anthropic,
-        bool useGnai, int timeoutMilliseconds, bool insights)
+        bool useGnai, int timeoutMilliseconds, bool insights, bool reuseConnection)
     {
         int maxAttempts = insights ? 1 : 3;
         for (int attempt = 1; attempt <= maxAttempts; attempt++)
@@ -1012,7 +1013,7 @@ public static class AiSummaryService
             request.Method = "POST";
             request.ContentType = "application/json";
             request.Accept = "application/json";
-            request.KeepAlive = false;
+            request.KeepAlive = reuseConnection;
             request.Headers["Authorization"] = "Bearer " + apiKey;
             if (anthropic) request.Headers["anthropic-version"] = "2023-06-01";
             request.UserAgent = "CMF-Portal-AI-Summary/1.0";
