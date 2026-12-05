@@ -43,6 +43,16 @@ public sealed class CmfGeneralQueryContext
 
 public static class CmfGeneralQueryService
 {
+    private const string ReferencePattern = @"\b\d{7,15}\b|\b[a-z][a-z0-9_]*-\d+\b";
+    private const string FollowUpPattern = @"\b(it|its|their|those|these|them|they|above|previously)\b|\b(this|that|same|previous|listed|first|second|third|last)\s+(hsds?|tickets?|issues?|sightings?|records?|lists?|results?|entries|items?|ones?)\b";
+
+    [Serializable]
+    private sealed class VerifiedRecordTurn
+    {
+        public List<string> Platforms { get; set; }
+        public List<string> References { get; set; }
+    }
+
     private const string AnswerPolicy =
         "Answer the user's actual CMF Portal question directly, naturally and concisely. Use a short sentence for a simple count; " +
         "use a Markdown table for comparisons and lists when useful. Do not force executive bullets or dump unrelated metrics. " +
@@ -50,7 +60,7 @@ public static class CmfGeneralQueryService
         "Use history to understand follow-ups, but use fresh evidence for every number. Never invent missing fields, causes, fixes or trends. " +
         "Live HSDES sources are current external ticket fields, not portal dashboard populations or date-filtered records. " +
         "Use portal evidence for dashboard counts and stored portal fields; label live ticket values separately when they differ. " +
-        "Live field excerpts and inline comments are bounded, not exhaustive history. Never conclude text is absent from a full ticket " +
+        "Returned live fields and inline comments are not proof of exhaustive history. Never conclude text is absent from a full ticket " +
         "because it is missing from returned excerpts; never call an inline comment the latest without verified comment timestamps and ordering. " +
         "If the question is ambiguous, ask one specific clarification. If evidence does not answer part of it, say what is unavailable. " +
         "Open means accepted must-fix CMFs with status open; Implemented includes implemented, verified and future. " +
@@ -62,7 +72,7 @@ public static class CmfGeneralQueryService
         "Driver and milestone refer to the portal drivers field, not a graphics driver version. " +
         "Submitted workweek is ww_submitted, never the Weekly Trend acceptance week. Pending is queue membership, never an issue status. " +
         "Disposition distributions use all issue records in the stated scope; accepted-CMF metrics use only accepted must-fix records. Do not mix their denominators. " +
-        "Respect detail-list limits and ordering; never infer recency from an ID or a title. Unknown flags are not No. " +
+        "Respect the requested list size and supplied ordering; never infer recency from an ID or a title. Unknown flags are not No. " +
         "Do not add total rows to detail rows or add Overall to its platforms. Cross-platform sums are platform-record totals, not globally distinct HSD IDs. " +
         "Respect DateScope; do not pretend another date filter was applied. Historical estimates must be labeled estimates, not saved snapshots. " +
         "A missing record is not a zero count. Do not assert performance, severity, readiness or sustained trends from counts alone. " +
@@ -77,7 +87,7 @@ public static class CmfGeneralQueryService
     {
         return RunQuery(prompt, platform, activeTab, history, availablePlatforms, loadContext,
             text => CallModel(text, false), text => CallModel(text, true),
-            fetchArticle: id => HsdPortalService.FetchArticle(id, forInsights: true, lightweightReference: true));
+            fetchArticle: id => HsdPortalService.FetchArticle(id, forInsights: true));
     }
 
     public static CmfGlobalAssistantResponse ProcessTrendGraph(string prompt, string platform, string activeTab,
@@ -98,14 +108,24 @@ public static class CmfGeneralQueryService
         try
         {
             string question = (prompt ?? string.Empty).Trim();
-            if (question.Length == 0 || question.Length > 4000)
+            if (question.Length == 0)
                 return new CmfGlobalAssistantResponse { Success = false, Mode = "error", ErrorCode = "question-length",
-                    Message = "Enter a CMF Portal question of up to 4,000 characters." };
+                    Message = "Enter a CMF Portal question." };
             stage = "scope";
             List<string> tables = ResolvePlatforms(question, platform, history, availablePlatforms);
             if (tables.Count == 0) throw new InvalidOperationException("No available portal platforms match this scope.");
             stage = "data";
             string evidenceQuestion = allowCharts ? question : ResolveEvidenceQuestion(question, history);
+            VerifiedRecordTurn preceding = allowCharts ? null : FindVerifiedRecordTurn(question, history);
+            if (preceding != null)
+            {
+                evidenceQuestion = question + "\nServer-verified references from the preceding answer: " + string.Join(", ", preceding.References.ToArray());
+                if (CmfGlobalAssistantService.MatchPlatformsInText(question).Count == 0
+                    && !Regex.IsMatch(question, @"\b(overall|all\s+platforms|every\s+platform|across\s+platforms|compare\s+platforms|by\s+platform)\b", RegexOptions.IgnoreCase))
+                    tables = preceding.Platforms.Where(table => table == CmfPlatformCatalog.OverallPlatformTableName
+                        || availablePlatforms.Contains(table, StringComparer.OrdinalIgnoreCase)).ToList();
+                if (tables.Count == 0) throw new InvalidOperationException("The preceding record scope is no longer available.");
+            }
             CmfGeneralQueryContext context = loadContext(tables, evidenceQuestion);
             if (context == null || context.Sources == null || context.Sources.Count == 0)
                 throw new InvalidOperationException("The portal returned no evidence for the selected scope.");
@@ -117,10 +137,11 @@ public static class CmfGeneralQueryService
                 .Where(label => !string.IsNullOrWhiteSpace(label)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
             var serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
             string evidence = serializer.Serialize(context);
-            string conversation = serializer.Serialize((history ?? new List<CmfGlobalAssistantTurn>()).Where(turn => turn != null)
-                .Reverse().Take(8).Reverse().Select(turn => new {
+            var turns = (history ?? new List<CmfGlobalAssistantTurn>()).Where(turn => turn != null);
+            if (allowCharts) turns = turns.Reverse().Take(8).Reverse();
+            string conversation = serializer.Serialize(turns.Select(turn => new {
                     Role = turn.Role == "assistant" ? "assistant" : "user",
-                    Text = (turn.Text ?? string.Empty).Substring(0, Math.Min((turn.Text ?? string.Empty).Length, 4000))
+                    Text = turn.Text ?? string.Empty
                 }).ToList());
             stage = "generate";
             string modePolicy = allowCharts
@@ -197,6 +218,7 @@ public static class CmfGeneralQueryService
                     }
                     throw new InvalidOperationException("The independent answer check rejected the response: " + (review["reason"] as string ?? "invalid review"));
                 }
+                if (!allowCharts) RememberVerifiedRecords(question, answerText.Trim(), tables, context);
                 return new CmfGlobalAssistantResponse { Success = true, Mode = "ai", Answer = answerText.Trim(), ScopeLabel = scope,
                     HasChart = chart != null, Chart = chart, Message = "Answered using current portal evidence." };
             }
@@ -211,21 +233,68 @@ public static class CmfGeneralQueryService
     internal static string ResolveEvidenceQuestion(string question, List<CmfGlobalAssistantTurn> history)
     {
         question = Regex.Replace(question, @"\bHSD(?:ES)?[:#-]?(\d{7,15})\b", "HSD $1", RegexOptions.IgnoreCase);
-        const string referencePattern = @"\b\d{7,15}\b|\b[a-z][a-z0-9_]*-\d+\b";
-        const string followUpPattern = @"\b(it|its|their|those|these)\b|\b(this|that|same)\s+(hsd|ticket|issue|sighting|record)\b";
-        if (Regex.IsMatch(question, referencePattern, RegexOptions.IgnoreCase)
-            || !Regex.IsMatch(question, followUpPattern, RegexOptions.IgnoreCase)) return question;
+        if (Regex.IsMatch(question, ReferencePattern, RegexOptions.IgnoreCase)
+            || !Regex.IsMatch(question, FollowUpPattern, RegexOptions.IgnoreCase)) return question;
         foreach (var turn in (history ?? new List<CmfGlobalAssistantTurn>()).Where(turn => turn != null)
-            .Reverse().Take(8).Where(turn => turn.Role == "user"))
+            .Reverse().Where(turn => turn.Role == "user"))
         {
             string priorQuestion = Regex.Replace(turn.Text ?? string.Empty, @"\bHSD(?:ES)?[:#-]?(\d{7,15})\b", "HSD $1", RegexOptions.IgnoreCase);
-            var references = Regex.Matches(priorQuestion, referencePattern, RegexOptions.IgnoreCase)
+            var references = Regex.Matches(priorQuestion, ReferencePattern, RegexOptions.IgnoreCase)
                 .Cast<Match>().Select(match => match.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (references.Count > 0)
                 return question + "\nTicket references from the user's preceding question: " + string.Join(", ", references.ToArray());
-            if (!Regex.IsMatch(priorQuestion, followUpPattern, RegexOptions.IgnoreCase)) break;
+            if (!Regex.IsMatch(priorQuestion, FollowUpPattern, RegexOptions.IgnoreCase)) break;
         }
         return question;
+    }
+
+    private static VerifiedRecordTurn FindVerifiedRecordTurn(string question, List<CmfGlobalAssistantTurn> history)
+    {
+        question = Regex.Replace(question, @"\bHSD(?:ES)?[:#-]?(\d{7,15})\b", "HSD $1", RegexOptions.IgnoreCase);
+        if (Regex.IsMatch(question, ReferencePattern, RegexOptions.IgnoreCase)
+            || !Regex.IsMatch(question, FollowUpPattern, RegexOptions.IgnoreCase)) return null;
+        var session = System.Web.HttpContext.Current == null ? null : System.Web.HttpContext.Current.Session;
+        var saved = session == null ? null : session["CMF_GeneralQueryVerifiedRecords"] as Dictionary<string, VerifiedRecordTurn>;
+        if (saved == null) return null;
+        var turns = (history ?? new List<CmfGlobalAssistantTurn>()).Where(turn => turn != null).ToList();
+        for (int index = turns.Count - 1; index >= 0; index--)
+        {
+            if (turns[index].Role == "user")
+            {
+                if (!Regex.IsMatch(turns[index].Text ?? string.Empty, FollowUpPattern, RegexOptions.IgnoreCase)) return null;
+                continue;
+            }
+            var precedingUser = turns.Take(index).LastOrDefault(turn => turn.Role == "user");
+            if (precedingUser == null) return null;
+            VerifiedRecordTurn found;
+            string key = Hash((precedingUser.Text ?? string.Empty).Trim() + "\n" + (turns[index].Text ?? string.Empty).Trim());
+            if (saved.TryGetValue(key, out found)) return found;
+            if (!Regex.IsMatch(precedingUser.Text ?? string.Empty, FollowUpPattern, RegexOptions.IgnoreCase)) return null;
+        }
+        return null;
+    }
+
+    private static void RememberVerifiedRecords(string question, string answer, List<string> platforms, CmfGeneralQueryContext context)
+    {
+        var session = System.Web.HttpContext.Current == null ? null : System.Web.HttpContext.Current.Session;
+        if (session == null) return;
+        var supplied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var source in context.Sources.Where(source => source.Section == "Issue detail" || source.Section == "Customer issue"
+            || source.Section.StartsWith("Live ticket ", StringComparison.Ordinal)))
+            foreach (string field in new[] { "cp_id", "promoted_id", "Record key", "Requested HSD ID" })
+            {
+                string value;
+                if (source.Values.TryGetValue(field, out value))
+                    foreach (Match match in Regex.Matches(value ?? string.Empty, ReferencePattern, RegexOptions.IgnoreCase)) supplied.Add(match.Value);
+            }
+        var references = Regex.Matches(answer, ReferencePattern, RegexOptions.IgnoreCase).Cast<Match>()
+            .Select(match => match.Value).Where(supplied.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (references.Count == 0) return;
+        var saved = session["CMF_GeneralQueryVerifiedRecords"] as Dictionary<string, VerifiedRecordTurn>;
+        if (saved == null) session["CMF_GeneralQueryVerifiedRecords"] = saved = new Dictionary<string, VerifiedRecordTurn>(StringComparer.Ordinal);
+        saved[Hash(question.Trim() + "\n" + answer.Trim())] = new VerifiedRecordTurn {
+            Platforms = new List<string>(platforms), References = references
+        };
     }
 
     internal static void AddLiveTicketEvidence(CmfGeneralQueryContext context, string question, Func<string, HsdArticleData> fetch)
@@ -234,11 +303,7 @@ public static class CmfGeneralQueryService
             .Select(match => match.Value).Distinct(StringComparer.Ordinal).ToList();
         var requestedWords = new HashSet<string>(Regex.Matches(question, @"[a-z]{3,}", RegexOptions.IgnoreCase)
             .Cast<Match>().Select(match => match.Value), StringComparer.OrdinalIgnoreCase);
-        if (ids.Count > 3)
-            context.Add("HSDES", "Live lookup limit", new Dictionary<string, string> {
-                { "Coverage", "Only the first three requested ticket IDs are fetched; remaining tickets were not checked." }
-            });
-        foreach (string id in ids.Take(3))
+        foreach (string id in ids)
         {
             var values = new Dictionary<string, string> {
                 { "Requested HSD ID", id }, { "Article URL", "https://hsdes.intel.com/appstore/article/#/" + id },
@@ -258,21 +323,16 @@ public static class CmfGeneralQueryService
                 {
                     values["Retrieval status"] = "Retrieved";
                     values["Provider"] = article.FetchSource ?? string.Empty;
-                    values["Coverage"] = "Bounded returned article fields and inline comments only. Separate discussion pages, attachments and linked tickets were not fetched. "
-                        + "Fields may be truncated or omitted; absence in this evidence does not establish absence from the full ticket. "
+                    values["Coverage"] = "All nonempty returned article and discussion fields, without General Query truncation. Available discussion pagination is followed. Attachments and linked tickets were not fetched. "
+                        + "The provider may omit content; absence in this evidence does not establish absence from the full ticket. "
                         + (article.InsightEvidenceLimitation ?? string.Empty);
-                    int remaining = 36000;
                     foreach (var field in (article.InsightFields ?? new Dictionary<string, string>())
                         .Where(field => !string.IsNullOrWhiteSpace(field.Value))
                         .OrderBy(field => field.Key.Split(new[] { '.', '_', '[', ']' }, StringSplitOptions.RemoveEmptyEntries).Any(requestedWords.Contains) ? 0
                             : Regex.IsMatch(field.Key, @"(^|\.)(title|description|status|priority|comments|sysdebug_forum|fix_description|to_reproduce)(\.|\[|$)", RegexOptions.IgnoreCase) ? 1 : 2)
                         .ThenBy(field => field.Key, StringComparer.Ordinal))
                     {
-                        if (remaining <= 0) break;
-                        int length = Math.Min(field.Value.Length, Math.Min(12000, remaining));
-                        values["API field: " + field.Key] = field.Value.Substring(0, length)
-                            + (length < field.Value.Length ? " [Truncated by General Query]" : string.Empty);
-                        remaining -= length;
+                        values["API field: " + field.Key] = field.Value;
                     }
                     if (!values.Keys.Any(key => key.StartsWith("API field: ", StringComparison.Ordinal)))
                         values["Coverage"] += " No raw API fields were available; ticket content cannot be checked.";
@@ -338,7 +398,7 @@ public static class CmfGeneralQueryService
     public static bool NeedsRecordEvidence(string question)
     {
         return Regex.IsMatch(question ?? string.Empty,
-            @"\b(executive|health|risks?|bottlenecks?|dispositions?|duplicates?|cmf_(?:ok|incomplete|duplicate|reject|ask)|components?|ingredients?|graphics|verified|complete|customers?|oems?|designs?|owners?|drivers?|milestones?|los|line\s+of\s+sight|priority|showstoppers?|regress\w*|promot\w*|rvp|reasons?|workweeks?|submi\w*|recent|sightings?|details?|requests?|critical|\d{7,15}|[a-z][a-z0-9_]*-\d+)\b", RegexOptions.IgnoreCase);
+            @"\b(executive|health|risks?|bottlenecks?|dispositions?|duplicates?|cmf_(?:ok|incomplete|duplicate|reject|ask)|components?|ingredients?|graphics|verified|complete|customers?|oems?|designs?|owners?|assignees?|assign\w*|responsib\w*|workloads?|who|drivers?|milestones?|los|line\s+of\s+sight|priorit\w*|showstoppers?|regress\w*|promot\w*|rvp|reasons?|workweeks?|submi\w*|recent|sightings?|issues?|tickets?|records?|details?|requests?|critical|impact\w*|sever\w*|expos\w*|reproduc\w*|fix\w*|famil\w*|releases?|steppings?|progress|operating\s+system|[a-z][a-z0-9]*_[a-z0-9_]+|\d{7,15}|[a-z][a-z0-9_]*-\d+)\b", RegexOptions.IgnoreCase);
     }
 
     public static void AddRecordEvidence(CmfGeneralQueryContext context, string platform,
@@ -355,6 +415,7 @@ public static class CmfGeneralQueryService
             { "Population", "All issue records use canonical platform membership and the dashboard date filter. Accepted CMFs are customer_must_fix CMF_OK/CMF_DUPLICATE records. Pending is a separately filtered active request queue; never add it to accepted totals." },
             { "Owner", "Actual customer_owner. iDST is a separate assessment contact, not the issue owner." },
             { "Driver / milestone", "The stored drivers field is the portal milestone label, not a software driver version." },
+            { "Linked issue fields", "On pending records, issue_ fields come from the linked stored Issue List record; unprefixed fields belong to the assessment queue. Do not silently replace assessment values with linked issue values." },
             { "Dates", "Recency uses submitted_date for sightings and date_cmf_ask for pending requests. Workweek submissions use stored ww_submitted, not acceptance events. Unknown dates sort last." }
         });
         var lifecycle = new Dictionary<string, string>();
@@ -388,9 +449,9 @@ public static class CmfGeneralQueryService
             string pattern = field == "component_group" ? @"component|ingredient|graphics|bottleneck|executive|health|risk"
                 : field == "customer_company" ? @"customer|oem|executive"
                 : field == "customer_detail" ? @"design"
-                : field == "customer_owner" ? @"owner|workload"
+                : field == "customer_owner" ? @"owner|workload|assignee|assign|responsib|\bwho\b"
                 : field == "drivers" ? @"driver|milestone"
-                : field == "priority" ? @"priority|showstopper|executive|health|risk"
+                : field == "priority" ? @"priorit|showstopper|executive|health|risk"
                 : field == "closed_reason" ? @"clos.*reason|reason.*clos" : @"workweek|submi";
             if (!Regex.IsMatch(question, pattern, RegexOptions.IgnoreCase)) continue;
             bool closedOnly = field == "closed_reason";
@@ -416,7 +477,7 @@ public static class CmfGeneralQueryService
                 context.Add(platform, "Record breakdown " + field, values);
             }
         }
-        if (Regex.IsMatch(question, @"recent|sighting|details?|requests?|promoted|\b\d{7,15}\b|\b[a-z][a-z0-9_]*-\d+\b", RegexOptions.IgnoreCase))
+        if (Regex.IsMatch(question, @"recent|sighting|details?|requests?|promoted|\b(list|show|which|issues?|tickets?|records?|closed_date|must_fix_for)\b|\b\d{7,15}\b|\b[a-z][a-z0-9_]*-\d+\b", RegexOptions.IgnoreCase))
         {
             const string referencePattern = @"\b\d{7,15}\b|\b[a-z][a-z0-9_]*-\d+\b";
             var requestedIds = Regex.Matches(question, referencePattern, RegexOptions.IgnoreCase).Cast<Match>().Select(match => match.Value.ToLowerInvariant()).ToList();
@@ -436,15 +497,15 @@ public static class CmfGeneralQueryService
             string dateField = pendingList ? "date_cmf_ask" : "submitted_date";
             var ordered = details.OrderByDescending(row => RecordDate(row, dateField)).ThenBy(row => RecordValue(row, "cp_id"), StringComparer.Ordinal).ToList();
             context.Add(platform, "Record detail availability", new Dictionary<string, string> {
-                { "Matched records", Count(details.Count) }, { "Returned records", Count(Math.Min(25, details.Count)) },
-                { "Limit", "25" }, { "Ordering", dateField + " descending, then ID; unknown dates last" },
+                { "Matched records", Count(details.Count) }, { "Returned records", Count(details.Count) },
+                { "Ordering", dateField + " descending, then ID; unknown dates last" },
                 { "Population", requestedIds.Count > 0 ? "Matching scoped Issue List and pending records, including nonaccepted/closed issues" : pendingList ? "Active pending queue" : promotedOnly ? "Accepted CMFs with a populated promoted reference" : "All accepted CMFs, including duplicates and records without a promoted reference" },
                 { "Scope", "Selected platforms and active dashboard date filter; no match does not establish that an ID does not exist elsewhere." }
             });
-            foreach (var row in ordered.Take(25))
+            foreach (var row in ordered)
             {
-                var values = new Dictionary<string, string>();
-                foreach (string field in new[] { "cp_id", "promoted_id", "title", "status", "cmf_request", "customer_owner", "idst", "component", "component_group", "customer_company", "customer_detail", "drivers", "priority", "regression", "repro_on_rvp", "los", "closed_reason", "date_cmf_ask", "submitted_date", "date_cmf_decided", "implemented_date", "ww_submitted", "source_platform" })
+                var values = row.ToDictionary(field => field.Key, field => (field.Value ?? string.Empty).Trim(), StringComparer.OrdinalIgnoreCase);
+                foreach (string field in new[] { "cp_id", "promoted_id", "title", "status", "cmf_request", "customer_owner", "idst", "component", "component_group", "customer_company", "customer_detail", "drivers", "priority", "regression", "repro_on_rvp", "los", "closed_reason", "date_cmf_ask", "submitted_date", "date_cmf_decided", "implemented_date", "closed_date", "must_fix_for", "sysdebug", "ww_submitted", "source_platform" })
                     values[field] = RawRecordValue(row, field);
                 values["Queue"] = pending.Contains(row) ? "Pending assessment" : "Issue List";
                 values["Accepted CMF"] = IsAcceptedRecord(row) ? "Yes" : "No";
@@ -552,7 +613,7 @@ public static class CmfGeneralQueryService
         IDictionary answer = ParseObject(draft);
         string text = answer["answer"] as string;
         IList citations = answer["sources"] as IList;
-        if (string.IsNullOrWhiteSpace(text) || citations == null || text.Length > 24000)
+        if (string.IsNullOrWhiteSpace(text) || citations == null)
             throw new InvalidOperationException("Invalid answer schema; fields: " + string.Join(", ", answer.Keys.Cast<object>().Select(key => Convert.ToString(key)).ToArray()));
         foreach (object citation in citations)
             if (!(citation is string) || !known.Contains((string)citation))
