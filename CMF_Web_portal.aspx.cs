@@ -11094,9 +11094,9 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
         try
         {
             string resolvedPlatform = NormalizePlatformForLookup(platform);
-            return CmfGeneralQueryService.ProcessQuery(prompt, resolvedPlatform, activeTab, history,
+            return CmfGeneralQueryService.ProcessQueryWithIntent(prompt, resolvedPlatform, activeTab, history,
                 CmfPlatformCatalog.GetAllPlatformTables().ToList(),
-                (tables, question) => BuildGeneralQueryContext(tables, question, true));
+                (tables, intent) => BuildGeneralQueryContext(tables, intent, true));
         }
         catch (Exception ex)
         {
@@ -11111,6 +11111,8 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
         {
             const string prefix = "Create a trend graph for this request: ";
             string question = (prompt ?? string.Empty).StartsWith(prefix, StringComparison.Ordinal) ? prompt.Substring(prefix.Length) : prompt;
+            var warning = CmfGeneralQueryService.ValidateTrendChartRequest(question);
+            if (warning != null) return warning;
             string resolvedPlatform = NormalizePlatformForLookup(platform);
             if (CmfGeneralQueryService.SupportsTrendChart(question))
                 return CmfGeneralQueryService.ProcessTrendGraph(question, resolvedPlatform, activeTab, history,
@@ -11158,6 +11160,11 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
 
     private static CmfGeneralQueryContext BuildGeneralQueryContext(List<string> tables, string question, bool evidenceOnly)
     {
+        return BuildGeneralQueryContext(tables, CmfGeneralQueryService.ReadQueryIntent(question), evidenceOnly);
+    }
+
+    private static CmfGeneralQueryContext BuildGeneralQueryContext(List<string> tables, CmfGeneralQueryService.QueryIntent intent, bool evidenceOnly)
+    {
         var portal = new CMF_Web_portal();
         var filter = GetDashboardDateFilter();
         var context = new CmfGeneralQueryContext {
@@ -11202,11 +11209,11 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
             AddGeneralQueryTable(context, label, "Design Summary", snapshot.DesignSummary);
             AddGeneralQueryTable(context, label, "Pending Summary", snapshot.PendingSummary);
             AddGeneralQueryTable(context, label, "Milestone Summary", snapshot.MilestoneSummary);
-            if (CmfGeneralQueryService.NeedsRecordEvidence(question))
-                portal.AddGeneralQueryRecordEvidence(context, label, table, question,
+            if (intent.NeedsRecords)
+                portal.AddGeneralQueryRecordEvidence(context, label, table, intent,
                     int.Parse(snapshot.SummaryFacts.Single(fact => fact.Label == "Total CMFs").Value, CultureInfo.InvariantCulture),
                     int.Parse(snapshot.SummaryFacts.Single(fact => fact.Label == "Pending").Value, CultureInfo.InvariantCulture));
-            if (Regex.IsMatch(question, @"\b(age|aging|ageing|old|oldest|days?|buckets?)\b", RegexOptions.IgnoreCase))
+            if (intent.NeedsPendingAging)
             {
                 HomeDashboardFact pending = snapshot.SummaryFacts.Single(fact => fact.Label == "Pending");
                 int pendingTotal;
@@ -11233,7 +11240,7 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
                     { "Implemented duplicate backlog estimate", point.WeekEndImplementedDuplicateIssues.ToString(CultureInfo.InvariantCulture) }
                 });
         }
-        if (Regex.IsMatch(question, @"\b(config|rules?|scor\w*|weights?|models?|thresholds?)\b", RegexOptions.IgnoreCase))
+        if (intent.NeedsRules)
         {
             var config = CmfAssistantConfigService.GetConfig();
             context.Add("Portal", "CMF Rules", new Dictionary<string, string> {
@@ -11278,7 +11285,7 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
             + ", '" + unavailable + "' AS unavailable_fields, ";
     }
 
-    private void AddGeneralQueryRecordEvidence(CmfGeneralQueryContext context, string label, string platform, string question,
+    private void AddGeneralQueryRecordEvidence(CmfGeneralQueryContext context, string label, string platform, CmfGeneralQueryService.QueryIntent intent,
         int acceptedTotal, int pendingTotal)
     {
         var issues = new List<Dictionary<string, string>>();
@@ -11307,7 +11314,7 @@ AND " + GetDashboardDateFilter().BuildPendingPredicate("general_pending_src");
                     while (reader.Read()) pending.Add(ReadGeneralQueryRecord(reader));
             }
         }
-        CmfGeneralQueryService.AddRecordEvidence(context, label, issues, pending, question, acceptedTotal, pendingTotal);
+        CmfGeneralQueryService.AddRecordEvidence(context, label, issues, pending, intent, acceptedTotal, pendingTotal);
         foreach (var group in issues.GroupBy(row => row["source_platform"]))
             context.Add(label, "Record field availability", new Dictionary<string, string> {
                 { "Source platform", group.Key }, { "Unavailable fields", group.First()["unavailable_fields"] },
