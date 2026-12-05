@@ -3875,6 +3875,11 @@ FROM " + dashboardSourceSql + @"
 
     private HomeDashboardSnapshot BuildHomeDashboardSnapshot(string dashboardPlatform)
     {
+        return BuildHomeDashboardSnapshot(dashboardPlatform, false);
+    }
+
+    private HomeDashboardSnapshot BuildHomeDashboardSnapshot(string dashboardPlatform, bool evidenceOnly)
+    {
         string dashboardSourceSql = BuildHomeDashboardSourceSql(dashboardPlatform);
         HomeDashboardSnapshot snapshot = new HomeDashboardSnapshot();
         snapshot.PlatformLabel = BuildPlatformDisplayName(dashboardPlatform);
@@ -4029,6 +4034,15 @@ OPTION (MAXRECURSION 0)", con))
                     point.WeekEndImplementedDuplicateIssues = reader.IsDBNull(10) ? 0 : reader.GetInt32(10);
                     snapshot.Trend.Add(point);
                 }
+            }
+
+            if (evidenceOnly)
+            {
+                con.Close();
+                PopulateHomeCmfSummaryTables(snapshot, dashboardPlatform);
+                if (snapshot.Trend.Count > 1)
+                    snapshot.Trend = snapshot.Trend.OrderBy(point => point.WeekStart).ToList();
+                return snapshot;
             }
 
             using (SqlCommand statusCommand = CmfPlatformCatalog.CreateReadCommand(@"
@@ -11081,7 +11095,8 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
         {
             string resolvedPlatform = NormalizePlatformForLookup(platform);
             return CmfGeneralQueryService.ProcessQuery(prompt, resolvedPlatform, activeTab, history,
-                CmfPlatformCatalog.GetAllPlatformTables().ToList(), BuildGeneralQueryContext);
+                CmfPlatformCatalog.GetAllPlatformTables().ToList(),
+                (tables, question) => BuildGeneralQueryContext(tables, question, true));
         }
         catch (Exception ex)
         {
@@ -11097,10 +11112,38 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
             const string prefix = "Create a trend graph for this request: ";
             string question = (prompt ?? string.Empty).StartsWith(prefix, StringComparison.Ordinal) ? prompt.Substring(prefix.Length) : prompt;
             string resolvedPlatform = NormalizePlatformForLookup(platform);
-            if (CmfGeneralQueryService.SupportsSummaryChart(question))
+            if (CmfGeneralQueryService.SupportsTrendChart(question))
                 return CmfGeneralQueryService.ProcessTrendGraph(question, resolvedPlatform, activeTab, history,
-                    CmfPlatformCatalog.GetAllPlatformTables().ToList(), BuildGeneralQueryContext);
-            return CmfGlobalAssistantService.ProcessQuery(prefix + question, resolvedPlatform, activeTab, history, dashboardContext, null, null, BuildPulsePortalTableSections);
+                    CmfPlatformCatalog.GetAllPlatformTables().ToList(), (tables, text) => BuildGeneralQueryContext(tables, text, true));
+            var response = CmfGlobalAssistantService.ProcessQuery(prefix + question, resolvedPlatform, activeTab, history, dashboardContext, null, null, BuildPulsePortalTableSections, chartOnly: true);
+            if (!response.Success || !response.HasChart || response.Chart == null || response.HasPptx)
+                return new CmfGlobalAssistantResponse { Success = false, UnsupportedRequest = true,
+                    Message = response.Success ? "No supported graph is available for this request. Try a backlog, weekly flow or platform comparison graph." : response.Message };
+            response.Answer = string.Empty;
+            return response;
+        }
+        catch (Exception ex)
+        {
+            return CmfGeneralQueryService.Failure("data", ex);
+        }
+    }
+
+    [WebMethod(EnableSession = true)]
+    public static CmfGlobalAssistantResponse SuggestPortalTrendCharts(string prompt, string platform, string activeTab, List<CmfGlobalAssistantTurn> history)
+    {
+        try
+        {
+            var warning = CmfGeneralQueryService.ValidateTrendChartRequest(prompt);
+            if (warning != null) return warning;
+            if (!CmfGeneralQueryService.SupportsTrendChart(prompt) && Regex.IsMatch(prompt ?? string.Empty,
+                @"\b(dispositions?|approved|incomplete|duplicates?|cmf_(?:ok|incomplete|duplicate|reject|ask))\b", RegexOptions.IgnoreCase))
+            {
+                var legacy = AskPortalTrendGraph(prompt, platform, activeTab, history, string.Empty, null);
+                if (!legacy.Success) return legacy;
+                return CmfGeneralQueryService.CompleteTrendChartRequest(prompt, legacy.Chart, legacy.ScopeLabel);
+            }
+            return CmfGeneralQueryService.SuggestTrendCharts(prompt, NormalizePlatformForLookup(platform), history,
+                CmfPlatformCatalog.GetAllPlatformTables().ToList(), (tables, question) => BuildGeneralQueryContext(tables, question, true));
         }
         catch (Exception ex)
         {
@@ -11109,6 +11152,11 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
     }
 
     private static CmfGeneralQueryContext BuildGeneralQueryContext(List<string> tables, string question)
+    {
+        return BuildGeneralQueryContext(tables, question, false);
+    }
+
+    private static CmfGeneralQueryContext BuildGeneralQueryContext(List<string> tables, string question, bool evidenceOnly)
     {
         var portal = new CMF_Web_portal();
         var filter = GetDashboardDateFilter();
@@ -11130,7 +11178,7 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
         };
         foreach (string table in tables)
         {
-            HomeDashboardSnapshot snapshot = portal.BuildHomeDashboardSnapshot(table);
+            HomeDashboardSnapshot snapshot = portal.BuildHomeDashboardSnapshot(table, evidenceOnly);
             if (snapshot.SummaryFacts == null || !snapshot.SummaryFacts.Any(fact => fact.Label == "Total CMFs"))
                 throw new InvalidOperationException("The canonical dashboard summary is incomplete.");
             string label = snapshot.PlatformLabel.Replace(" Dashboard", string.Empty).Trim();

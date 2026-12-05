@@ -13,6 +13,167 @@ test('General Query uses canonical portal evidence instead of legacy Pulse SQL',
     assert.ok(start >= 0 && end > start);
     assert.match(server.slice(start, end), /CmfGeneralQueryService\.ProcessQuery\(/);
     assert.match(server.slice(start, end), /BuildGeneralQueryContext/);
+    assert.match(server.slice(start, end), /\(tables, question\) => BuildGeneralQueryContext\(tables, question, true\)/);
+});
+
+test('General Query evidence-only loading preserves shared canonical loaders and leaves dashboard defaults unchanged', () => {
+    const server = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
+    assert.match(server, /BuildHomeDashboardSnapshot\(string dashboardPlatform\)\s*\{\s*return BuildHomeDashboardSnapshot\(dashboardPlatform, false\);/);
+    assert.match(server, /BuildGeneralQueryContext\(List<string> tables, string question\)\s*\{\s*return BuildGeneralQueryContext\(tables, question, false\);/);
+    assert.match(server, /portal\.BuildHomeDashboardSnapshot\(table, evidenceOnly\)/);
+    assert.match(server, /if \(evidenceOnly\)\s*\{\s*con\.Close\(\);\s*PopulateHomeCmfSummaryTables\(snapshot, dashboardPlatform\);[\s\S]*?return snapshot;\s*\}\s*using \(SqlCommand statusCommand/);
+});
+
+test('General Query connection reuse is scoped without changing other assistant transport settings', () => {
+    const service = fs.readFileSync(path.join(__dirname, '..', '..', 'App_Code', 'AiSummaryService.cs'), 'utf8');
+    assert.match(service, /SendModelRequest\(endpoint, apiKey, payloadJson, useAnthropic, useGnai, timeoutMilliseconds, insights,\s*string\.Equals\(issueId, "general-query", StringComparison\.Ordinal\)\)/);
+    assert.match(service, /request\.KeepAlive = reuseConnection;/);
+    assert.match(service, /request\.Headers\["Authorization"\] = "Bearer " \+ apiKey;/);
+    assert.match(service, /request\.Timeout = request\.ReadWriteTimeout = timeoutMilliseconds;/);
+    assert.match(service, /ConfigureProxy\(request, useGnai\);/);
+    assert.match(service, /int maxAttempts = insights \? 1 : 3;/);
+});
+
+test('General Query live evidence-only snapshots equal full canonical evidence', {
+    skip: !process.env.CMF_PORTAL_TEST_URL,
+    timeout: 120000
+}, async () => {
+    const root = path.join(__dirname, '..', '..');
+    const name = 'general-query-equivalence-' + require('node:crypto').randomUUID() + '.ashx';
+    const probe = path.join(root, 'check_cmf_portal', name);
+    const handler = `<%@ WebHandler Language="C#" Class="GeneralQueryEquivalenceProbe" %>
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Reflection;
+using System.Web;
+using System.Web.Compilation;
+using System.Web.Script.Serialization;
+using System.Web.SessionState;
+public class GeneralQueryEquivalenceProbe : IHttpHandler, IRequiresSessionState
+{
+    public bool IsReusable { get { return false; } }
+    public void ProcessRequest(HttpContext context)
+    {
+        context.Response.ContentType = "application/json";
+        var serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        try
+        {
+            Type pageType = BuildManager.GetCompiledType("~/CMF_Web_portal.aspx");
+            MethodInfo method = null;
+            while (pageType != null && method == null)
+            {
+                method = pageType.GetMethod("BuildGeneralQueryContext", BindingFlags.Static | BindingFlags.NonPublic,
+                    null, new[] { typeof(List<string>), typeof(string), typeof(bool) }, null);
+                pageType = pageType.BaseType;
+            }
+            if (method == null) throw new InvalidOperationException("Missing evidence loader");
+            var allPlatforms = CmfPlatformCatalog.GetAllPlatformTables().ToList();
+            string eachQuestion = "bring up the total cmf issues across each platform, wiith component wise split";
+            var eachPlatforms = (List<string>)typeof(CmfGeneralQueryService).GetMethod("ResolvePlatforms", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { eachQuestion, "CMF_NVL_Hx_ALL_COMPONENTS_TABLE", null, allPlatforms });
+            var cases = new[] {
+                new { Name = "NVL-H summary", Tables = new List<string> { "CMF_NVL_H_ALL_COMPONENTS_TABLE" }, Question = "How many open CMFs?" },
+                new { Name = "NVL-H record fields and recency", Tables = new List<string> { "CMF_NVL_H_ALL_COMPONENTS_TABLE" }, Question = "List recently updated accepted CMFs with priorities, owners and closed_date" },
+                new { Name = "Overall pending aging", Tables = new List<string> { CmfPlatformCatalog.OverallPlatformTableName }, Question = "Show pending age buckets" },
+                new { Name = "All-platform summaries", Tables = CmfPlatformCatalog.GetAllPlatformTables().ToList(), Question = "Compare open and pending CMF counts by platform" },
+                new { Name = "All-platform component share", Tables = allPlatforms, Question = "bring out the total cmf issues across platforms with component wise share" },
+                new { Name = "Each-platform component split", Tables = eachPlatforms, Question = eachQuestion }
+            };
+            var results = new List<object>();
+            foreach (var item in cases)
+            {
+                var watch = Stopwatch.StartNew();
+                var baseline = (CmfGeneralQueryContext)method.Invoke(null, new object[] { item.Tables, item.Question, false });
+                long fullMilliseconds = watch.ElapsedMilliseconds;
+                watch.Restart();
+                var optimized = (CmfGeneralQueryContext)method.Invoke(null, new object[] { item.Tables, item.Question, true });
+                long evidenceMilliseconds = watch.ElapsedMilliseconds;
+                baseline.CapturedAt = optimized.CapturedAt = null;
+                string fullJson = serializer.Serialize(baseline);
+                string evidenceJson = serializer.Serialize(optimized);
+                string packedJson = (string)typeof(CmfGeneralQueryService).GetMethod("SerializeEvidence", BindingFlags.Static | BindingFlags.NonPublic)
+                    .Invoke(null, new object[] { optimized });
+                var packed = (IDictionary)serializer.DeserializeObject(packedJson);
+                bool packedEquivalent = packedJson == evidenceJson;
+                if (packed.Contains("SourceGroups"))
+                {
+                    packedEquivalent = (string)packed["DateScope"] == optimized.DateScope
+                        && (string)packed["CapturedAt"] == optimized.CapturedAt && (string)packed["Guidance"] == optimized.Guidance;
+                    int sourceIndex = 0;
+                    foreach (IDictionary group in (IList)packed["SourceGroups"])
+                        foreach (IList row in (IList)group["Rows"])
+                        {
+                            if (sourceIndex >= optimized.Sources.Count) throw new InvalidOperationException("Extra packed source");
+                            var originalSource = optimized.Sources[sourceIndex++];
+                            var columns = group["Columns"] as IList;
+                            packedEquivalent &= (string)row[0] == originalSource.Id && (string)group["Platform"] == originalSource.Platform
+                                && (string)group["Section"] == originalSource.Section && (columns == null) == (originalSource.Values == null)
+                                && row.Count == 1 + (originalSource.Values == null ? 0 : originalSource.Values.Count);
+                            if (columns != null)
+                                for (int columnIndex = 0; columnIndex < columns.Count; columnIndex++)
+                                    packedEquivalent &= originalSource.Values.ContainsKey((string)columns[columnIndex])
+                                        && originalSource.Values[(string)columns[columnIndex]] == (string)row[columnIndex + 1];
+                        }
+                    packedEquivalent &= sourceIndex == optimized.Sources.Count;
+                }
+                var definitions = baseline.Sources.Where(source => source.Section == "Record evidence definitions").ToList();
+                var components = baseline.Sources.Where(source => source.Section == "Record breakdown component_group").ToList();
+                int accepted = definitions.Sum(source => int.Parse(source.Values["Accepted CMFs"]));
+                int pending = definitions.Sum(source => int.Parse(source.Values["Pending"]));
+                bool aggregate = item.Name == "All-platform component share" || item.Name == "Each-platform component split";
+                results.Add(new { Name = item.Name, Equivalent = fullJson == evidenceJson,
+                    Sources = baseline.Sources.Count, FullMilliseconds = fullMilliseconds,
+                    EvidenceMilliseconds = evidenceMilliseconds, FullCharacters = fullJson.Length,
+                    EvidenceCharacters = evidenceJson.Length,
+                    PackedEquivalent = packedEquivalent, PackedCharacters = packedJson.Length,
+                    Platforms = item.Tables.Count, AllPlatformsSupplied = !aggregate || item.Tables.SequenceEqual(allPlatforms),
+                    DetailSources = baseline.Sources.Count(source => source.Section == "Issue detail"),
+                    Accepted = accepted, Pending = pending,
+                    AggregateTotalsReconcile = !aggregate || (definitions.Count == item.Tables.Count
+                        && components.Sum(source => int.Parse(source.Values["Accepted CMFs"])) == accepted
+                        && components.Sum(source => int.Parse(source.Values["Pending"])) == pending),
+                    ComponentShares = aggregate ? components.GroupBy(source => source.Values["Value"], StringComparer.OrdinalIgnoreCase)
+                        .Select(group => new { Component = group.Key, Accepted = group.Sum(source => int.Parse(source.Values["Accepted CMFs"])) })
+                        .OrderByDescending(group => group.Accepted).ToArray() : null });
+            }
+            context.Response.Write(serializer.Serialize(new { Cases = results }));
+        }
+        catch (Exception exception)
+        {
+            context.Response.StatusCode = 500;
+            context.Response.TrySkipIisCustomErrors = true;
+            context.Response.Write(serializer.Serialize(new { Error = exception.GetBaseException().GetType().Name }));
+        }
+    }
+}`;
+    fs.writeFileSync(probe, handler, 'utf8');
+    try {
+        const response = await fetch(new URL('check_cmf_portal/' + name, process.env.CMF_PORTAL_TEST_URL + '/'), {
+            signal: AbortSignal.timeout(110000)
+        });
+        const result = await response.json();
+        assert.equal(response.status, 200, JSON.stringify(result));
+        assert.equal(result.Cases.length, 6);
+        for (const entry of result.Cases) {
+            assert.equal(entry.Equivalent, true, JSON.stringify(entry));
+            assert.equal(entry.PackedEquivalent, true, JSON.stringify(entry));
+            assert.ok(entry.PackedCharacters <= entry.EvidenceCharacters, JSON.stringify(entry));
+            assert.ok(entry.Sources > 0, JSON.stringify(entry));
+            if (entry.Name === 'All-platform component share' || entry.Name === 'Each-platform component split') {
+                assert.equal(entry.DetailSources, 0, JSON.stringify(entry));
+                assert.ok(entry.PackedCharacters < entry.EvidenceCharacters, JSON.stringify(entry));
+                assert.equal(entry.AllPlatformsSupplied, true, JSON.stringify(entry));
+                assert.equal(entry.AggregateTotalsReconcile, true, JSON.stringify(entry));
+                assert.ok(entry.Accepted > 0 && entry.ComponentShares.length > 0, JSON.stringify(entry));
+            }
+        }
+        console.log('General Query snapshot equivalence: ' + JSON.stringify(result.Cases));
+    } finally {
+        fs.rmSync(probe, { force: true });
+    }
 });
 
 test('General Query pending aging uses canonical pending membership, active statuses and date scope', () => {
@@ -67,7 +228,9 @@ function createPulseFeatures() {
     function element(tag = 'div') {
         return { tagName: tag.toUpperCase(), value: '', hidden: false, attributes: {}, style: {}, children: [],
             querySelector(selector) { return this.children.find(child => (child.className || '').split(' ').includes(selector.slice(1))) || this.children.map(child => child.querySelector(selector)).find(Boolean) || null; },
-            querySelectorAll() { return this.children.flatMap(child => [...(child.tagName === 'INPUT' ? [child] : []), ...child.querySelectorAll()]); },
+            querySelectorAll(selector) { return this.children.flatMap(child => [...((selector === '.cmf-pulse-chart-type-button' || selector === '.is-chart-options'
+                ? (child.className || '').split(' ').includes(selector.slice(1))
+                : child.tagName === (selector === '.cmf-pulse-markdown table' ? 'TABLE' : 'INPUT')) ? [child] : []), ...child.querySelectorAll(selector)]); },
             replaceChildren() { this.children.forEach(child => { delete child.parentNode; }); this.children = []; },
             get firstChild() { return this.children[0] || null; },
             appendChild(child) { if (child.parentNode) child.parentNode.removeChild(child); child.parentNode = this; this.children.push(child); return child; },
@@ -79,8 +242,13 @@ function createPulseFeatures() {
                 return child;
             },
             removeChild(child) { this.children = this.children.filter(item => item !== child); delete child.parentNode; return child; },
-            click() { if (!this.disabled) { this.checked = !this.checked; if (this.onchange) this.onchange(); } },
-            setAttribute(name, value) { this.attributes[name] = value; }, focus() { this.focused = true; } };
+            closest(selector) {
+                for (let node = this; node; node = node.parentNode) if ((node.className || '').split(' ').includes(selector.slice(1))) return node;
+                return null;
+            },
+            addEventListener(name, listener) { this.listeners = this.listeners || {}; this.listeners[name] = listener; },
+            click() { if (!this.disabled) { this.checked = !this.checked; if (this.onchange) this.onchange(); if (this.listeners && this.listeners.click) this.listeners.click(); } },
+            setAttribute(name, value) { this.attributes[name] = value; }, getAttribute(name) { return this.attributes[name] ?? null; }, focus() { this.focused = true; } };
     }
     const context = vm.createContext({ window: {}, document: { createElement: element, querySelectorAll: selector => selector.startsWith('.platform-chip') ? platforms : selector.includes(':checked') ? content.filter(checkbox => checkbox.checked) : content, getElementById(id) {
         if (!elements.has(id)) elements.set(id, element());
@@ -90,6 +258,7 @@ function createPulseFeatures() {
     const end = source.indexOf('        function openCmfPulseDrawer(', start);
     assert.ok(start > 0 && end > start);
     vm.runInContext(source.slice(start, end), context);
+    vm.runInContext(source.match(/        function addCmfPulseTableCopyButtons\([^)]*\) \{[\s\S]*?\r?\n        \}/)[0], context);
     return { context, elements, content, platforms, element: id => context.document.getElementById(id) };
 }
 
@@ -117,7 +286,7 @@ test('Pulse feature tabs isolate drafts, selection, and PPT controls without iss
     assert.equal(view.element('cmfPulseInput').hidden, true);
     view.element('cmfPulseInput').value = 'PPT draft';
     view.context.setCmfPulseFeature('trend');
-    assert.equal(view.element('cmfPulseSubmitBtn').textContent, 'Generate Graph');
+    assert.equal(view.element('cmfPulseSubmitBtn').textContent, 'Generate');
     view.context.setCmfPulseFeature('general');
     assert.equal(view.element('cmfPulseInput').value, 'General draft');
     view.context.setCmfPulseFeature('ppt');
@@ -189,7 +358,7 @@ test('Pulse header uses flush Windows-style caption controls with synchronized e
     assert.match(source, /class="cmf-pulse-icon-btn cmf-pulse-close-btn"[^>]*aria-label="Close Ask CMF Pulse"><i class="fas fa-times" aria-hidden="true"><\/i><\/button>/);
 });
 
-test('Pulse header uses a four-second white trace while the launcher retains its RGB heartbeat and reduced motion', () => {
+test('Pulse header keeps its four-second white sweep with a one-second hidden pause while the launcher retains its RGB heartbeat and reduced motion', () => {
     const header = source.slice(source.indexOf('<h2 class="cmf-pulse-drawer-title">'), source.indexOf('</h2>', source.indexOf('<h2 class="cmf-pulse-drawer-title">')));
     const launcher = source.slice(source.indexOf('<button type="button" id="cmfPulseFloatingLauncher"'), source.indexOf('</button>', source.indexOf('<button type="button" id="cmfPulseFloatingLauncher"')));
     assert.match(header, /<span class="cmf-pulse-icon-option cmf-pulse-heartbeat" aria-hidden="true"><svg[^>]*aria-hidden="true" focusable="false">/);
@@ -220,8 +389,11 @@ test('Pulse header uses a four-second white trace while the launcher retains its
     assert.match(source, /@keyframes cmfPulseHeartbeatRgb\s*\{\s*from \{ transform: translateX\(0\); \}\s*to \{ transform: translateX\(20px\); \}/);
     const iconCss = source.slice(source.indexOf('    .cmf-pulse-icon-option {'), source.indexOf('    .cmf-pulse-header-btn {'));
     assert.match(iconCss, /\.cmf-pulse-drawer-title \.cmf-pulse-icon-track\s*\{\s*stroke:\s*rgba\(255, 255, 255, 0\.25\);/);
-    assert.match(iconCss, /\.cmf-pulse-drawer-title \.cmf-pulse-icon-trace\s*\{\s*stroke:\s*#fff;[^}]*stroke-dasharray:\s*25 100;[^}]*stroke-dashoffset:\s*125;[^}]*animation:\s*cmfPulseHeaderTrace 4s infinite linear;/);
-    assert.match(iconCss, /@keyframes cmfPulseHeaderTrace\s*\{\s*from \{ stroke-dashoffset: 125; \}\s*to \{ stroke-dashoffset: 0; \}/);
+    assert.match(iconCss, /\.cmf-pulse-drawer-title \.cmf-pulse-icon-trace\s*\{\s*stroke:\s*#fff;[^}]*stroke-dasharray:\s*25 100;[^}]*stroke-dashoffset:\s*25;[^}]*animation:\s*cmfPulseHeaderTrace 5s infinite linear;/);
+    const headerDuration = Number(iconCss.match(/animation: cmfPulseHeaderTrace ([\d.]+)s/)[1]);
+    assert.equal(headerDuration * 0.8, duration, 'The white sweep must keep its original duration.');
+    assert.equal(headerDuration - duration, duration * 0.25, 'The hidden pause must be 25% of the original duration.');
+    assert.match(iconCss, /@keyframes cmfPulseHeaderTrace\s*\{\s*0% \{ stroke-dashoffset: 25; visibility: visible; \}\s*80%, 100% \{ stroke-dashoffset: -100; visibility: hidden; \}/);
     assert.match(source, /@media \(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.cmf-pulse-icon-option,\s*\.cmf-pulse-icon-option \*,\s*\.cmf-pulse-fab\s*\{\s*animation:\s*none !important;/);
     assert.match(iconCss, /@media \(prefers-reduced-motion:\s*reduce\)[\s\S]*\.cmf-pulse-drawer-title \.cmf-pulse-icon-trace\s*\{\s*stroke-dasharray:\s*none;/);
 });
@@ -231,6 +403,7 @@ test('Pulse feature tabs keep busy state local to the submitting feature', () =>
     view.context.getCmfPulseFeatureState('ppt').busy = true;
     view.context.setCmfPulseFeature('ppt');
     assert.equal(view.element('cmfPulseSubmitBtn').disabled, true);
+    view.context.getCmfPulseFeatureState('general').draft = 'Check CMF counts';
     view.context.setCmfPulseFeature('general');
     assert.equal(view.element('cmfPulseSubmitBtn').disabled, false);
     assert.equal(view.element('cmfPulseSubmitBtn').textContent, 'Send');
@@ -275,10 +448,76 @@ function createPulseConversation() {
     const definition = source.match(/        function sendCmfPulsePrompt\(promptOverride\) \{[\s\S]*?\r?\n        \}/);
     assert.ok(definition);
     vm.runInContext(definition[0], view.context);
+    vm.runInContext(source.match(/        function appendCmfPulseChartOptions\([^)]*\) \{[\s\S]*?\r?\n        \}/)[0], view.context);
     return { ...view, requests, messages, pending, complete(index, result) {
         pending[index].resolve({ ok: true, json: async () => ({ d: result }) });
     } };
 }
+
+test('Pulse earlier user messages reuse exact text by click or keyboard without submitting or changing history', () => {
+    const highlight = source.match(/\.cmf-pulse-msg\.is-user:is\(:hover, :focus-visible\)\s*\{([^}]+)\}/)[1];
+    assert.match(highlight, /background: #1674c6;/);
+    assert.match(highlight, /border-color: #1674c6;/);
+    assert.doesNotMatch(highlight, /(?:width|height|padding|margin|transform|font-size):/, 'Hover must not resize or move the message.');
+    assert.match(source, /\.cmf-pulse-submit-btn\[data-feature="general"\]:disabled,[^{]*\{[^}]*background: #e5e7eb;[^}]*color: #667085;[^}]*opacity: 1;/);
+    for (const feature of ['general', 'trend']) {
+        const view = createPulseConversation();
+        for (const name of ['reuseCmfPulseUserMessage', 'appendCmfPulseMessage'])
+            vm.runInContext(source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0], view.context);
+        view.context.setCmfPulseFeature(feature);
+        const input = view.element('cmfPulseInput');
+        input.setSelectionRange = (start, end) => { input.selectionStart = start; input.selectionEnd = end; };
+        const text = '  Compare Open / Pending\n<exact text> & counts  ';
+        const state = view.context.getCmfPulseFeatureState(feature);
+        state.history.push({ Role: 'user', Text: text }, { Role: 'assistant', Text: 'Previous reply' });
+        const history = JSON.stringify(state.history);
+        const message = view.context.appendCmfPulseMessage('user', text, null, '', '', '', '', feature);
+        assert.equal(message.textContent, text);
+        assert.equal(message.getAttribute('role'), 'button');
+        assert.equal(message.getAttribute('tabindex'), '0');
+        assert.equal(message.getAttribute('title'), 'Use message in text input');
+        for (const blank of ['', '  \n  ']) {
+            input.value = blank;
+            view.context.syncCmfPulseSubmitButton();
+            assert.equal(view.element('cmfPulseSubmitBtn').disabled, true, feature + ' must disable blank submission.');
+        }
+        input.value = 'Unsent draft';
+        view.context.syncCmfPulseSubmitButton();
+        assert.equal(view.element('cmfPulseSubmitBtn').disabled, false, feature + ' must enable submission for text.');
+        message.onclick();
+        assert.equal(input.value, text);
+        assert.equal(state.draft, text);
+        assert.equal(input.focused, true);
+        assert.equal(input.selectionStart, text.length);
+        assert.equal(input.selectionEnd, text.length);
+        assert.equal(view.element('cmfPulseSubmitBtn').disabled, false);
+        for (const key of ['Enter', ' ']) {
+            input.value = 'Different draft';
+            let prevented = false;
+            message.onkeydown({ key, preventDefault() { prevented = true; } });
+            assert.equal(prevented, true);
+            assert.equal(input.value, text);
+        }
+        input.value = 'Keep this draft';
+        state.draft = input.value;
+        state.busy = true;
+        message.onclick();
+        assert.equal(input.value, 'Keep this draft');
+        assert.equal(state.draft, 'Keep this draft');
+        state.busy = false;
+        const otherFeature = feature === 'general' ? 'trend' : 'general';
+        view.context.setCmfPulseFeature(otherFeature);
+        input.value = 'Other tab draft';
+        message.onclick();
+        assert.equal(view.context.window._cmfPulseFeature, feature);
+        assert.equal(input.value, text);
+        assert.equal(view.context.getCmfPulseFeatureState(otherFeature).draft, 'Other tab draft');
+        view.context.reuseCmfPulseUserMessage('Do not replace', 'ppt');
+        assert.equal(input.value, text);
+        assert.equal(JSON.stringify(state.history), history);
+        assert.equal(view.requests.length, 0);
+    }
+});
 
 test('General Query sends its complete history without imposing the Trend history window', async () => {
     for (const feature of ['general', 'trend']) {
@@ -294,30 +533,37 @@ test('General Query sends its complete history without imposing the Trend histor
     }
 });
 
-test('Pulse General and Trend loading bubbles place animated chat icons after the text only while pending and leave PPT unchanged', async () => {
+test('Pulse General and Trend loading are icon-only while PPT stays unchanged', async () => {
     for (const feature of ['general', 'trend', 'ppt']) {
         const view = createPulseConversation();
         const appendMessage = view.context.appendCmfPulseMessage;
         view.context.appendCmfPulseMessage = (...args) => {
             const node = appendMessage(...args);
-            const text = view.context.document.createElement('span');
-            text.textContent = args[1];
-            node.appendChild(text);
+            if (args[1]) {
+                const text = view.context.document.createElement('span');
+                text.textContent = args[1];
+                node.appendChild(text);
+            }
             return node;
         };
         view.context.setCmfPulseFeature(feature);
         const reply = view.context.sendCmfPulsePrompt('Compare current platform metrics');
         const loading = view.messages[1];
         assert.equal(loading.feature, feature);
-        assert.equal(loading.node.firstChild.textContent, loading.text);
+        if (feature === 'ppt') assert.equal(loading.node.firstChild.textContent, loading.text);
         if (feature === 'ppt') {
             assert.equal(loading.node.children.length, 1);
             assert.doesNotMatch(loading.node.className, /cmf-pulse-loading/);
         } else {
             assert.match(loading.node.className, /cmf-pulse-loading/);
             assert.equal(loading.node.attributes.role, 'status');
-            assert.equal(loading.node.children.length, 2);
-            const icon = loading.node.children[1];
+            assert.equal(loading.node.children.length, 1);
+            assert.equal(loading.text, '');
+            if (feature === 'general') {
+                assert.equal(loading.node.attributes['aria-label'], 'Reading current portal data and checking the answer...');
+            }
+            if (feature === 'trend') assert.equal(loading.node.attributes['aria-label'], 'Preparing the graph from current portal data...');
+            const icon = loading.node.children[0];
             assert.equal(icon.className, 'cmf-pulse-icon-option cmf-pulse-chat-icon');
             assert.equal(icon.attributes['aria-hidden'], 'true');
             assert.match(icon.innerHTML, /<i class="far fa-comment" aria-hidden="true"><\/i>/);
@@ -326,11 +572,13 @@ test('Pulse General and Trend loading bubbles place animated chat icons after th
         view.complete(0, { Success: true, Answer: 'Current metrics' });
         await reply;
         assert.equal(loading.removed, true);
-        assert.ok(view.messages.filter(message => !message.removed).every(message => message.node.children.length === 1));
+        assert.ok(view.messages.filter(message => !message.removed).every(message =>
+            message.node.children.every(child => !/cmf-pulse-chat-icon/.test(child.className || ''))));
     }
     assert.match(source, /animation: cmfPulseIconDot [^;]*infinite/);
     assert.match(source, /\.cmf-pulse-msg\.cmf-pulse-loading\s*\{[^}]*display:\s*flex;[^}]*width:\s*fit-content;[^}]*align-items:\s*center;[^}]*gap:\s*4px;/);
     assert.match(source, /\.cmf-pulse-loading > :first-child\s*\{\s*min-width:\s*0;/);
+    assert.match(source, /#cmfPulsePanel_general \.cmf-pulse-loading > \.cmf-pulse-chat-icon\s*\{\s*transform:\s*translateY\(-2px\);/);
 });
 
 test('Pulse loading chat icons are removed on General and Trend request errors', async () => {
@@ -444,13 +692,15 @@ test('Pulse clear control stays inside the active message area across tab switch
     assert.match(general, /id="cmfPulseMessages"[^>]*>\s*<div id="cmfPulseMessageActions"[^>]*>\s*<button[^>]*id="cmfPulseClearBtn"/);
     const composer = source.slice(source.indexOf('<div class="cmf-pulse-input-bar">'), source.indexOf('</aside>', source.indexOf('<div class="cmf-pulse-input-bar">')));
     assert.doesNotMatch(composer, /cmfPulseClearBtn|cmfPulseMessageActions/);
-    assert.match(source, /\.cmf-pulse-message-actions\s*\{[^}]*position:\s*sticky;[^}]*justify-content:\s*flex-end;/);
+    assert.match(source, /\.cmf-pulse-message-actions\s*\{[^}]*position:\s*sticky;[^}]*justify-content:\s*flex-start;/);
     const overlay = source.match(/^    \.cmf-pulse-message-actions\s*\{([^}]*)\}/m)[1];
     assert.match(overlay, /height:\s*0;/);
+    assert.match(overlay, /min-height:\s*0;/);
     assert.match(overlay, /margin:\s*0 0 -12px;/);
     assert.match(overlay, /padding:\s*0;/);
     assert.match(overlay, /background:\s*transparent;/);
     assert.match(overlay, /pointer-events:\s*none;/);
+    assert.doesNotMatch(source, /#cmfPulseMessages_trend \.cmf-pulse-message-actions\s*\{/);
     assert.match(source, /\.cmf-pulse-clear-btn\s*\{[^}]*border:\s*1px solid #b8c8d8;[^}]*background:\s*transparent;[^}]*pointer-events:\s*auto;/);
     assert.match(source, /\.cmf-pulse-clear-btn:hover:not\(:disabled\)\s*\{[^}]*background:\s*#fff1f0;[^}]*border-color:\s*#f0b4ae;/);
 });
@@ -468,7 +718,8 @@ test('Pulse clear history resets follow-up context for the next request and cann
         const history = state.history;
         view.context.clearCmfPulseHistory();
         assert.equal(state.history, history);
-        view.complete(0, { Success: true, Answer: 'Fresh answer' });
+        view.complete(0, { Success: true, Answer: 'Fresh answer', HasChart: feature === 'trend',
+            ChartOptions: feature === 'trend' ? [{ Type: 'bar', Label: 'Column', Chart: { ChartType: 'bar', Categories: ['NVL-H'], Series: [{ Name: 'Open', Data: [3] }] } }] : null });
         await reply;
         assert.equal(state.history.length, 2);
         assert.equal(view.element('cmfPulseClearBtn').disabled, false);
@@ -488,30 +739,14 @@ test('Pulse General Query removes hardcoded suggestions and keeps its conversati
     assert.match(panel, /id="cmfPulseMessages"[^>]*aria-live="polite"/);
 });
 
-test('Pulse Trend suggestions retain supported comparisons in a bounded catalog', () => {
-    for (const [feature, minimum] of [['trend', 6]]) {
-        const start = source.indexOf('<section id="cmfPulsePanel_' + feature + '"');
-        const end = source.indexOf('<div id="cmfPulseMessages', start);
-        const panel = source.slice(start, end);
-        const suggestions = [...panel.matchAll(/onclick="(sendCmfPulseSuggestion\([^"]+\))"/g)];
-        assert.ok(suggestions.length >= minimum, feature + ' does not cover its supported suggestion categories');
-        assert.match(panel, /<details class="cmf-pulse-suggestion-menu">/);
-        const labels = new Set();
-        for (const match of suggestions) {
-            let captured;
-            vm.runInNewContext(match[1], { sendCmfPulseSuggestion(prompt, sections) { captured = { prompt, sections }; } });
-            assert.ok(captured.prompt.length > 10);
-            assert.ok(!labels.has(captured.prompt), 'Duplicate prompt in ' + feature);
-            labels.add(captured.prompt);
-            if (captured.sections) {
-                assert.equal(feature, 'ppt');
-                assert.ok(captured.sections.length > 0);
-                assert.ok(captured.sections.every(key => ['component_summary', 'design_summary', 'open_cmf_issues', 'pending_cmf_review'].includes(key)));
-            }
-        }
-    }
-    assert.match(source, /\.cmf-pulse-feature-panel \.cmf-pulse-chips\s*\{[^}]*max-height:\s*32%;[^}]*overflow-y:\s*auto/);
-    assert.match(source, /\.cmf-pulse-suggestion-list\s*\{[^}]*minmax\(0, 1fr\)/);
+test('Pulse Trend Graph removes suggestions and preserves manual graph generation', () => {
+    const start = source.indexOf('<section id="cmfPulsePanel_trend"');
+    const panel = source.slice(start, source.indexOf('</section>', start));
+    assert.ok(start > 0);
+    assert.doesNotMatch(panel, /cmf-pulse-chips|cmf-pulse-suggestion-menu|sendCmfPulseSuggestion/);
+    assert.match(panel, /id="cmfPulseMessages_trend"[^>]*aria-live="polite"/);
+    assert.match(source, /<textarea id="cmfPulseInput"[^>]*onkeydown="handleCmfPulseKeydown\(event\)"/);
+    assert.match(source, /id="cmfPulseSubmitBtn"[^>]*onclick="sendCmfPulsePrompt\(\)"/);
 });
 
 test('Pulse PPT picker groups and deduplicates all available platforms even when navigation is collapsed', () => {
@@ -617,7 +852,7 @@ test('Pulse PPT Generate replaces the textbox, remains gray without selections, 
     view.context.setCmfPulseFeature('trend');
     assert.equal(input.value, 'Trend draft');
     assert.equal(input.hidden, false);
-    assert.match(source, /\.cmf-pulse-submit-btn\[data-feature="ppt"\]:disabled\s*\{[^}]*background:\s*#e5e7eb/);
+    assert.match(source, /\.cmf-pulse-submit-btn\[data-feature="ppt"\]:disabled,\s*\.cmf-pulse-submit-btn\[data-feature="trend"\]:disabled\s*\{[^}]*background:\s*#e5e7eb/);
     assert.match(source, /\.cmf-pulse-submit-btn\[data-feature="ppt"\]\s*\{[^}]*width:\s*100%/);
     assert.match(source, /\.cmf-pulse-input-shell \.cmf-pulse-input\[hidden\]\s*\{\s*display:\s*none/);
 });
@@ -638,6 +873,7 @@ test('Pulse PPT selections submit only on Generate, keep chosen tables, and lock
     checks[0].click();
     await view.context.sendCmfPulsePrompt();
     assert.equal(view.requests.length, 1);
+    view.context.getCmfPulseFeatureState('general').draft = 'Check CMF counts';
     view.context.setCmfPulseFeature('general');
     assert.equal(view.element('cmfPulseSubmitBtn').disabled, false);
     view.complete(0, { Success: true, HasPptx: true, PptxUrl: 'report.pptx' });
@@ -683,7 +919,7 @@ test('Pulse PPT failed generation preserves selected platforms and permits a ret
     assert.equal(view.context.getCmfPulseFeatureState('ppt').history.length, 0);
     assert.ok(!view.messages.some(item => item.pptxUrl));
     view.context.setCmfPulseFeature('general');
-    assert.equal(button.disabled, false);
+    assert.equal(button.disabled, true, 'An empty General draft must stay disabled after a PPT failure.');
     view.context.setCmfPulseFeature('ppt');
     assert.equal(button.disabled, false);
     const retry = view.context.sendCmfPulsePrompt();
@@ -743,8 +979,8 @@ test('Pulse Trend suggestions submit their prompt and collapse the suggestion me
         const menu = { open: true };
         view.element('cmfPulsePanel_trend').querySelectorAll = () => [menu];
         const work = view.context.sendCmfPulseSuggestion(prompt);
-        assert.equal(view.requests[0].payload.prompt, 'Create a trend graph for this request: ' + prompt);
-        assert.match(view.requests[0].url, /AskPortalTrendGraph$/);
+        assert.equal(view.requests[0].payload.prompt, prompt);
+        assert.match(view.requests[0].url, /SuggestPortalTrendCharts$/);
         assert.equal(menu.open, false);
         view.complete(0, { Success: true, Answer: 'Requested chart analysis' });
         await work;
@@ -792,16 +1028,15 @@ test('Pulse feature tabs request checked PPT content only and never leak selecti
         view.content.forEach(checkbox => { checkbox.checked = ['open_cmf_issues', 'design_summary'].includes(checkbox.value); });
         const work = view.context.sendCmfPulsePrompt('Compare NVL-H and NVL-S');
         const request = view.requests[0].payload;
-        assert.deepEqual(request.contentSections, feature === 'ppt' ? ['design_summary', 'open_cmf_issues'] : feature === 'trend' ? null : undefined);
-        assert.equal(contextReads, feature === 'trend' ? 1 : 0);
-        if (feature === 'general') assert.deepEqual(Object.keys(request).sort(), ['activeTab', 'history', 'platform', 'prompt']);
-        if (feature === 'trend') assert.equal(request.dashboardContext, 'Trend browser context');
+        assert.deepEqual(request.contentSections, feature === 'ppt' ? ['design_summary', 'open_cmf_issues'] : undefined);
+        assert.equal(contextReads, 0);
+        if (feature !== 'ppt') assert.deepEqual(Object.keys(request).sort(), ['activeTab', 'history', 'platform', 'prompt']);
         assert.equal('templateId' in request, false);
         if (feature === 'ppt') assert.deepEqual(request.selectedPlatforms, ['NVL-H']);
-        else if (feature === 'trend') assert.match(request.prompt, /^Create a trend graph/);
         else assert.equal(request.prompt, 'Compare NVL-H and NVL-S');
-        assert.match(view.requests[0].url, feature === 'ppt' ? /GeneratePulsePowerPoint$/ : feature === 'trend' ? /AskPortalTrendGraph$/ : /AskGlobalPortalAssistant$/);
-        view.complete(0, { Success: true, Answer: feature + ' answer' });
+        assert.match(view.requests[0].url, feature === 'ppt' ? /GeneratePulsePowerPoint$/ : feature === 'trend' ? /SuggestPortalTrendCharts$/ : /AskGlobalPortalAssistant$/);
+        view.complete(0, { Success: true, Answer: feature + ' answer', HasChart: feature === 'trend',
+            ChartOptions: feature === 'trend' ? [{ Type: 'bar', Label: 'Column', Chart: { ChartType: 'bar', Categories: ['NVL-H'], Series: [{ Name: 'Open', Data: [3] }] } }] : null });
         await work;
         assert.equal(view.messages.at(-1).feature, feature);
         assert.equal(view.context.getCmfPulseFeatureState(feature).history.length, feature === 'ppt' ? 0 : 2);
@@ -827,19 +1062,668 @@ test('Pulse PPT content requests suppress extra AI answers and graph previews, i
     }
 });
 
-test('Pulse feature tabs preserve text answers but allow charts only in Trend Graph', async () => {
+test('Pulse feature tabs preserve General text answers and make Trend Graph chart-only', async () => {
     for (const feature of ['general', 'trend']) {
         const view = createPulseConversation();
         view.context.setCmfPulseFeature(feature);
         const work = view.context.sendCmfPulsePrompt('Compare the platforms');
-        const chart = { Categories: ['NVL-H'] };
-        view.complete(0, { Success: true, Answer: 'Requested analysis', HasChart: true, Chart: chart });
+        const chart = { ChartType: 'bar', Categories: ['NVL-H'], Series: [{ Name: 'Open', Data: [3] }] };
+        view.complete(0, { Success: true, Answer: 'Requested analysis', HasChart: true, Chart: chart,
+            ChartOptions: [{ Type: 'bar', Label: 'Column', Chart: chart }] });
         await work;
-        assert.equal(view.messages.at(-1).text, 'Requested analysis');
+        if (feature === 'trend') await view.context.sendCmfPulsePrompt();
+        assert.equal(view.messages.at(-1).text, feature === 'trend' ? '' : 'Requested analysis');
         assert.equal(view.messages.at(-1).chart, feature === 'trend' ? chart : null);
         assert.equal(view.messages.at(-1).feedbackPrompt, 'Compare the platforms');
-        assert.equal(view.context.getCmfPulseFeatureState(feature).history.at(-1).Text, 'Requested analysis');
+        assert.equal(view.context.getCmfPulseFeatureState(feature).history.at(-1).Text,
+            feature === 'trend' ? JSON.stringify([chart]) : 'Requested analysis');
     }
+});
+
+test('Pulse Trend bottom Generate is constant, uses checkboxes and disables empty or busy actions', async () => {
+    const view = createPulseConversation();
+    view.context.setCmfPulseFeature('trend');
+    const generate = view.element('cmfPulseSubmitBtn');
+    assert.equal(generate.textContent, 'Generate');
+    assert.equal(generate.disabled, true);
+    view.element('cmfPulseInput').value = 'Compare open CMFs';
+    view.context.syncCmfPulseSubmitButton();
+    assert.equal(generate.disabled, false);
+    const work = view.context.sendCmfPulsePrompt();
+    assert.equal(generate.textContent, 'Generate');
+    assert.equal(generate.disabled, true);
+    const chart = { ChartType: 'bar', Categories: ['NVL-H'], Series: [{ Name: 'Open', Data: [3] }] };
+    view.complete(0, { Success: true, ChartOptions: [{ Type: 'bar', Label: 'Column', Chart: chart }] });
+    await work;
+    const picker = view.element('cmfPulseMessages_trend').querySelector('.is-chart-options');
+    assert.equal(picker.querySelector('.cmf-pulse-chart-generate'), null);
+    const label = picker.querySelector('.cmf-pulse-chart-type-button');
+    assert.equal(label.tagName, 'LABEL');
+    assert.deepEqual(label.children.map(child => child.tagName), ['INPUT', 'SPAN']);
+    assert.equal(label.children[0].type, 'checkbox');
+    assert.equal(view.element('cmfPulseInput').value, '');
+    assert.equal(generate.disabled, false);
+    await view.context.sendCmfPulsePrompt();
+    assert.equal(view.requests.length, 1);
+    assert.equal(view.messages.filter(message => message.chart).length, 1);
+    label.children[0].click();
+    assert.equal(generate.disabled, true);
+    await view.context.sendCmfPulsePrompt();
+    assert.equal(view.messages.filter(message => message.chart).length, 1);
+    view.element('cmfPulseInput').value = 'Another query';
+    const another = view.context.sendCmfPulsePrompt();
+    assert.equal(generate.textContent, 'Generate');
+    assert.equal(label.children[0].disabled, true, 'Older checkbox replies must be locked while preparing a new snapshot.');
+    view.complete(1, { Success: true, ChartOptions: [{ Type: 'bar', Label: 'Column', Chart: chart }] });
+    await another;
+    assert.equal(label.children[0].disabled, true, 'Older checkbox replies must stay disabled after the new snapshot is ready.');
+    view.context.clearCmfPulseHistory();
+    assert.equal(generate.disabled, true);
+    assert.equal(generate.textContent, 'Generate');
+    assert.match(source, /\.cmf-pulse-submit-btn\[data-feature="trend"\]:disabled\s*\{[^}]*background: #e5e7eb;[^}]*color: #667085;[^}]*opacity: 1;/);
+});
+
+test('Pulse Trend explicit supported chart responses render directly without a suggestion picker', async () => {
+    const view = createPulseConversation();
+    view.context.setCmfPulseFeature('trend');
+    const chart = { ChartType: 'bar', Categories: ['A', 'B'], Series: [{ Name: 'Open', Data: [3, 4] }] };
+    const work = view.context.sendCmfPulsePrompt('Show a column chart of open CMFs');
+    view.complete(0, { Success: true, Mode: 'chart', HasChart: true, Chart: chart });
+    await work;
+    assert.equal(view.element('cmfPulseMessages_trend').querySelector('.is-chart-options'), null);
+    assert.equal(view.messages.filter(message => message.chart).length, 1);
+    assert.equal(view.messages.at(-1).chart, chart);
+    assert.equal(view.context.getCmfPulseFeatureState('trend').history.length, 2);
+    assert.equal(JSON.parse(view.context.getCmfPulseFeatureState('trend').history[1].Text).ChartType, 'bar');
+    assert.equal(view.requests.length, 1);
+    assert.equal(view.context.getCmfPulseFeatureState('trend').chartPicker, null);
+});
+
+test('Pulse Trend suggestions keep server order and show a notice only for ambiguity', async () => {
+    for (const notice of ['', 'The chart type is unclear. Possibly related compatible types: Donut, Pie.']) {
+        const view = createPulseConversation();
+        view.context.setCmfPulseFeature('trend');
+        const options = ['donut', 'pie'].map(type => ({ Type: type, Label: type,
+            Chart: { ChartType: type, Categories: ['A', 'B'], Series: [{ Name: 'Open', Data: [3, 4] }] } }));
+        const work = view.context.sendCmfPulsePrompt('Show a circular chart of open CMFs');
+        view.complete(0, { Success: true, ChartOptions: options, Message: notice });
+        await work;
+        const picker = view.element('cmfPulseMessages_trend').querySelector('.is-chart-options');
+        const noticeNode = picker.querySelector('.cmf-pulse-chart-options-notice');
+        if (notice) assert.equal(noticeNode.textContent, notice);
+        else assert.equal(noticeNode, null);
+        assert.deepEqual(picker.querySelectorAll('.cmf-pulse-chart-type-button').map(label => label.children[1].textContent), ['donut', 'pie']);
+        assert.equal(view.requests.length, 1);
+        assert.equal(view.context.getCmfPulseFeatureState('trend').history.length, 2);
+    }
+});
+
+test('Pulse Trend unsupported warnings are visible text in the dull yellow alert', () => {
+    const view = createPulseConversation();
+    vm.runInContext(source.match(/        function appendCmfPulseMessage\([^)]*\) \{[\s\S]*?\r?\n        \}/)[0], view.context);
+    const warning = view.context.appendCmfPulseMessage('assistant', 'Radar charts are not supported.', null, '', '', '', '', 'trend', null, true);
+    assert.match(warning.className, /is-warning/);
+    assert.equal(warning.getAttribute('role'), 'alert');
+    assert.equal(warning.children.find(child => child.tagName === 'SPAN').textContent, 'Radar charts are not supported.');
+    assert.match(source, /\.cmf-pulse-drawer \.cmf-pulse-msg\.is-warning\s*\{[^}]*background: #f4edcf;/);
+});
+
+test('Pulse Trend chart choices generate multiple selected charts from one request and replace only their own results', async () => {
+    const view = createPulseConversation();
+    view.context.setCmfPulseFeature('trend');
+    const options = ['bar', 'donut', 'alluvial'].map(type => ({ Type: type, Label: type,
+        Chart: { ChartType: type, Categories: ['NVL-H', 'NVL-S'], Series: [{ Name: 'Open', Data: [3, 4] }] } }));
+    const work = view.context.sendCmfPulsePrompt('Compare open CMFs');
+    view.complete(0, { Success: true, Mode: 'chart-options', ChartOptions: options });
+    await work;
+    assert.equal(view.messages.filter(message => message.chart).length, 0);
+    const first = view.element('cmfPulseMessages_trend').querySelector('.is-chart-options');
+    const choices = first.querySelectorAll('.cmf-pulse-chart-type-button').map(label => label.children[0]);
+    assert.deepEqual(choices.map(choice => choice.checked), [true, false, false]);
+    assert.match(first.className, /is-assistant/);
+    assert.equal(first.querySelectorAll().length, 3, 'Only individual chart types must have native checkboxes.');
+    assert.equal(first.querySelector('.cmf-pulse-chart-options-title').textContent, 'Suggested Chart Types');
+    const titleStyle = source.match(/\.cmf-pulse-chart-options-title\s*\{([^}]+)\}/)[1];
+    assert.match(titleStyle, /padding: 0;/, 'The chart suggestion heading must not have a leading indent.');
+    assert.doesNotMatch(titleStyle, /padding-left:\s*[1-9]/);
+    const pickerHighlight = source.match(/\.cmf-pulse-drawer \.cmf-pulse-msg\.is-chart-options:not\(:has\(input:disabled\)\):is\(:hover, :focus-within\)\s*\{([^}]+)\}/)[1];
+    assert.match(pickerHighlight, /background: #effaf5;/);
+    assert.match(pickerHighlight, /border-color: #008c68;/);
+    const choiceHighlight = source.match(/\.cmf-pulse-chart-type-list \.cmf-pulse-chart-type-button:not\(:has\(input:disabled\)\):is\(:hover, :focus-within\)\s*\{([^}]+)\}/)[1];
+    assert.match(choiceHighlight, /--cmf-pulse-glass-fill: 0\.38 !important;/);
+    assert.match(choiceHighlight, /border-color: #008c68;/);
+    assert.match(source, /\.cmf-pulse-chart-type-button:has\(input:checked\):not\(:has\(input:disabled\)\):is\(:hover, :focus-within\)\s*\{[^}]*--cmf-pulse-glass-fill: 0\.76 !important;/);
+    assert.doesNotMatch(pickerHighlight + choiceHighlight, /(?:width|height|padding|margin|transform|font-size):/, 'Highlighting must preserve suggestion geometry.');
+    const chartTypes = first.querySelector('.cmf-pulse-chart-type-fieldset');
+    assert.equal(chartTypes.getAttribute('aria-label'), 'Suggested Chart Types');
+    assert.deepEqual(chartTypes.children.map(child => child.className), ['cmf-pulse-chart-type-list'], 'No extra heading or prose above chart buttons.');
+    assert.deepEqual(first.querySelector('.cmf-pulse-chart-type-list').children.map(label => label.children[1].textContent), options.map(option => option.Label));
+    choices[1].click();
+    const generate = view.element('cmfPulseSubmitBtn');
+    await view.context.sendCmfPulsePrompt();
+    const results = view.element('cmfPulseMessages_trend').querySelector('.cmf-pulse-chart-results');
+    assert.equal(results.children.length, 2);
+    assert.deepEqual(view.messages.filter(message => message.chart).map(message => message.chart.ChartType), ['bar', 'donut']);
+    assert.equal(view.requests.length, 1);
+    assert.equal(JSON.parse(view.context.getCmfPulseFeatureState('trend').history.at(-1).Text).length, 2);
+    choices[0].click();
+    choices[1].click();
+    assert.equal(generate.disabled, true);
+    await view.context.sendCmfPulsePrompt();
+    assert.equal(results.children.length, 2);
+    assert.equal(first.querySelector('.cmf-pulse-chart-type-all'), null);
+    choices.forEach(choice => choice.click());
+    await view.context.sendCmfPulsePrompt();
+    assert.equal(results.children.length, 3);
+    const another = view.context.sendCmfPulsePrompt('Another query');
+    view.complete(1, { Success: true, ChartOptions: [options[2]] });
+    await another;
+    const second = view.element('cmfPulseMessages_trend').children.find(node => node !== first && node.className === first.className);
+    await view.context.sendCmfPulsePrompt();
+    assert.equal(results.children.length, 3);
+    assert.equal(view.requests.length, 2);
+    choices[0].click();
+    await view.context.sendCmfPulsePrompt();
+    assert.equal(results.children.length, 3, 'An older reply must retain its charts without reactivating its generation action.');
+    assert.ok(choices.every(choice => choice.disabled));
+    assert.equal(first.getAttribute('aria-disabled'), 'true');
+    assert.equal(view.context.getCmfPulseFeatureState('trend').chartPicker.node, second);
+    assert.equal(view.requests.length, 2);
+    view.context.clearCmfPulseHistory();
+    await view.context.sendCmfPulsePrompt();
+    assert.equal(view.context.getCmfPulseFeatureState('trend').history.length, 0);
+    assert.equal(view.element('cmfPulseMessages_trend').children.length, 1);
+});
+
+test('Pulse Trend supersedes previous suggestions for direct charts and failed queries without affecting General Query', async () => {
+    for (const outcome of ['direct', 'failure', 'network']) {
+        const view = createPulseConversation();
+        view.context.setCmfPulseFeature('trend');
+        const chart = { ChartType: 'bar', Categories: ['NVL-H'], Series: [{ Name: 'Open', Data: [3] }] };
+        const picker = view.context.appendCmfPulseChartOptions([{ Type: 'bar', Chart: chart }], 'Original query', 'NVL-H');
+        const selection = picker._cmfPulseChartSelection;
+        const checkbox = picker.querySelector('.cmf-pulse-chart-type-button').children[0];
+        await view.context.sendCmfPulsePrompt();
+        assert.equal(selection.expired, false, 'Local generation is not a new user query.');
+        const results = view.element('cmfPulseMessages_trend').querySelector('.cmf-pulse-chart-results');
+        const previousResult = results.children[0];
+        view.context.setCmfPulseFeature('general');
+        const general = view.context.sendCmfPulsePrompt('General query');
+        view.complete(0, { Success: true, Answer: 'General answer' });
+        await general;
+        assert.equal(selection.expired, false, 'General queries must not supersede Trend suggestions.');
+        assert.equal(checkbox.disabled, false);
+        view.context.setCmfPulseFeature('trend');
+        const work = view.context.sendCmfPulsePrompt('New Trend query');
+        assert.equal(selection.expired, true);
+        if (outcome === 'network') view.pending[1].reject(new Error('Network unavailable'));
+        else view.complete(1, outcome === 'direct'
+            ? { Success: true, HasChart: true, Chart: chart }
+            : { Success: false, Message: 'Unable to prepare a chart' });
+        await work;
+        view.element('cmfPulseInput').value = '';
+        view.context.getCmfPulseFeatureState('trend').draft = '';
+        view.context.syncCmfPulseSubmitButton();
+        selection.setBusy(false);
+        checkbox.click();
+        selection.generate();
+        await view.context.sendCmfPulsePrompt();
+        assert.equal(checkbox.disabled, true);
+        assert.equal(checkbox.checked, true);
+        assert.equal(view.context.getCmfPulseFeatureState('trend').chartPicker, null);
+        assert.equal(view.element('cmfPulseSubmitBtn').disabled, true);
+        assert.equal(results.children.length, 1);
+        assert.equal(results.children[0], previousResult, 'Previous rendered charts must remain untouched.');
+        assert.equal(view.requests.length, 2);
+    }
+});
+
+test('Pulse Trend choices remain in the submitting tab and reject invalid or removed chart types', async () => {
+    const view = createPulseConversation();
+    view.context.setCmfPulseFeature('trend');
+    const work = view.context.sendCmfPulsePrompt('Compare platforms');
+    view.context.setCmfPulseFeature('general');
+    view.element('cmfPulseInput').value = 'General draft';
+    const chart = { ChartType: 'bar', Categories: ['NVL-H'], Series: [{ Name: 'Open', Data: [3] }] };
+    view.complete(0, { Success: true, ChartOptions: [{ Type: 'bar', Label: '<unsafe>', Chart: chart },
+        { Type: 'bubble', Chart: { ...chart, ChartType: 'bubble' } }, { Type: 'treemap', Chart: { ...chart, ChartType: 'treemap' } }, { Type: 'bar', Chart: chart },
+        { Type: 'donut', Chart: { ...chart, ChartType: 'donut', Series: [{ Data: [-1] }] } }] });
+    await work;
+    const picker = view.element('cmfPulseMessages_trend').querySelector('.is-chart-options');
+    assert.equal(picker.querySelectorAll('.cmf-pulse-chart-type-button').length, 1);
+    view.context.setCmfPulseFeature('trend');
+    await view.context.sendCmfPulsePrompt();
+    view.context.setCmfPulseFeature('general');
+    assert.equal(view.messages.at(-1).feature, 'trend');
+    assert.equal(view.element('cmfPulseInput').value, 'General draft');
+    assert.equal(view.context.getCmfPulseFeatureState('general').history.length, 0);
+    assert.equal(view.requests.length, 1);
+    assert.match(source, /text\.textContent = option\.Label \|\| option\.Type/);
+});
+
+test('Pulse Trend suggestion message toggles all choices and becomes permanently disabled after a new query', async () => {
+    const view = createPulseConversation();
+    view.context.setCmfPulseFeature('trend');
+    const options = ['bar', 'horizontal-bar', 'alluvial'].map(type => ({ Type: type, Label: type,
+        Chart: { ChartType: type, Categories: ['A', 'B'], Series: [{ Name: 'Open', Data: [3, 4] }] } }));
+    const originalOptions = JSON.stringify(options);
+    const picker = view.context.appendCmfPulseChartOptions(options, 'Compare CMFs', 'NVL-H');
+    const title = picker.querySelector('.cmf-pulse-chart-options-title');
+    const list = picker.querySelector('.cmf-pulse-chart-type-list');
+    const choices = list.children.map(label => label.children[0]);
+    const selection = picker._cmfPulseChartSelection;
+    const state = view.context.getCmfPulseFeatureState('trend');
+    const history = JSON.stringify(state.history);
+    const selected = () => choices.map(choice => choice.checked);
+    assert.equal(title.getAttribute('role'), 'button');
+    assert.equal(title.getAttribute('tabindex'), '0');
+    picker.onclick({ target: picker });
+    assert.deepEqual(selected(), [true, true, true]);
+    assert.equal(selection.selectedCount, 3);
+    assert.equal(title.getAttribute('aria-pressed'), 'true');
+    assert.equal(picker.getAttribute('title'), 'Unselect all chart types');
+    picker.onclick({ target: title });
+    assert.deepEqual(selected(), [false, false, false]);
+    assert.equal(selection.selectedCount, 0);
+    assert.equal(view.element('cmfPulseSubmitBtn').disabled, true);
+    picker.onclick({ target: picker.querySelector('.cmf-pulse-chart-type-fieldset') });
+    choices[1].click();
+    for (const target of [choices[1], list.children[1], list.children[1].children[1]]) {
+        picker.onclick({ target });
+        assert.deepEqual(selected(), [true, false, true]);
+    }
+    picker.onclick({ target: list });
+    assert.deepEqual(selected(), [true, true, true]);
+    for (const [key, expected] of [['Enter', false], [' ', true]]) {
+        let prevented = false;
+        title.onkeydown({ key, preventDefault() { prevented = true; } });
+        assert.equal(prevented, true);
+        assert.deepEqual(selected(), [expected, expected, expected]);
+    }
+    title.onkeydown({ key: ' ', repeat: true, preventDefault() { assert.fail('Repeated key must not toggle.'); } });
+    state.busy = true;
+    picker.onclick({ target: title });
+    assert.deepEqual(selected(), [true, true, true]);
+    state.busy = false;
+    selection.setBusy(true);
+    assert.equal(title.getAttribute('aria-disabled'), 'true');
+    picker.onclick({ target: picker });
+    assert.deepEqual(selected(), [true, true, true]);
+    selection.setBusy(false);
+    assert.equal(JSON.stringify(state.history), history);
+    const work = view.context.sendCmfPulsePrompt('Newer request');
+    assert.equal(selection.expired, true);
+    assert.ok(choices.every(choice => choice.disabled));
+    assert.equal(title.getAttribute('aria-disabled'), 'true');
+    assert.equal(title.getAttribute('tabindex'), '-1');
+    assert.equal(picker.getAttribute('title'), 'Superseded by a newer query');
+    selection.generate();
+    assert.equal(view.messages.filter(message => message.chart).length, 0);
+    view.complete(0, { Success: true, ChartOptions: options });
+    await work;
+    const newer = view.element('cmfPulseMessages_trend').children.find(node => node !== picker && node.className === picker.className);
+    const newerHistory = JSON.stringify(state.history);
+    const newerSelection = state.chartPicker;
+    selection.setBusy(false);
+    picker.onclick({ target: title });
+    title.onkeydown({ key: 'Enter', preventDefault() {} });
+    title.onkeydown({ key: ' ', preventDefault() {} });
+    choices[0].click();
+    choices[0].onchange();
+    selection.generate();
+    view.context.setCmfPulseFeature('general');
+    view.context.setCmfPulseFeature('trend');
+    assert.equal(state.chartPicker, newerSelection, 'An earlier message must never reactivate after a new query.');
+    assert.deepEqual(selected(), [true, true, true]);
+    assert.ok(choices.every(choice => choice.disabled));
+    assert.equal(selection.selectedCount, 3);
+    assert.equal(newer._cmfPulseChartSelection.selectedCount, 1);
+    assert.equal(newer.getAttribute('aria-disabled'), 'false');
+    assert.equal(newer.querySelector('.cmf-pulse-chart-options-title').getAttribute('tabindex'), '0');
+    assert.equal(JSON.stringify(state.history), newerHistory);
+    assert.equal(JSON.stringify(options), originalOptions);
+    assert.equal(view.requests.length, 1);
+    assert.equal(view.messages.filter(message => message.chart).length, 0);
+});
+
+test('Pulse Trend lists equally wide choices with a one-third message minimum and one-line heading gap', () => {
+    const view = createPulseConversation();
+    view.context.setCmfPulseFeature('trend');
+    const options = ['bar', 'line', 'horizontal-bar', 'area'].map(type => ({ Type: type, Label: type,
+        Chart: { ChartType: type, Categories: ['A', 'B'], Series: [{ Name: 'Open', Data: [3, 4] }] } }));
+    const picker = view.context.appendCmfPulseChartOptions(options, 'Show CMFs', 'NVL-H');
+    const labels = picker.querySelector('.cmf-pulse-chart-type-list').children;
+    const choices = labels.map(label => label.children[0]);
+    const selected = () => picker.querySelectorAll('.cmf-pulse-chart-type-button')
+        .map(label => label.children[0]).filter(checkbox => checkbox.checked).map(checkbox => checkbox.value);
+    assert.deepEqual(selected(), ['bar']);
+    choices[2].click();
+    assert.deepEqual(selected(), ['bar', 'horizontal-bar']);
+    choices[0].click();
+    assert.deepEqual(selected(), ['horizontal-bar']);
+    choices[2].click();
+    assert.equal(view.element('cmfPulseSubmitBtn').disabled, true);
+    assert.equal(view.requests.length, 0);
+    assert.ok(labels.every(label => label.tagName === 'LABEL' && label.children[0].type === 'checkbox'
+        && label.children[1].tagName === 'SPAN'), 'Every direct list child must be an individual chart checkbox label.');
+    assert.equal(picker.querySelector('.cmf-pulse-chart-family-button'), null);
+    picker._cmfPulseChartSelection.setBusy(true);
+    assert.ok(choices.every(choice => choice.disabled));
+    picker._cmfPulseChartSelection.setBusy(false);
+    assert.ok(choices.every(choice => !choice.disabled));
+    assert.match(source, /\.cmf-pulse-drawer \.cmf-pulse-msg\.is-chart-options\s*\{[^}]*width: max-content;[^}]*min-width: calc\(\(100% \+ 28px\) \/ 3\);[^}]*max-width: 100%;[^}]*align-self: flex-start;/);
+    assert.match(source, /\.cmf-pulse-chart-options-title\s*\{[^}]*margin: 0 0 1lh;/);
+    assert.match(source, /\.cmf-pulse-chart-type-list\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+    assert.match(source, /\.cmf-pulse-chart-type-button\s*\{[^}]*width: 100%;/);
+});
+
+test('Pulse Trend rejects successful text-only replies and preserves its draft without storing a false graph result', async () => {
+    const view = createPulseConversation();
+    view.context.setCmfPulseFeature('trend');
+    const work = view.context.sendCmfPulsePrompt('Show a backlog graph');
+    view.complete(0, { Success: true, Answer: 'Narrative without a chart' });
+    await work;
+    assert.equal(view.context.getCmfPulseFeatureState('trend').history.length, 0);
+    assert.equal(view.context.getCmfPulseFeatureState('trend').draft, 'Show a backlog graph');
+    assert.equal(view.element('cmfPulseInput').value, 'Show a backlog graph');
+    assert.equal(view.messages.at(-1).chart, null);
+    assert.notEqual(view.messages.at(-1).text, 'Narrative without a chart');
+});
+
+test('Pulse Trend renders actual line and Sankey types at high resolution and exports a local PNG', () => {
+    const render = source.match(/        function renderCmfPulseInlineChart\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    const palette = source.match(/        function getCmfPulseChartColors\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    const download = source.match(/        function downloadCmfPulseChart\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    assert.ok(render && download);
+    let option, initOptions, exportOptions, anchor, clicks = 0;
+    const dom = { clientWidth: 390, style: {} };
+    const chart = { setOption(value, replace) { option = value; assert.equal(replace, true); }, resize() {},
+        getDataURL(options) { exportOptions = options; return 'data:image/png;base64,fixture'; } };
+    const context = vm.createContext({ window: { devicePixelRatio: 1 }, document: {
+        getElementById: () => dom, createElement: () => (anchor = { click() { clicks++; } })
+    }, echarts: { getInstanceByDom: () => null, init(element, theme, options) { initOptions = options; return chart; } } });
+    vm.runInContext(palette[0] + '\n' + render[0] + '\n' + download[0], context);
+    context.renderCmfPulseInlineChart('chart', { Title: 'Backlog (estimated)', ChartType: 'line', Categories: ['WW1', 'WW2'],
+        Series: [{ Name: 'Open', Data: [3, 4], Color: '#667085' }] });
+    assert.equal(option.series[0].type, 'line');
+    assert.equal(option.series[0].smooth, false);
+    assert.equal(option.series[0].itemStyle.color, '#0077d9', 'Legacy gray series colors must be replaced.');
+    assert.equal(option.tooltip.confine, true);
+    assert.equal(option.title.text, 'Backlog (estimated)');
+    assert.equal(initOptions.devicePixelRatio, 2);
+    assert.equal(option.dataZoom.length, 2);
+    context.renderCmfPulseInlineChart('chart', { Title: 'Current status split', ChartType: 'sankey', Categories: ['Open', 'Implemented', 'Closed'],
+        Series: [{ Name: 'NVL-H accepted', Data: [3, 0, 2] }] });
+    assert.equal(option.series[0].type, 'sankey');
+    assert.equal(option.series[0].lineStyle.opacity, 0.35, 'Sankey links must retain their softer transparency.');
+    assert.equal(option.tooltip.confine, true);
+    assert.deepEqual(JSON.parse(JSON.stringify(option.series[0].links)), [
+        { source: 'NVL-H accepted', target: 'Open', value: 3 }, { source: 'NVL-H accepted', target: 'Closed', value: 2 }
+    ]);
+    assert.equal(dom.style.height, '320px');
+    context.echarts.getInstanceByDom = () => chart;
+    context.downloadCmfPulseChart('chart');
+    assert.equal(exportOptions.type, 'png');
+    assert.equal(exportOptions.pixelRatio, 3);
+    assert.equal(exportOptions.backgroundColor, '#ffffff');
+    assert.equal(anchor.href, 'data:image/png;base64,fixture');
+    assert.equal(anchor.download, 'CMF_Trend_Graph.png');
+    assert.equal(clicks, 1);
+});
+
+test('Pulse corporate chart renderers select every explicit style without mutating canonical counts', () => {
+    const render = source.match(/        function renderCmfPulseInlineChart\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    const palette = source.match(/        function getCmfPulseChartColors\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    const corporate = source.match(/        function buildCmfPulseCorporateChartOption\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    assert.ok(render && corporate);
+    let option;
+    const dom = { clientWidth: 390, style: {} };
+    const chart = { setOption(value) { option = value; }, resize() {} };
+    const context = vm.createContext({ window: { devicePixelRatio: 1 }, document: { getElementById: () => dom },
+        echarts: { getInstanceByDom: () => chart } });
+    vm.runInContext(palette[0] + '\n' + render[0] + '\n' + corporate[0], context);
+    const types = { stacked: 'bar', 'stacked-percent': 'bar', 'horizontal-bar': 'bar', pie: 'pie', donut: 'pie',
+        alluvial: 'sankey', scatter: 'scatter', area: 'line', combo: 'bar' };
+    for (const [type, expected] of Object.entries(types)) {
+        const rows = [{ Name: 'Open', Data: [3, 1, 2], Color: '#667085' }];
+        if (['stacked', 'stacked-percent', 'scatter', 'area', 'combo', 'alluvial'].includes(type)) rows.push({ Name: 'Pending', Data: [1, 2, 3] });
+        if (type === 'combo') rows.push({ Name: 'Open (estimate)', Data: [10, 8, 7] });
+        const payload = { Title: 'Business comparison', Subtitle: 'All dates | Current distribution, not transition history', ChartType: type, Categories: ['A', 'B', 'C'], Series: rows };
+        const original = JSON.stringify(payload);
+        context.renderCmfPulseInlineChart('chart', payload);
+        assert.equal(option.series[0].type, expected, type);
+        assert.equal(option.title.text, payload.Title);
+        assert.equal(option.title.subtext, '', 'The entire generated-chart subtitle must be hidden for ' + type);
+        assert.equal(option.tooltip.confine, true);
+        assert.equal(JSON.stringify(payload), original, 'Source counts changed for ' + type);
+        for (const color of option.color) {
+            const rgb = color.slice(1).match(/../g).map(value => parseInt(value, 16));
+            assert.ok(Math.max(...rgb) - Math.min(...rgb) >= 80, 'All palette colors must be vivid, not gray: ' + type);
+        }
+        for (const series of option.series) {
+            if (series.itemStyle) assert.notEqual(series.itemStyle.color, '#667085');
+            for (const point of series.data) if (point.itemStyle) assert.notEqual(point.itemStyle.color, '#667085');
+        }
+        if (type === 'area') assert.deepEqual(JSON.parse(JSON.stringify(option.series[0].areaStyle)), { opacity: 0.42 });
+        if (type === 'combo') assert.deepEqual(Array.from(option.series, series => series.type), ['bar', 'bar', 'line']);
+        if (type === 'alluvial') {
+            assert.equal(option.series[0].links.reduce((sum, link) => sum + link.value, 0), 12);
+            assert.equal(option.series[0].lineStyle.opacity, 0.45, 'Only flow transparency is reverted, not the vivid palette.');
+        }
+        if (type === 'scatter') assert.deepEqual(JSON.parse(JSON.stringify(option.series[0].data[0].value)), [3, 1]);
+    }
+    const preceding = option;
+    context.renderCmfPulseInlineChart('chart', { ChartType: 'invented', Categories: ['A'], Series: [{ Name: 'Open', Data: [3] }] });
+    assert.equal(option, preceding, 'Unknown types must not silently become bars.');
+    for (const type of ['bubble', 'sunburst', 'ribbon', 'heatmap', 'pareto', 'treemap']) {
+        context.renderCmfPulseInlineChart('chart', { ChartType: type, Categories: ['A'], Series: [{ Name: 'Open', Data: [3] }] });
+        assert.equal(option, preceding, 'Removed types must not render: ' + type);
+    }
+});
+
+test('Pulse Sankey and alluvial group Pending only when separation is requested and preserve category counts', () => {
+    const definitions = ['getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseSeparatedFlowOption', 'buildCmfPulseCorporateChartOption']
+        .map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    let option, resize;
+    const dom = { id: 'chart', clientWidth: 444, style: {} };
+    const chart = { setOption(value) { option = value; }, resize() {}, dispatchAction() {} };
+    const context = vm.createContext({ window: {}, document: { getElementById: () => dom },
+        echarts: { getInstanceByDom: () => chart }, ResizeObserver: class { constructor(callback) { resize = callback; } observe() {} } });
+    vm.runInContext(definitions.join('\n'), context);
+    for (const type of ['sankey', 'alluvial']) {
+        const payload = { Title: 'Four-metric comparison', Subtitle: 'Separate populations; no combined total; not transition history',
+            ChartType: type, Categories: ['Open', 'B', '<script>', 'Empty'], Series: [
+                { Name: 'Open', Population: 'accepted-status', Data: [3, 1, 2, 0] },
+                { Name: 'Implemented', Population: 'accepted-status', Data: [4, 0, 1, 0] },
+                { Name: 'Pending', Population: 'pending-assessment', Data: [1, 2, 1, 0] },
+                { Name: 'Closed', Population: 'accepted-status', Data: [2, 0, 3, 0] }] };
+        const original = JSON.stringify(payload);
+        context.renderCmfPulseInlineChart('chart', payload);
+        assert.equal(option.series.length, 1);
+        assert.equal(option.title[0].subtext, '', 'Population flows must also omit the primary chart subtitle.');
+        assert.deepEqual(Array.from(option.title, title => title.text), ['Four-metric comparison', 'Open / Implemented / Pending / Closed']);
+        const comparison = option.series[0];
+        assert.deepEqual(Array.from(comparison.data.filter(node => node.depth === 0), node => node.displayName),
+            ['Open', 'Implemented', 'Pending', 'Closed']);
+        for (let index = 0; index < payload.Series.length; index++) {
+            const row = payload.Series[index];
+            for (let column = 0; column < payload.Categories.length; column++) {
+                const link = comparison.links.find(link => link.source === 'comparison-source-' + index && link.target === 'comparison-category-' + column);
+                assert.equal(link ? link.value : 0, row.Data[column]);
+            }
+        }
+        const platform = comparison.data.find(node => node.name === 'comparison-category-0');
+        assert.equal(platform.label.formatter, 'Open\n3 / 4 / 1 / 2');
+        assert.equal(option.tooltip.formatter({ dataType: 'node', data: platform }), 'Open<br>Open: 3<br>Implemented: 4<br>Pending: 1<br>Closed: 2');
+        assert.equal(comparison.labelLayout.hideOverlap, false);
+        assert.equal(comparison.nodeGap, 26);
+        dom.clientWidth = 306;
+        resize();
+        assert.ok(option.series[0].left + option.series[0].right < dom.clientWidth);
+        assert.equal(option.series[0].data.find(node => node.name === platform.name).label.formatter, platform.label.formatter);
+        assert.equal(JSON.stringify(payload), original);
+        payload.SeparatePopulations = true;
+        const separateOriginal = JSON.stringify(payload);
+        context.renderCmfPulseInlineChart('chart', payload);
+        assert.deepEqual(Array.from(option.series, flow => flow.name), ['Accepted Statuses', 'Pending Assessments']);
+        assert.deepEqual(Array.from(option.series, flow => flow.links.reduce((sum, link) => sum + link.value, 0)), [16, 4]);
+        assert.equal(option.series[0].top + option.series[0].height < option.series[1].top, true);
+        assert.deepEqual(Array.from(option.title, title => title.text), ['Four-metric comparison', 'Accepted Statuses', 'Pending Assessments']);
+        for (const flow of option.series) {
+            const population = flow.name === 'Accepted Statuses' ? 'accepted-status' : 'pending-assessment';
+            assert.ok(flow.data.every(node => node.name.startsWith(population + '-') && node.populationLabel === flow.name));
+            assert.ok(flow.links.every(link => link.source.startsWith(population + '-') && link.target.startsWith(population + '-')));
+            assert.equal(flow.labelLayout.hideOverlap, false);
+            assert.equal(flow.nodeGap, 26);
+            for (const node of flow.data) {
+                const total = flow.links.filter(link => link[node.depth === 0 ? 'source' : 'target'] === node.name).reduce((sum, link) => sum + link.value, 0);
+                assert.equal(node.value, total);
+                assert.equal(Number(node.label.formatter.split('\n').pop()), total);
+            }
+            const link = flow.links.find(link => link.targetLabel === '<script>');
+            assert.match(option.tooltip.formatter({ dataType: 'edge', data: link }), /&lt;script&gt;/);
+            assert.doesNotMatch(option.tooltip.formatter({ dataType: 'edge', data: link }), /<script>/);
+        }
+        assert.equal(option.series[0].data.find(node => node.name === 'accepted-status-category-0').value, 9);
+        assert.equal(option.series[1].data.find(node => node.name === 'pending-assessment-category-0').value, 1);
+        dom.clientWidth = 306;
+        resize();
+        assert.equal(option.title[0].textStyle.width, 258);
+        assert.ok(option.series.every(flow => flow.left + flow.right < dom.clientWidth));
+        assert.equal(JSON.stringify(payload), separateOriginal);
+        assert.ok(parseInt(dom.style.height, 10) > option.series[1].top + option.series[1].height);
+        payload.Series.filter(row => row.Population === 'accepted-status').forEach(row => row.Data.fill(0));
+        context.renderCmfPulseInlineChart('chart', payload);
+        assert.equal(option.series[0].links.length, 0);
+        assert.equal(option.title[1].subtext, '0 records');
+        assert.equal(option.series[1].links.reduce((sum, link) => sum + link.value, 0), 4);
+        payload.Series[0].Data[0] = 100000;
+        payload.Series[0].Data[1] = 1;
+        payload.Series.find(row => row.Population === 'pending-assessment').Data.fill(0);
+        context.renderCmfPulseInlineChart('chart', payload);
+        assert.equal(option.series[1].links.length, 0);
+        assert.equal(option.title[2].subtext, '0 records');
+        assert.equal(option.series[0].data.find(node => node.name === 'accepted-status-category-1').label.formatter, 'B\n1');
+        assert.equal(option.series[0].links.reduce((sum, link) => sum + link.value, 0), 100001);
+        const preceding = option;
+        payload.Series[0].Population = 'unknown';
+        context.renderCmfPulseInlineChart('chart', payload);
+        assert.equal(option, preceding, 'Unknown population metadata must not fall back to a combined flow.');
+    }
+});
+
+test('Pulse alluvial flows conserve counts and distinguish stages even when labels match', () => {
+    const definitions = ['getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    let option;
+    const context = vm.createContext({ window: {}, document: { getElementById: () => ({ clientWidth: 306, style: {} }) },
+        echarts: { getInstanceByDom: () => ({ setOption(value) { option = value; }, resize() {} }) } });
+    vm.runInContext(definitions.join('\n'), context);
+    const payload = { ChartType: 'alluvial', Categories: ['A', 'Empty', '<script>'],
+        Series: [{ Name: 'A', Data: [3, 0, 2] }, { Name: '<img>', Data: [1, 0, 4] }] };
+    const original = JSON.stringify(payload);
+    context.renderCmfPulseInlineChart('chart', payload);
+    const flow = option.series[0];
+    assert.equal(flow.nodeAlign, 'justify');
+    assert.equal(flow.layoutIterations, 0);
+    assert.equal(flow.label.show, true);
+    assert.equal(flow.label.overflow, 'truncate');
+    assert.equal(flow.label.lineHeight, 12);
+    assert.equal(flow.labelLayout.hideOverlap, false);
+    assert.equal(flow.labelLayout.moveOverlap, 'shiftY');
+    assert.ok(flow.nodeGap >= flow.label.lineHeight * 2);
+    assert.equal(new Set(flow.data.map(node => node.name)).size, 4);
+    assert.equal(flow.links.reduce((sum, link) => sum + link.value, 0), 10);
+    for (const node of flow.data) {
+        assert.ok(Number.isFinite(node.label.width));
+        const total = flow.links.filter(link => link[node.depth === 0 ? 'source' : 'target'] === node.name).reduce((sum, link) => sum + link.value, 0);
+        assert.equal(Number(node.label.formatter.split('\n').pop()), total);
+    }
+    assert.ok(flow.links.every(link => link.source.startsWith('source-') && link.target.startsWith('category-')));
+    const tooltip = option.tooltip.formatter({ dataType: 'edge', data: flow.links[3] });
+    assert.match(tooltip, /&lt;img&gt;/);
+    assert.match(tooltip, /&lt;script&gt;/);
+    assert.doesNotMatch(tooltip, /<img>|<script>/);
+    assert.equal(JSON.stringify(payload), original);
+});
+
+test('Pulse alluvial and Sankey resize rebuild title and layout widths for mobile', () => {
+    const definitions = ['getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    for (const type of ['alluvial', 'sankey']) {
+        let option, resize;
+        const dom = { id: 'chart', clientWidth: 444, style: {} };
+        const chart = { setOption(value) { option = value; }, resize() {}, dispatchAction() {} };
+        const context = vm.createContext({ window: {}, document: { getElementById: () => dom },
+            echarts: { getInstanceByDom: () => chart }, ResizeObserver: class { constructor(callback) { resize = callback; } observe() {} } });
+        vm.runInContext(definitions.join('\n'), context);
+        context.renderCmfPulseInlineChart('chart', { ChartType: type, Categories: ['A', 'B'], Series: [{ Name: 'NVL-H', Data: [2, 3] }, { Name: 'NVL-S', Data: [3, 2] }] });
+        assert.equal(option.title.textStyle.width, 396);
+        dom.clientWidth = 306;
+        resize();
+        assert.equal(option.title.textStyle.width, 258);
+        assert.equal(option.title.subtextStyle.width, 258);
+        if (type === 'alluvial') assert.equal(dom.style.overflow, 'hidden');
+        if (type === 'alluvial') assert.ok(option.series[0].left + option.series[0].right < 306);
+    }
+});
+
+test('Pulse dense flow charts preserve every tiny node count without hiding labels or capping vertical space', () => {
+    const definitions = ['getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    let option;
+    const dom = { clientWidth: 306, style: {} };
+    const context = vm.createContext({ window: {}, document: { getElementById: () => dom },
+        echarts: { getInstanceByDom: () => ({ setOption(value) { option = value; }, resize() {} }) } });
+    vm.runInContext(definitions.join('\n'), context);
+    for (const type of ['alluvial', 'sankey']) {
+        const categories = Array.from({ length: 45 }, (_, index) => 'Long component name ' + index);
+        const values = categories.map((_, index) => index === 0 ? 100000 : 1);
+        const payload = { ChartType: type, Categories: categories, Series: [{ Name: 'NVL-H', Data: values }] };
+        const original = JSON.stringify(payload);
+        context.renderCmfPulseInlineChart('chart', payload);
+        const flow = option.series[0];
+        assert.equal(flow.label.show, true);
+        assert.equal(flow.labelLayout.hideOverlap, false);
+        assert.equal(flow.labelLayout.moveOverlap, 'shiftY');
+        assert.ok(flow.nodeGap >= flow.label.lineHeight * 2);
+        assert.ok(parseInt(dom.style.height, 10) > 900, 'Dense flow charts must grow rather than suppress count labels.');
+        assert.equal(flow.links.length, 45);
+        assert.equal(flow.links.reduce((sum, link) => sum + link.value, 0), 100044);
+        for (const node of flow.data) {
+            const total = flow.links.filter(link => link.source === node.name || link.target === node.name).reduce((sum, link) => sum + link.value, 0);
+            const text = type === 'alluvial' ? node.label.formatter : flow.label.formatter({ name: node.name, value: total });
+            assert.equal(Number(text.split('\n').pop()), total);
+        }
+        assert.equal(JSON.stringify(payload), original);
+    }
+});
+
+test('Pulse percentage charts keep raw counts, gaps for empty populations and escaped tooltip labels', () => {
+    const definitions = ['getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    let option;
+    const context = vm.createContext({ window: {}, document: { getElementById: () => ({ clientWidth: 390, style: {} }) },
+        echarts: { getInstanceByDom: () => ({ setOption(value) { option = value; }, resize() {} }) } });
+    vm.runInContext(definitions.join('\n'), context);
+    context.renderCmfPulseInlineChart('chart', { ChartType: 'stacked-percent', Categories: ['A', 'B', 'Empty'],
+        Series: [{ Name: '<img onerror=bad>', Data: [3, 0, 0] }, { Name: 'Closed', Data: [1, 2, 0] }] });
+    assert.deepEqual(JSON.parse(JSON.stringify(option.series[0].data)), [{ value: 75, count: 3 }, { value: 0, count: 0 }, { value: null, count: 0 }]);
+    assert.deepEqual(JSON.parse(JSON.stringify(option.series[1].data)), [{ value: 25, count: 1 }, { value: 100, count: 2 }, { value: null, count: 0 }]);
+    assert.equal(option.yAxis.max, 100);
+    const tooltip = option.tooltip.formatter([{ seriesName: '<img onerror=bad>', value: 75, data: { count: 3 } }]);
+    assert.match(tooltip, /75\.0% \(3 records\)/);
+    assert.match(tooltip, /&lt;img/);
+    assert.doesNotMatch(tooltip, /<img/);
+});
+
+test('Pulse dense horizontal bars preserve every category and provide vertical zoom', () => {
+    const definitions = ['getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    let option;
+    const context = vm.createContext({ window: {}, document: { getElementById: () => ({ clientWidth: 390, style: {} }) },
+        echarts: { getInstanceByDom: () => ({ setOption(value) { option = value; }, resize() {} }) } });
+    vm.runInContext(definitions.join('\n'), context);
+    const categories = Array.from({ length: 20 }, (_, index) => 'Component ' + index);
+    context.renderCmfPulseInlineChart('chart', { ChartType: 'horizontal-bar', Categories: categories, Series: [{ Name: 'Open', Data: categories.map(() => 1) }] });
+    assert.equal(option.yAxis.data.length, 20);
+    assert.equal(option.dataZoom[1].yAxisIndex, 0);
+    assert.equal(option.dataZoom[1].endValue, 14);
 });
 
 test('Pulse visual generation belongs to the dedicated Trend Graph route, never General Query', () => {
@@ -858,14 +1742,17 @@ test('Pulse PPT content backend skips graph generation and limits AI work to sel
     const backend = fs.readFileSync(path.join(__dirname, '..', '..', 'App_Code', 'CmfGlobalAssistantService.cs'), 'utf8');
     const chartPolicy = backend.match(/bool showChart = ([^;]+);/)[1];
     const answerPolicy = backend.match(/bool needsAiAnswer = ([^;]+);/)[1].replace(/\.Contains\(/g, '.includes(');
+    assert.match(backend, /bool wantsPptx = !chartOnly &&/);
+    const chartContext = vm.createContext({ chartOnly: true, wantsPptx: false, selectedContent: null });
+    assert.equal(vm.runInContext(answerPolicy, chartContext), false);
     for (const wantsPptx of [false, true]) {
         for (const selectedContent of [null, ['kpis'], ['highlights'], ['component_summary', 'design_summary'], ['open_cmf_issues', 'implemented_cmf_issues', 'pending_cmf_review']]) {
-            const context = vm.createContext({ wantsPptx, selectedContent, wantsSpecificIssueDetails: false, cleanPrompt: '', platformMetrics: { Count: 2 }, wantsComponentFocus: false, WantsVisualChart: () => true });
+            const context = vm.createContext({ chartOnly: false, wantsPptx, selectedContent, wantsSpecificIssueDetails: false, cleanPrompt: '', platformMetrics: { Count: 2 }, wantsComponentFocus: false, WantsVisualChart: () => true });
             assert.equal(vm.runInContext(chartPolicy, context), !wantsPptx);
             assert.equal(vm.runInContext(answerPolicy, context), !wantsPptx || selectedContent === null || selectedContent.includes('highlights'));
         }
     }
-    assert.match(backend, /Answer = wantsPptx \? string\.Empty : aiAnswer/);
+    assert.match(backend, /Answer = wantsPptx \|\| chartOnly \? string\.Empty : aiAnswer/);
     assert.match(backend, /return wantsPptx \? string\.Empty : BuildDeterministicExecutiveSummary\(/);
     assert.match(backend, /string pulseLearnedFeedback = wantsPptx \? string\.Empty : CmfFeedbackMemoryService\.BuildPulseFewShotFeedbackContext\(/);
     assert.doesNotMatch(backend, /aiAnswer = [^;]*PowerPoint ready:/);
@@ -969,11 +1856,139 @@ test('Pulse Markdown preserves full replies, supports tables and sanitizes gener
     assert.match(fallback, /Closing explanation after both tables/);
 });
 
+test('Pulse table copy preserves all cells as styled HTML and spreadsheet-safe TSV quoting', () => {
+    const definition = source.match(/        function buildCmfPulseTableClipboard\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    const context = vm.createContext({});
+    vm.runInContext(definition[0], context);
+    const copiedCells = [{ tagName: 'TH', style: {} }, { tagName: 'TD', style: {} }];
+    const copy = { style: {}, outerHTML: '<table><tr><th>Header</th><td><strong>Value</strong></td></tr></table>', querySelectorAll: () => copiedCells };
+    const values = ['Header', '00123456789', 'A\tB', 'Line 1\nLine "2"', '', '<b>literal</b>'];
+    const table = { rows: [{ cells: values.map(textContent => ({ textContent })) }, ...Array.from({ length: 50 }, (_, index) => ({ cells: [{ innerText: 'Row ' + index }, { textContent: String(index) }] }))],
+        cloneNode(deep) { assert.equal(deep, true); return copy; } };
+    const result = context.buildCmfPulseTableClipboard(table);
+    assert.equal(result.text.split('\r\n').length, 51);
+    assert.ok(result.text.startsWith('Header\t00123456789\t"A\tB"\t"Line 1\nLine ""2"""\t\t<b>literal</b>\r\n'));
+    assert.ok(result.text.endsWith('Row 49\t49'));
+    assert.match(result.html, /<meta charset="utf-8">/);
+    assert.match(result.html, /<th>Header<\/th><td><strong>Value<\/strong><\/td>/);
+    assert.doesNotMatch(result.html, /cmf-pulse-table-copy|Copy table/);
+    assert.match(copy.style.cssText, /border-collapse:collapse/);
+    assert.match(copiedCells[1].style.cssText, /border:1px solid/);
+    assert.equal(copiedCells[0].style.backgroundColor, '#edf3f8');
+    assert.equal(copiedCells[0].style.fontWeight, '700');
+});
+
+test('Pulse table copy writes both clipboard formats and reports permission or fallback failures honestly', async () => {
+    const definition = source.match(/        async function copyCmfPulseTable\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    const payload = { html: '<table><tr><td>Exact</td></tr></table>', text: 'Exact' };
+    const written = [];
+    let fallback = 0;
+    const context = vm.createContext({ Blob, ClipboardItem: class { constructor(data) { this.data = data; } },
+        document: { querySelectorAll: () => [] },
+        navigator: { clipboard: { async write(items) { written.push(items); } } },
+        buildCmfPulseTableClipboard: () => payload, copyCmfPulseTableFallback: () => { fallback++; return true; } });
+    vm.runInContext(definition[0], context);
+    const button = {};
+    const status = {};
+    await context.copyCmfPulseTable({}, button, status);
+    assert.equal(await written[0][0].data['text/html'].text(), payload.html);
+    assert.equal(await written[0][0].data['text/plain'].text(), payload.text);
+    assert.equal(status.textContent, 'Table copied');
+    assert.equal(button.disabled, false);
+    assert.equal(fallback, 0);
+    context.navigator.clipboard.write = async () => { throw new Error('Permission denied'); };
+    await context.copyCmfPulseTable({}, button, status);
+    assert.equal(fallback, 1);
+    assert.equal(status.textContent, 'Table copied');
+    context.navigator.clipboard = undefined;
+    await context.copyCmfPulseTable({}, button, status);
+    assert.equal(fallback, 2);
+    context.copyCmfPulseTableFallback = () => false;
+    await context.copyCmfPulseTable({}, button, status);
+    assert.match(status.textContent, /Unable to copy table/);
+    assert.equal(button.disabled, false);
+});
+
+test('Pulse table copy clears the previous table status when another table is copied or fails', async () => {
+    const definition = source.match(/        async function copyCmfPulseTable\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    const statuses = [{ textContent: '' }, { textContent: '' }];
+    const buttons = [{}, {}];
+    const context = vm.createContext({
+        document: { querySelectorAll(selector) { assert.equal(selector, '.cmf-pulse-table-status'); return statuses; } },
+        navigator: {}, buildCmfPulseTableClipboard: () => ({ html: '<table></table>', text: 'Exact' }),
+        copyCmfPulseTableFallback: () => true
+    });
+    vm.runInContext(definition[0], context);
+    await context.copyCmfPulseTable({}, buttons[0], statuses[0]);
+    assert.deepEqual(statuses.map(status => status.textContent), ['Table copied', '']);
+    await context.copyCmfPulseTable({}, buttons[1], statuses[1]);
+    assert.deepEqual(statuses.map(status => status.textContent), ['', 'Table copied']);
+    await context.copyCmfPulseTable({}, buttons[0], statuses[0]);
+    assert.deepEqual(statuses.map(status => status.textContent), ['Table copied', '']);
+    context.copyCmfPulseTableFallback = () => false;
+    await context.copyCmfPulseTable({}, buttons[1], statuses[1]);
+    assert.equal(statuses[0].textContent, '');
+    assert.match(statuses[1].textContent, /Unable to copy table/);
+    assert.ok(buttons.every(button => button.disabled === false));
+});
+
+test('Pulse table copy fallback supplies both formats and restores focus, selection and temporary DOM after failure', () => {
+    const definition = source.match(/        function copyCmfPulseTableFallback\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    const data = {};
+    const active = { isConnected: true, selectionStart: 2, selectionEnd: 5, focus() { this.focused = true; }, setSelectionRange(start, end) { this.restored = [start, end]; } };
+    const staging = { style: {}, setAttribute() {}, addEventListener(name, handler) { this.handler = handler; }, focus() {}, select() {}, remove() { this.removed = true; } };
+    const range = {};
+    const selection = { rangeCount: 1, getRangeAt: () => ({ cloneRange: () => range }), removeAllRanges() {}, addRange(value) { this.restored = value; } };
+    const context = vm.createContext({ window: { getSelection: () => selection }, document: { activeElement: active, createElement: () => staging,
+        body: { appendChild() {} }, execCommand(command) { assert.equal(command, 'copy'); staging.handler({ preventDefault() {}, clipboardData: { setData(type, value) { data[type] = value; } } }); return true; } } });
+    vm.runInContext(definition[0], context);
+    assert.equal(context.copyCmfPulseTableFallback({ html: '<table></table>', text: 'A\tB' }), true);
+    assert.deepEqual(data, { 'text/html': '<table></table>', 'text/plain': 'A\tB' });
+    assert.equal(staging.removed, true);
+    assert.equal(active.focused, true);
+    assert.deepEqual(active.restored, [2, 5]);
+    assert.equal(selection.restored, range);
+    staging.removed = false;
+    context.document.execCommand = () => { throw new Error('Denied'); };
+    assert.throws(() => context.copyCmfPulseTableFallback({ html: '', text: '' }), /Denied/);
+    assert.equal(staging.removed, true);
+});
+
+test('Pulse table copy adds one accessible button per table outside its horizontal scroller', () => {
+    const view = createPulseFeatures();
+    const message = view.element('fixture-message');
+    const tables = [view.context.document.createElement('table'), view.context.document.createElement('table')];
+    tables.forEach(table => message.appendChild(table));
+    const copied = [];
+    view.context.copyCmfPulseTable = (...args) => copied.push(args);
+    view.context.addCmfPulseTableCopyButtons(message);
+    view.context.addCmfPulseTableCopyButtons(message);
+    assert.equal(message.children.length, 2);
+    message.children.forEach((block, index) => {
+        assert.equal(block.className, 'cmf-pulse-table-block');
+        const [toolbar, scroll] = block.children;
+        assert.equal(toolbar.className, 'cmf-pulse-table-toolbar');
+        assert.equal(scroll.className, 'cmf-pulse-table-scroll');
+        assert.equal(scroll.children[0], tables[index]);
+        const [status, button] = toolbar.children;
+        assert.equal(status.attributes.role, 'status');
+        assert.equal(button.type, 'button');
+        assert.equal(button.title, 'Copy table');
+        assert.equal(button.attributes['aria-label'], 'Copy table ' + (index + 1));
+        assert.match(button.innerHTML, /fas fa-copy/);
+        button.click();
+        assert.deepEqual(copied[index], [tables[index], button, status]);
+    });
+    assert.match(source, /msgDiv\.innerHTML = feature !== 'trend' && text \? renderCmfPulseMessageText\(text\) : '';\s*if \(feature !== 'trend'\) addCmfPulseTableCopyButtons\(msgDiv\);/);
+    assert.match(source, /\.cmf-pulse-table-scroll\s*\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto/);
+    assert.match(source, /\.cmf-pulse-markdown \.cmf-pulse-table-copy\s*\{[^}]*width:\s*28px;[^}]*height:\s*28px;[^}]*color:\s*#0f5ea8;/);
+});
+
 test('Pulse unsupported replies use a caution icon and muted yellow box without interpreting the reason as markup', () => {
     const definition = source.match(/        function appendCmfPulseMessage\([^)]*\) \{[\s\S]*?\r?\n        \}/);
     assert.ok(definition);
     const view = createPulseFeatures();
-    view.context.document.createElement = tag => ({ tagName: tag.toUpperCase(), attributes: {}, children: [],
+    view.context.document.createElement = tag => ({ tagName: tag.toUpperCase(), attributes: {}, children: [], querySelectorAll: () => [],
         setAttribute(name, value) { this.attributes[name] = value; }, appendChild(child) { this.children.push(child); } });
     view.context.renderCmfPulseMessageText = text => 'Normal: ' + text;
     vm.runInContext(definition[0], view.context);
@@ -988,12 +2003,17 @@ test('Pulse unsupported replies use a caution icon and muted yellow box without 
     assert.equal(warning.children[1].tagName, 'SPAN');
     assert.equal(warning.children[1].textContent, reason);
     assert.equal(warning.children[1].innerHTML, undefined);
+    assert.equal(warning.attributes.title, reason);
+    assert.equal(warning.attributes['aria-label'], reason);
+    assert.equal(warning.attributes.role, 'alert');
     const normal = view.context.appendCmfPulseMessage('assistant', 'A normal reply', null, '', '', '', '', 'general');
     assert.equal(normal.className, 'cmf-pulse-msg');
     assert.equal(normal.innerHTML, 'Normal: A normal reply');
     assert.equal(normal.children.length, 0);
     const fallback = view.context.appendCmfPulseMessage('assistant', '', null, '', '', '', '', 'trend', null, true);
-    assert.equal(fallback.children[1].textContent, 'Unsupported request. Enter platform names, select tables using the checkboxes, and generate a PowerPoint report.');
+    assert.equal(fallback.children.length, 2);
+    assert.equal(fallback.children[1].textContent, 'No supported graph is available for this request.');
+    assert.equal(fallback.attributes.title, 'No supported graph is available for this request.');
     assert.match(source, /\.cmf-pulse-drawer \.cmf-pulse-msg\.is-warning\s*\{[^}]*border:\s*1px solid #d8c780;[^}]*border-radius:\s*6px;[^}]*background:\s*#f4edcf;[^}]*color:\s*#5c512b;/);
 });
 
@@ -1223,7 +2243,7 @@ test('Pulse PPT selection changes and close immediately abort pending preparatio
     }
 });
 
-test('Pulse feedback is Trend-only; General Query has no feedback and PPT results use the action slot', () => {
+test('Pulse replies have no optional feedback bar; Trend retains chart downloads and PPT uses the action slot', () => {
     const definition = source.match(/        function appendCmfPulseMessage\([^)]*\) \{[\s\S]*?\r?\n        \}/);
     assert.ok(definition);
     for (const feature of ['ppt', 'general', 'trend']) {
@@ -1232,13 +2252,19 @@ test('Pulse feedback is Trend-only; General Query has no feedback and PPT result
             const rendered = [];
             const container = view.element('cmfPulseMessages' + (feature === 'general' ? '' : '_' + feature));
             container.appendChild = message => rendered.push(message);
-            if (feature !== 'ppt') view.context.document.createElement = tag => ({ tag, style: {}, innerHTML: '', children: [], appendChild(child) { this.children.push(child); } });
+            if (feature !== 'ppt') view.context.document.createElement = tag => ({ tag, style: {}, innerHTML: '', children: [], querySelectorAll: () => [], appendChild(child) { this.children.push(child); } });
             view.context.renderCmfPulseMessageText = text => text;
             view.context.escapeHtml = text => String(text);
             const preparedDownloads = [];
             view.context.prepareCmfPulsePptxDownload = (card, url) => preparedDownloads.push({ card, url });
+            if (feature === 'trend' && !pptxUrl) {
+                view.context.echarts = {};
+                view.context.setTimeout = () => {};
+            }
             vm.runInContext(definition[0], view.context);
-            const message = view.context.appendCmfPulseMessage('assistant', 'Result', null, pptxUrl, 'report.pptx', 'Original request', 'NVL-H', feature, 6);
+            const message = view.context.appendCmfPulseMessage('assistant', feature === 'trend' ? '' : 'Result',
+                feature === 'trend' && !pptxUrl ? { Categories: ['NVL-H'], Series: [{ Name: 'Open', Data: [3] }] } : null,
+                pptxUrl, 'report.pptx', 'Original request', 'NVL-H', feature, 6);
             if (feature === 'ppt') {
                 const result = view.element('cmfPulsePptDownload');
                 assert.equal(rendered.length, 0);
@@ -1261,9 +2287,15 @@ test('Pulse feedback is Trend-only; General Query has no feedback and PPT result
                 continue;
             }
             const feedback = message.children.filter(child => child.className === 'cmf-pulse-feedback-bar');
-            const hasFeedback = feature === 'trend' && !pptxUrl;
             assert.equal(rendered.length, 1);
-            assert.equal(feedback.length, hasFeedback ? 1 : 0);
+            assert.equal(feedback.length, 0);
+            if (feature === 'trend' && !pptxUrl) {
+                assert.equal(message.className.includes('is-graph'), true);
+                const chart = message.children.find(child => child.className === 'cmf-pulse-chart-card');
+                assert.ok(chart);
+                assert.match(chart.innerHTML, /Download graph as PNG/);
+                assert.match(chart.innerHTML, /cmf-pulse-chart-canvas/);
+            }
             assert.equal(message.children.filter(child => child.className === 'cmf-pulse-pptx-card').length, pptxUrl ? 1 : 0);
             assert.equal(message.className.includes('is-pptx'), !!pptxUrl);
             if (pptxUrl) {
@@ -1280,14 +2312,9 @@ test('Pulse feedback is Trend-only; General Query has no feedback and PPT result
                 assert.match(card.innerHTML, /&#128202; PowerPoint Deck Ready<br/);
                 assert.doesNotMatch(card.innerHTML, /Executive PowerPoint Deck Ready/);
             }
-            if (!hasFeedback) {
-                assert.equal(view.context.window._cmfPulseFeedbackPrompts, undefined);
-                assert.equal(view.context.window._cmfPulseFeedbackSeq, undefined);
-                assert.doesNotMatch(message.children.map(child => child.innerHTML).join(''), /submitCmfPulseFeedback|toggleCmfPulseFeedbackEditor|cmfPulseFb/);
-            } else {
-                assert.equal(view.context.window._cmfPulseFeedbackPrompts[1].prompt, 'Original request');
-                assert.match(feedback[0].innerHTML, /submitCmfPulseFeedback\(1, true\)/);
-            }
+            assert.equal(view.context.window._cmfPulseFeedbackPrompts, undefined);
+            assert.equal(view.context.window._cmfPulseFeedbackSeq, undefined);
+            assert.doesNotMatch(message.children.map(child => child.innerHTML).join(''), /submitCmfPulseFeedback|toggleCmfPulseFeedbackEditor|cmfPulseFb/);
         }
     }
 });
@@ -1488,7 +2515,7 @@ test('Pulse feature tabs keep failed requests in their original view and restore
     assert.equal(view.context.getCmfPulseFeatureState('trend').history.length, 0);
     view.context.setCmfPulseFeature('trend');
     assert.equal(view.element('cmfPulseSubmitBtn').disabled, false);
-    assert.equal(view.element('cmfPulseSubmitBtn').textContent, 'Generate Graph');
+    assert.equal(view.element('cmfPulseSubmitBtn').textContent, 'Generate');
 });
 
 function createPulseTemplateUpload() {

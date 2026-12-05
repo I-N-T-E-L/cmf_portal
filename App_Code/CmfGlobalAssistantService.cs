@@ -17,15 +17,25 @@ public sealed class CmfPulseChartSeries
 {
     public string Name { get; set; }
     public string Color { get; set; }
+    public string Population { get; set; }
     public List<int> Data { get; set; }
 }
 
 public sealed class CmfPulseChartPayload
 {
     public string Title { get; set; }
+    public string Subtitle { get; set; }
     public string ChartType { get; set; }
+    public bool SeparatePopulations { get; set; }
     public List<string> Categories { get; set; }
     public List<CmfPulseChartSeries> Series { get; set; }
+}
+
+public sealed class CmfPulseChartOption
+{
+    public string Type { get; set; }
+    public string Label { get; set; }
+    public CmfPulseChartPayload Chart { get; set; }
 }
 
 public sealed class CmfGlobalAssistantTurn
@@ -56,6 +66,7 @@ public sealed class CmfGlobalAssistantResponse
     public string ScopeLabel { get; set; }
     public bool HasChart { get; set; }
     public CmfPulseChartPayload Chart { get; set; }
+    public List<CmfPulseChartOption> ChartOptions { get; set; }
     public bool HasPptx { get; set; }
     public string PptxUrl { get; set; }
     public string PptxFileName { get; set; }
@@ -342,7 +353,8 @@ public static class CmfGlobalAssistantService
         string templateId = null,
         List<string> contentSections = null,
         Func<List<string>, List<string>, CmfPptxContent, List<CmfExecutiveDataSection>> portalTableProvider = null,
-        List<string> selectedPlatforms = null)
+        List<string> selectedPlatforms = null,
+        bool chartOnly = false)
     {
         string cleanPrompt = (prompt ?? string.Empty).Trim();
         List<string> selectedContent;
@@ -465,7 +477,7 @@ public static class CmfGlobalAssistantService
         bool hasExplicitTemplate = !string.IsNullOrWhiteSpace(templateId)
             && !string.Equals(templateId, "none", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(templateId, "auto", StringComparison.OrdinalIgnoreCase);
-        bool wantsPptx = selectedContent != null || IsPptxRequested(cleanPrompt) || hasExplicitTemplate;
+        bool wantsPptx = !chartOnly && (selectedContent != null || IsPptxRequested(cleanPrompt) || hasExplicitTemplate);
         bool wantsSpecificIssueDetails = !wantsPptx && (IsSpecificIssueOrPendingItemQuery(cleanPrompt) || IsFocusedTabDimensionQuery(cleanPrompt));
         bool wantsComponentFocus = WantsComponentComparison(cleanPrompt, componentMetrics, platformMetrics.Count);
         bool showChart = !wantsPptx && !wantsSpecificIssueDetails && WantsVisualChart(cleanPrompt, platformMetrics.Count, wantsComponentFocus);
@@ -474,7 +486,7 @@ public static class CmfGlobalAssistantService
             ? BuildChartPayload(cleanPrompt, scopeLabel, platformMetrics, componentMetrics, multiTab, wantsComponentFocus)
             : null;
 
-        bool needsAiAnswer = !wantsPptx || selectedContent == null || selectedContent.Contains("highlights");
+        bool needsAiAnswer = !chartOnly && (!wantsPptx || selectedContent == null || selectedContent.Contains("highlights"));
         string aiAnswer = !needsAiAnswer ? string.Empty : GenerateExecutiveAnswerWithModel(
             cleanPrompt,
             scopeLabel,
@@ -538,7 +550,7 @@ public static class CmfGlobalAssistantService
         return new CmfGlobalAssistantResponse
         {
             Success = true,
-            Answer = wantsPptx ? string.Empty : aiAnswer,
+            Answer = wantsPptx || chartOnly ? string.Empty : aiAnswer,
             ScopeLabel = scopeLabel,
             HasChart = chartPayload != null && chartPayload.Categories != null && chartPayload.Categories.Count > 0,
             Chart = chartPayload,
