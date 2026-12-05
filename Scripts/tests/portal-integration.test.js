@@ -69,7 +69,15 @@ function createPulseFeatures() {
             querySelector(selector) { return this.children.find(child => (child.className || '').split(' ').includes(selector.slice(1))) || this.children.map(child => child.querySelector(selector)).find(Boolean) || null; },
             querySelectorAll() { return this.children.flatMap(child => [...(child.tagName === 'INPUT' ? [child] : []), ...child.querySelectorAll()]); },
             replaceChildren() { this.children.forEach(child => { delete child.parentNode; }); this.children = []; },
-            appendChild(child) { child.parentNode = this; this.children.push(child); return child; },
+            get firstChild() { return this.children[0] || null; },
+            appendChild(child) { if (child.parentNode) child.parentNode.removeChild(child); child.parentNode = this; this.children.push(child); return child; },
+            insertBefore(child, reference) {
+                if (child.parentNode) child.parentNode.removeChild(child);
+                child.parentNode = this;
+                const index = this.children.indexOf(reference);
+                this.children.splice(index < 0 ? this.children.length : index, 0, child);
+                return child;
+            },
             removeChild(child) { this.children = this.children.filter(item => item !== child); delete child.parentNode; return child; },
             click() { if (!this.disabled) { this.checked = !this.checked; if (this.onchange) this.onchange(); } },
             setAttribute(name, value) { this.attributes[name] = value; }, focus() { this.focused = true; } };
@@ -146,7 +154,7 @@ test('Pulse feature tabs support arrow keys, Home and End with roving keyboard f
     assert.equal(view.context.window._cmfPulseFeature, 'trend');
 });
 
-test('Pulse header uses corner controls with a red Close button and synchronized diagonal expand/collapse icons', () => {
+test('Pulse header uses flush Windows-style caption controls with synchronized expand and restore icons', () => {
     const view = createPulseFeatures();
     const definition = source.match(/        function toggleCmfPulseWideMode\([^)]*\) \{[\s\S]*?\r?\n        \}/);
     assert.ok(definition);
@@ -157,22 +165,65 @@ test('Pulse header uses corner controls with a red Close button and synchronized
         return wide;
     } };
     const button = view.element('cmfPulseWideBtn');
-    const icon = { className: 'fas fa-expand-alt' };
+    const icon = { className: 'fas fa-arrows-alt-h cmf-pulse-diagonal-arrow' };
     button.querySelector = selector => { assert.equal(selector, 'i'); return icon; };
     vm.runInContext(definition[0], view.context);
     for (const isWide of [true, false]) {
         view.context.toggleCmfPulseWideMode();
         assert.equal(wide, isWide);
-        assert.equal(icon.className, isWide ? 'fas fa-compress-alt' : 'fas fa-expand-alt');
+        assert.equal(icon.className, isWide ? 'far fa-clone' : 'fas fa-arrows-alt-h cmf-pulse-diagonal-arrow');
         assert.equal(button.title, isWide ? 'Restore compact view' : 'Maximize to wide view');
         assert.equal(button.attributes['aria-label'], button.title);
         assert.equal(button.attributes['aria-pressed'], String(isWide));
         assert.equal(button.textContent, undefined);
     }
-    assert.match(source, /\.cmf-pulse-head-actions\s*\{[^}]*position:\s*absolute;[^}]*top:\s*8px;[^}]*right:\s*8px;/);
-    assert.match(source, /\.cmf-pulse-head-actions \.cmf-pulse-close-btn\s*\{[^}]*background:\s*#c62828;[^}]*color:\s*#fff;/);
-    assert.match(source, /id="cmfPulseWideBtn"[^>]*aria-pressed="false"><i class="fas fa-expand-alt" aria-hidden="true"><\/i><\/button>/);
+    assert.match(source, /\.cmf-pulse-head-actions\s*\{[^}]*position:\s*absolute;[^}]*top:\s*0;[^}]*right:\s*0;[^}]*gap:\s*0;/);
+    assert.match(source, /\.cmf-pulse-head-actions \.cmf-pulse-icon-btn\s*\{[^}]*flex:\s*0 0 46px;[^}]*width:\s*46px;[^}]*height:\s*32px;[^}]*border:\s*0;[^}]*border-radius:\s*0;[^}]*background:\s*rgba\(255, 255, 255, 0\.10\);/);
+    assert.match(source, /\.cmf-pulse-head-actions \.cmf-pulse-close-btn:hover\s*\{[^}]*background:\s*#c42b1c;/);
+    assert.match(source, /\.cmf-pulse-head-actions \.cmf-pulse-close-btn:active\s*\{[^}]*background:\s*#a92316;/);
+    assert.match(source, /\.cmf-pulse-head-actions \.cmf-pulse-icon-btn:focus-visible\s*\{[^}]*outline:\s*2px solid #fff;[^}]*outline-offset:\s*-3px;/);
+    assert.match(source, /\.cmf-pulse-drawer-head\s*\{[^}]*padding:\s*12px 108px 12px 16px;/);
+    assert.match(source, /id="cmfPulseWideBtn"[^>]*aria-pressed="false"><i class="fas fa-arrows-alt-h cmf-pulse-diagonal-arrow" aria-hidden="true"><\/i><\/button>/);
+    assert.match(source, /\.cmf-pulse-head-actions \.cmf-pulse-icon-btn > i\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;[^}]*width:\s*16px;[^}]*height:\s*16px;[^}]*line-height:\s*1;[^}]*transform-origin:\s*center;/);
+    assert.match(source, /\.cmf-pulse-head-actions \.cmf-pulse-diagonal-arrow\s*\{[^}]*transform:\s*rotate\(-45deg\) scaleY\(0\.65\);/);
     assert.match(source, /class="cmf-pulse-icon-btn cmf-pulse-close-btn"[^>]*aria-label="Close Ask CMF Pulse"><i class="fas fa-times" aria-hidden="true"><\/i><\/button>/);
+});
+
+test('Pulse header uses a four-second white trace while the launcher retains its RGB heartbeat and reduced motion', () => {
+    const header = source.slice(source.indexOf('<h2 class="cmf-pulse-drawer-title">'), source.indexOf('</h2>', source.indexOf('<h2 class="cmf-pulse-drawer-title">')));
+    const launcher = source.slice(source.indexOf('<button type="button" id="cmfPulseFloatingLauncher"'), source.indexOf('</button>', source.indexOf('<button type="button" id="cmfPulseFloatingLauncher"')));
+    assert.match(header, /<span class="cmf-pulse-icon-option cmf-pulse-heartbeat" aria-hidden="true"><svg[^>]*aria-hidden="true" focusable="false">/);
+    const headerPaths = [...header.matchAll(/<path class="([^"]+)"(?: pathLength="([^"]+)")? d="([^"]+)"/g)];
+    assert.deepEqual(headerPaths.map(match => match[1]), ['cmf-pulse-icon-track', 'cmf-pulse-icon-trace']);
+    assert.equal(headerPaths[1][2], '100');
+    assert.equal(headerPaths[0][3], headerPaths[1][3]);
+    assert.doesNotMatch(header, /linearGradient|pattern|cmf-pulse-gradient-band|cmfPulseHeaderRgb/);
+    for (const [markup, prefix] of [[launcher, 'cmfPulseLauncherRgb']]) {
+        assert.equal((markup.match(/class="cmf-pulse-icon-option cmf-pulse-heartbeat"/g) || []).length, 1);
+        assert.match(markup, /<span class="cmf-pulse-icon-option cmf-pulse-heartbeat" aria-hidden="true"><svg[^>]*aria-hidden="true" focusable="false">[\s\S]*?<\/svg><\/span>\s*<span>Ask CMF Pulse<\/span>/);
+        assert.ok(markup.includes('<path class="cmf-pulse-icon-trace" stroke="url(#' + prefix + 'Track)"'));
+        assert.ok(markup.includes('<linearGradient id="' + prefix + '" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="20" y2="0" spreadMethod="repeat">'));
+        assert.ok(markup.includes('<pattern id="' + prefix + 'Track" patternUnits="userSpaceOnUse" width="20" height="20">'));
+        assert.match(markup, /<rect class="cmf-pulse-gradient-band" x="-20" y="0" width="40" height="20"/);
+        assert.ok(markup.includes('fill="url(#' + prefix + ')"'));
+        assert.equal((markup.match(/<path /g) || []).length, 1);
+        const colors = [...markup.matchAll(/<stop offset="([^"]+)" stop-color="([^"]+)"/g)];
+        assert.deepEqual(colors.map(stop => stop[2]), ['#ff5b73', '#45f0a3', '#5a9dff', '#ff5b73']);
+        assert.equal(colors[0][1], '0');
+        assert.equal(colors.at(-1)[1], '100%');
+    }
+    assert.doesNotMatch(source, /cmf-pulse-orb|cmfPulseOrbRing|cmf-pulse-icon-options|cmf-pulse-waveform|cmf-pulse-sparkles|cmf-pulse-ai-chip|cmf-pulse-nodes|cmf-pulse-radar|cmf-pulse-infinity|cmf-pulse-processing-grid/);
+    assert.match(source, /\.cmf-pulse-icon-option\s*\{[^}]*width:\s*20px;[^}]*height:\s*20px;[^}]*flex:\s*0 0 20px;/);
+    assert.match(source, /\.cmf-pulse-drawer-title\s*\{[^}]*flex-wrap:\s*wrap;/);
+    const duration = Number(source.match(/animation: cmfPulseHeartbeatRgb ([\d.]+)s infinite linear/)[1]);
+    assert.equal(duration, 4);
+    assert.match(source, /@keyframes cmfPulseHeartbeatRgb\s*\{\s*from \{ transform: translateX\(0\); \}\s*to \{ transform: translateX\(20px\); \}/);
+    const iconCss = source.slice(source.indexOf('    .cmf-pulse-icon-option {'), source.indexOf('    .cmf-pulse-header-btn {'));
+    assert.match(iconCss, /\.cmf-pulse-drawer-title \.cmf-pulse-icon-track\s*\{\s*stroke:\s*rgba\(255, 255, 255, 0\.25\);/);
+    assert.match(iconCss, /\.cmf-pulse-drawer-title \.cmf-pulse-icon-trace\s*\{\s*stroke:\s*#fff;[^}]*stroke-dasharray:\s*25 100;[^}]*stroke-dashoffset:\s*125;[^}]*animation:\s*cmfPulseHeaderTrace 4s infinite linear;/);
+    assert.match(iconCss, /@keyframes cmfPulseHeaderTrace\s*\{\s*from \{ stroke-dashoffset: 125; \}\s*to \{ stroke-dashoffset: 0; \}/);
+    assert.match(source, /@media \(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.cmf-pulse-icon-option,\s*\.cmf-pulse-icon-option \*,\s*\.cmf-pulse-fab\s*\{\s*animation:\s*none !important;/);
+    assert.match(iconCss, /@media \(prefers-reduced-motion:\s*reduce\)[\s\S]*\.cmf-pulse-drawer-title \.cmf-pulse-icon-trace\s*\{\s*stroke-dasharray:\s*none;/);
 });
 
 test('Pulse feature tabs keep busy state local to the submitting feature', () => {
@@ -212,7 +263,10 @@ function createPulseConversation() {
     view.context.appendCmfPulseMessage = (...args) => {
         const message = { role: args[0], text: args[1], chart: args[2], pptxUrl: args[3], feedbackPrompt: args[5], feedbackScope: args[6], feature: args[7], slideCount: args[8], isWarning: args[9] };
         messages.push(message);
-        return { parentNode: { removeChild() { message.removed = true; } } };
+        message.node = view.context.document.createElement('div');
+        message.node.className = 'cmf-pulse-msg';
+        message.node.parentNode = { removeChild() { message.removed = true; } };
+        return message.node;
     };
     view.context.fetch = (url, options) => {
         requests.push({ url, payload: JSON.parse(options.body) });
@@ -225,6 +279,206 @@ function createPulseConversation() {
         pending[index].resolve({ ok: true, json: async () => ({ d: result }) });
     } };
 }
+
+test('General Query sends its complete history without imposing the Trend history window', async () => {
+    for (const feature of ['general', 'trend']) {
+        const view = createPulseConversation();
+        view.context.setCmfPulseFeature(feature);
+        const state = view.context.getCmfPulseFeatureState(feature);
+        for (let index = 0; index < 20; index++) state.history.push({ Role: 'user', Text: 'Turn ' + index });
+        const reply = view.context.sendCmfPulsePrompt('Continue the conversation');
+        assert.equal(view.requests[0].payload.history.length, feature === 'general' ? 20 : 6);
+        assert.equal(view.requests[0].payload.history[0].Text, feature === 'general' ? 'Turn 0' : 'Turn 14');
+        view.complete(0, { Success: true, Answer: 'Reviewed answer' });
+        await reply;
+    }
+});
+
+test('Pulse General and Trend loading bubbles place animated chat icons after the text only while pending and leave PPT unchanged', async () => {
+    for (const feature of ['general', 'trend', 'ppt']) {
+        const view = createPulseConversation();
+        const appendMessage = view.context.appendCmfPulseMessage;
+        view.context.appendCmfPulseMessage = (...args) => {
+            const node = appendMessage(...args);
+            const text = view.context.document.createElement('span');
+            text.textContent = args[1];
+            node.appendChild(text);
+            return node;
+        };
+        view.context.setCmfPulseFeature(feature);
+        const reply = view.context.sendCmfPulsePrompt('Compare current platform metrics');
+        const loading = view.messages[1];
+        assert.equal(loading.feature, feature);
+        assert.equal(loading.node.firstChild.textContent, loading.text);
+        if (feature === 'ppt') {
+            assert.equal(loading.node.children.length, 1);
+            assert.doesNotMatch(loading.node.className, /cmf-pulse-loading/);
+        } else {
+            assert.match(loading.node.className, /cmf-pulse-loading/);
+            assert.equal(loading.node.attributes.role, 'status');
+            assert.equal(loading.node.children.length, 2);
+            const icon = loading.node.children[1];
+            assert.equal(icon.className, 'cmf-pulse-icon-option cmf-pulse-chat-icon');
+            assert.equal(icon.attributes['aria-hidden'], 'true');
+            assert.match(icon.innerHTML, /<i class="far fa-comment" aria-hidden="true"><\/i>/);
+            assert.match(icon.innerHTML, /cmf-pulse-chat-dots/);
+        }
+        view.complete(0, { Success: true, Answer: 'Current metrics' });
+        await reply;
+        assert.equal(loading.removed, true);
+        assert.ok(view.messages.filter(message => !message.removed).every(message => message.node.children.length === 1));
+    }
+    assert.match(source, /animation: cmfPulseIconDot [^;]*infinite/);
+    assert.match(source, /\.cmf-pulse-msg\.cmf-pulse-loading\s*\{[^}]*display:\s*flex;[^}]*width:\s*fit-content;[^}]*align-items:\s*center;[^}]*gap:\s*4px;/);
+    assert.match(source, /\.cmf-pulse-loading > :first-child\s*\{\s*min-width:\s*0;/);
+});
+
+test('Pulse loading chat icons are removed on General and Trend request errors', async () => {
+    for (const feature of ['general', 'trend']) {
+        const view = createPulseConversation();
+        view.context.setCmfPulseFeature(feature);
+        const reply = view.context.sendCmfPulsePrompt('Compare current platform metrics');
+        const loading = view.messages[1];
+        assert.equal(loading.node.children.length, 1);
+        view.pending[0].reject(new Error('Unavailable'));
+        await reply;
+        assert.equal(loading.removed, true);
+        assert.equal(view.context.getCmfPulseFeatureState(feature).busy, false);
+        assert.match(view.messages.at(-1).text, /Error communicating/);
+    }
+});
+
+test('Pulse clear history is isolated to the active chat and disposes its resources without changing drafts or PPT selections', () => {
+    for (const feature of ['general', 'trend']) {
+        const view = createPulseFeatures();
+        view.context.setCmfPulseFeature(feature);
+        const other = feature === 'general' ? 'trend' : 'general';
+        const state = view.context.getCmfPulseFeatureState(feature);
+        const otherState = view.context.getCmfPulseFeatureState(other);
+        state.history.push({ Role: 'user', Text: 'Previous question' });
+        state.draft = 'Keep draft';
+        otherState.history.push({ Role: 'assistant', Text: 'Keep other chat' });
+        const otherHistory = otherState.history;
+        const pptState = view.context.getCmfPulseFeatureState('ppt');
+        pptState.selectedPlatforms = ['NVL-H'];
+        const selections = JSON.stringify(view.content);
+        view.element('cmfPulseInput').value = 'Keep draft';
+        const container = view.element('cmfPulseMessages' + (feature === 'general' ? '' : '_trend'));
+        const otherContainer = view.element('cmfPulseMessages' + (other === 'general' ? '' : '_trend'));
+        container.appendChild(view.context.document.createElement('div'));
+        const otherMessage = otherContainer.appendChild(view.context.document.createElement('div'));
+        let chartsDisposed = 0;
+        let downloadsDisposed = 0;
+        const canvas = {};
+        const card = { _cmfPulseDisposeDownload() { downloadsDisposed++; } };
+        view.context.echarts = { getInstanceByDom(node) {
+            assert.equal(node, canvas);
+            return { dispose() { chartsDisposed++; } };
+        } };
+        container.querySelectorAll = selector => ({
+            '.cmf-pulse-chart-canvas': [canvas],
+            '.cmf-pulse-pptx-card': [card],
+            '[id^="cmfPulseFbStatus_"]': [{ id: 'cmfPulseFbStatus_1' }]
+        }[selector] || []);
+        view.context.window._cmfPulseFeedbackPrompts = { 1: { prompt: 'Clear this' }, 2: { prompt: 'Keep other feedback' } };
+        view.context.clearCmfPulseHistory();
+        assert.equal(state.history.length, 0);
+        assert.deepEqual(container.children, [view.element('cmfPulseMessageActions')]);
+        assert.equal(container.scrollTop, 0);
+        assert.equal(chartsDisposed, 1);
+        assert.equal(downloadsDisposed, 1);
+        assert.equal(view.context.window._cmfPulseFeedbackPrompts[1], undefined);
+        assert.equal(view.context.window._cmfPulseFeedbackPrompts[2].prompt, 'Keep other feedback');
+        assert.equal(otherState.history, otherHistory);
+        assert.equal(otherContainer.children[0], otherMessage);
+        assert.equal(view.element('cmfPulseInput').value, 'Keep draft');
+        assert.equal(state.draft, 'Keep draft');
+        assert.equal(view.element('cmfPulseInput').focused, true);
+        assert.deepEqual(pptState.selectedPlatforms, ['NVL-H']);
+        assert.equal(JSON.stringify(view.content), selections);
+    }
+});
+
+test('Pulse clear history button hides for empty chats, is chat-only, accessible and disabled while its active request is busy', () => {
+    const view = createPulseFeatures();
+    for (const feature of ['general', 'trend', 'ppt']) {
+        view.context.setCmfPulseFeature(feature);
+        const state = view.context.getCmfPulseFeatureState(feature);
+        const button = view.element('cmfPulseClearBtn');
+        assert.equal(button.hidden, feature === 'ppt');
+        assert.equal(button.disabled, false);
+        assert.equal(button.attributes['aria-label'], feature === 'trend' ? 'Clear Trend Graph history' : 'Clear General Query history');
+        state.busy = true;
+        view.context.syncCmfPulseSubmitButton();
+        assert.equal(button.disabled, true);
+        const history = state.history;
+        view.context.clearCmfPulseHistory();
+        assert.equal(state.history, history);
+        state.busy = false;
+    }
+    view.context.getCmfPulseFeatureState('ppt').history.push({ Role: 'user', Text: 'Do not clear PPT' });
+    view.context.clearCmfPulseHistory();
+    assert.equal(view.context.getCmfPulseFeatureState('ppt').history.length, 1);
+    assert.match(source, /id="cmfPulseClearBtn"[^>]*type=|type="button"[^>]*id="cmfPulseClearBtn"/);
+    assert.match(source, /id="cmfPulseClearBtn"[^>]*onclick="clearCmfPulseHistory\(\)"[^>]*aria-label="Clear General Query history"><i class="fas fa-trash" aria-hidden="true">/);
+    assert.match(source, /\.cmf-pulse-clear-btn\[hidden\]\s*\{\s*display:\s*none;/);
+    assert.match(source, /\.cmf-pulse-messages:not\(:has\(> \.cmf-pulse-msg\)\) \.cmf-pulse-message-actions\s*\{\s*display:\s*none;/);
+});
+
+test('Pulse clear control stays inside the active message area across tab switches and repeated clears', () => {
+    const view = createPulseFeatures();
+    const actions = view.element('cmfPulseMessageActions');
+    const button = actions.appendChild(view.element('cmfPulseClearBtn'));
+    for (const feature of ['general', 'trend', 'general', 'trend']) {
+        view.context.setCmfPulseFeature(feature);
+        const container = view.element('cmfPulseMessages' + (feature === 'general' ? '' : '_trend'));
+        assert.equal(container.firstChild, actions);
+        assert.equal(button.parentNode, actions);
+        container.appendChild(view.context.document.createElement('div'));
+        view.context.clearCmfPulseHistory();
+        view.context.clearCmfPulseHistory();
+        assert.deepEqual(container.children, [actions]);
+        assert.equal(button.parentNode, actions);
+    }
+    const general = source.slice(source.indexOf('<section id="cmfPulsePanel_general"'), source.indexOf('<section id="cmfPulsePanel_ppt"'));
+    assert.match(general, /id="cmfPulseMessages"[^>]*>\s*<div id="cmfPulseMessageActions"[^>]*>\s*<button[^>]*id="cmfPulseClearBtn"/);
+    const composer = source.slice(source.indexOf('<div class="cmf-pulse-input-bar">'), source.indexOf('</aside>', source.indexOf('<div class="cmf-pulse-input-bar">')));
+    assert.doesNotMatch(composer, /cmfPulseClearBtn|cmfPulseMessageActions/);
+    assert.match(source, /\.cmf-pulse-message-actions\s*\{[^}]*position:\s*sticky;[^}]*justify-content:\s*flex-end;/);
+    const overlay = source.match(/^    \.cmf-pulse-message-actions\s*\{([^}]*)\}/m)[1];
+    assert.match(overlay, /height:\s*0;/);
+    assert.match(overlay, /margin:\s*0 0 -12px;/);
+    assert.match(overlay, /padding:\s*0;/);
+    assert.match(overlay, /background:\s*transparent;/);
+    assert.match(overlay, /pointer-events:\s*none;/);
+    assert.match(source, /\.cmf-pulse-clear-btn\s*\{[^}]*border:\s*1px solid #b8c8d8;[^}]*background:\s*transparent;[^}]*pointer-events:\s*auto;/);
+    assert.match(source, /\.cmf-pulse-clear-btn:hover:not\(:disabled\)\s*\{[^}]*background:\s*#fff1f0;[^}]*border-color:\s*#f0b4ae;/);
+});
+
+test('Pulse clear history resets follow-up context for the next request and cannot clear an in-flight reply', async () => {
+    for (const feature of ['general', 'trend']) {
+        const view = createPulseConversation();
+        view.context.setCmfPulseFeature(feature);
+        const state = view.context.getCmfPulseFeatureState(feature);
+        state.history.push({ Role: 'user', Text: 'Old HSD context' });
+        view.context.clearCmfPulseHistory();
+        const reply = view.context.sendCmfPulsePrompt('Start a fresh conversation');
+        assert.deepEqual(view.requests[0].payload.history, []);
+        assert.equal(view.element('cmfPulseClearBtn').disabled, true);
+        const history = state.history;
+        view.context.clearCmfPulseHistory();
+        assert.equal(state.history, history);
+        view.complete(0, { Success: true, Answer: 'Fresh answer' });
+        await reply;
+        assert.equal(state.history.length, 2);
+        assert.equal(view.element('cmfPulseClearBtn').disabled, false);
+        view.context.clearCmfPulseHistory();
+        assert.equal(state.history.length, 0);
+        view.context.clearCmfPulseHistory();
+        assert.equal(state.history.length, 0);
+        assert.equal(view.requests.length, 1);
+    }
+});
 
 test('Pulse General Query removes hardcoded suggestions and keeps its conversation', () => {
     const start = source.indexOf('<section id="cmfPulsePanel_general"');
@@ -969,7 +1223,7 @@ test('Pulse PPT selection changes and close immediately abort pending preparatio
     }
 });
 
-test('Pulse PPT results use the action slot without messages or feedback while other responses retain chat feedback', () => {
+test('Pulse feedback is Trend-only; General Query has no feedback and PPT results use the action slot', () => {
     const definition = source.match(/        function appendCmfPulseMessage\([^)]*\) \{[\s\S]*?\r?\n        \}/);
     assert.ok(definition);
     for (const feature of ['ppt', 'general', 'trend']) {
@@ -1007,9 +1261,9 @@ test('Pulse PPT results use the action slot without messages or feedback while o
                 continue;
             }
             const feedback = message.children.filter(child => child.className === 'cmf-pulse-feedback-bar');
-            const isPpt = feature === 'ppt' || !!pptxUrl;
+            const hasFeedback = feature === 'trend' && !pptxUrl;
             assert.equal(rendered.length, 1);
-            assert.equal(feedback.length, isPpt ? 0 : 1);
+            assert.equal(feedback.length, hasFeedback ? 1 : 0);
             assert.equal(message.children.filter(child => child.className === 'cmf-pulse-pptx-card').length, pptxUrl ? 1 : 0);
             assert.equal(message.className.includes('is-pptx'), !!pptxUrl);
             if (pptxUrl) {
@@ -1026,7 +1280,7 @@ test('Pulse PPT results use the action slot without messages or feedback while o
                 assert.match(card.innerHTML, /&#128202; PowerPoint Deck Ready<br/);
                 assert.doesNotMatch(card.innerHTML, /Executive PowerPoint Deck Ready/);
             }
-            if (isPpt) {
+            if (!hasFeedback) {
                 assert.equal(view.context.window._cmfPulseFeedbackPrompts, undefined);
                 assert.equal(view.context.window._cmfPulseFeedbackSeq, undefined);
                 assert.doesNotMatch(message.children.map(child => child.innerHTML).join(''), /submitCmfPulseFeedback|toggleCmfPulseFeedbackEditor|cmfPulseFb/);
@@ -2367,11 +2621,23 @@ test('AI CMF Assistant drawer places Current Status and Impact Summary between P
     assert.match(source, /\.cmf-score-band-tooltip strong\s*\{[\s\S]*?color:\s*#7dd3fc;/);
 });
 
-test('Ask CMF Pulse global assistant includes pulse orb logo, single bottom-right floating launcher with Analyze. Generate. Assist. tooltip, content choices, and feedback controls', () => {
+test('Ask CMF Pulse global assistant includes heartbeat logo, single bottom-right floating launcher with Analyze. Generate. Assist. tooltip, content choices, and feedback controls', () => {
     assert.doesNotMatch(source, /id="cmfPulseHeaderLauncher"/);
     assert.match(source, /id="cmfPulseFloatingLauncher"[^>]*title="Analyze\. Generate\. Assist\."/);
+    const launcherCss = source.match(/^    \.cmf-pulse-fab\s*\{([^}]*)\}/m)[1];
+    assert.match(launcherCss, /border-radius:\s*8px;/);
+    assert.match(launcherCss, /border:\s*2px solid transparent;/);
+    assert.match(launcherCss, /background:\s*linear-gradient\(to top right, #0a2540 0%, #0f5ea8 50%, #00a6b2 100%\) padding-box,\s*linear-gradient\(135deg, transparent 44%, #ffffff 50%, transparent 56%\) border-box,\s*linear-gradient\(#ff594d, #ff594d\) border-box;/);
+    assert.match(launcherCss, /background-origin:\s*border-box;/);
+    assert.match(launcherCss, /background-size:\s*100% 100%, 200% 200%, 100% 100%;/);
+    assert.match(launcherCss, /background-position:\s*0 0, 120% 120%, 0 0;/);
+    assert.match(launcherCss, /background-repeat:\s*no-repeat, no-repeat, no-repeat;/);
+    assert.match(launcherCss, /background-blend-mode:\s*normal, normal, normal;/);
+    assert.match(launcherCss, /animation:\s*cmfPulseBorderSheen 4s infinite linear;/);
+    assert.match(source, /@keyframes cmfPulseBorderSheen\s*\{\s*from \{ background-position: 0 0, 120% 120%, 0 0; \}\s*to \{ background-position: 0 0, -20% -20%, 0 0; \}/);
+    assert.match(launcherCss, /padding:\s*9px 15px;/);
     assert.match(source, /id="cmfPulseDrawer"/);
-    assert.match(source, /class="cmf-pulse-orb"/);
+    assert.match(source, /class="cmf-pulse-icon-option cmf-pulse-heartbeat"/);
     assert.match(source, /<span>Ask CMF Pulse<\/span>/);
     assert.match(source, /id="cmfPulseContentOptions"/);
     assert.match(source, /function submitCmfPulseFeedback\(/);

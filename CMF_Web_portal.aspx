@@ -11815,42 +11815,61 @@ td:nth-child(odd), th:nth-child(odd) {
     }
 
     /* CMF Pulse AI Global Assistant (Floating Pill + Header Button + Studio Drawer) */
-    @keyframes cmfPulseOrbRing {
-        0% { transform: scale(0.92); opacity: 0.85; }
-        70% { transform: scale(1.45); opacity: 0; }
-        100% { transform: scale(1.45); opacity: 0; }
-    }
-
-    .cmf-pulse-orb {
+    .cmf-pulse-icon-option {
         position: relative;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         width: 20px;
         height: 20px;
-        border-radius: 50%;
-        background: radial-gradient(circle at 30% 30%, #38bdf8 0%, #0f5ea8 60%, #083d74 100%);
-        box-shadow: 0 0 10px rgba(56, 189, 248, 0.65);
-        flex-shrink: 0;
+        flex: 0 0 20px;
+        font-size: 16px;
+        line-height: 1;
     }
 
-    .cmf-pulse-orb::before {
-        content: '';
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: #ffffff;
-        box-shadow: 0 0 6px #ffffff;
-    }
-
-    .cmf-pulse-orb::after {
-        content: '';
+    .cmf-pulse-chat-icon { color: #0f5ea8; }
+    .cmf-pulse-chat-dots {
         position: absolute;
-        inset: -3px;
+        top: 8px;
+        left: 5px;
+        display: flex;
+        gap: 2px;
+    }
+    .cmf-pulse-chat-dots > span {
+        width: 2px;
+        height: 2px;
         border-radius: 50%;
-        border: 2px solid #38bdf8;
-        animation: cmfPulseOrbRing 2.2s infinite ease-out;
-        pointer-events: none;
+        background: currentColor;
+        animation: cmfPulseIconDot 1.2s infinite ease-in-out;
+    }
+    .cmf-pulse-chat-dots > span:nth-child(2) { animation-delay: 0.15s; }
+    .cmf-pulse-chat-dots > span:nth-child(3) { animation-delay: 0.3s; }
+
+    .cmf-pulse-icon-option > svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .cmf-pulse-heartbeat { color: #ff5b73; }
+    .cmf-pulse-gradient-band { stroke: none; animation: cmfPulseHeartbeatRgb 4s infinite linear; }
+    .cmf-pulse-drawer-title .cmf-pulse-icon-track { stroke: rgba(255, 255, 255, 0.25); }
+    .cmf-pulse-drawer-title .cmf-pulse-icon-trace { stroke: #fff; stroke-dasharray: 25 100; stroke-dashoffset: 125; animation: cmfPulseHeaderTrace 4s infinite linear; }
+    .cmf-pulse-msg.cmf-pulse-loading { display: flex; width: fit-content; align-items: center; gap: 4px; }
+    .cmf-pulse-loading > :first-child { min-width: 0; }
+
+    @keyframes cmfPulseIconDot {
+        0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+        30% { transform: translateY(-2px); opacity: 1; }
+    }
+    @keyframes cmfPulseHeartbeatRgb {
+        from { transform: translateX(0); }
+        to { transform: translateX(20px); }
+    }
+    @keyframes cmfPulseHeaderTrace {
+        from { stroke-dashoffset: 125; }
+        to { stroke-dashoffset: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .cmf-pulse-icon-option,
+        .cmf-pulse-icon-option *,
+        .cmf-pulse-fab { animation: none !important; }
+        .cmf-pulse-drawer-title .cmf-pulse-icon-trace { stroke-dasharray: none; }
     }
 
     .cmf-pulse-header-btn {
@@ -11883,10 +11902,18 @@ td:nth-child(odd), th:nth-child(odd) {
         display: inline-flex;
         align-items: center;
         gap: 10px;
-        padding: 10px 16px;
-        border-radius: 999px;
-        border: 1px solid rgba(56, 189, 248, 0.55);
-        background: linear-gradient(135deg, #0a2540 0%, #0f5ea8 58%, #00a6b2 100%);
+        padding: 9px 15px;
+        border-radius: 8px;
+        border: 2px solid transparent;
+        background: linear-gradient(to top right, #0a2540 0%, #0f5ea8 50%, #00a6b2 100%) padding-box,
+            linear-gradient(135deg, transparent 44%, #ffffff 50%, transparent 56%) border-box,
+            linear-gradient(#ff594d, #ff594d) border-box;
+        background-origin: border-box;
+        background-size: 100% 100%, 200% 200%, 100% 100%;
+        background-position: 0 0, 120% 120%, 0 0;
+        background-repeat: no-repeat, no-repeat, no-repeat;
+        background-blend-mode: normal, normal, normal;
+        animation: cmfPulseBorderSheen 4s infinite linear;
         color: #ffffff;
         font-size: 12.5px;
         font-weight: 800;
@@ -11899,6 +11926,11 @@ td:nth-child(odd), th:nth-child(odd) {
     .cmf-pulse-fab:hover {
         transform: translateY(-2px);
         box-shadow: 0 16px 34px rgba(10, 37, 64, 0.42);
+    }
+
+    @keyframes cmfPulseBorderSheen {
+        from { background-position: 0 0, 120% 120%, 0 0; }
+        to { background-position: 0 0, -20% -20%, 0 0; }
     }
 
     .cmf-pulse-drawer {
@@ -11960,13 +11992,19 @@ td:nth-child(odd), th:nth-child(odd) {
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        padding: 12px 100px 12px 16px;
+        padding: 12px 108px 12px 16px;
         background: linear-gradient(135deg, #0a2540 0%, #0f5ea8 65%, #00a6b2 100%);
         color: #ffffff;
     }
 
+    .cmf-pulse-drawer-head > div:first-child {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
     .cmf-pulse-drawer-title {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 10px;
         margin: 0;
@@ -11983,11 +12021,11 @@ td:nth-child(odd), th:nth-child(odd) {
 
     .cmf-pulse-head-actions {
         position: absolute;
-        top: 8px;
-        right: 8px;
+        top: 0;
+        right: 0;
         display: inline-flex;
         align-items: center;
-        gap: 4px;
+        gap: 0;
     }
 
     .cmf-pulse-icon-btn {
@@ -12009,28 +12047,52 @@ td:nth-child(odd), th:nth-child(odd) {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        flex: 0 0 36px;
-        width: 36px;
+        flex: 0 0 46px;
+        width: 46px;
         height: 32px;
         padding: 0;
-        border-radius: 4px;
-        font-size: 13px;
+        border: 0;
+        border-radius: 0;
+        background: rgba(255, 255, 255, 0.10);
+        box-shadow: none;
+        color: #fff;
+        font-size: 12px;
+        transition: background-color 0.1s ease;
     }
 
-    .cmf-pulse-head-actions .cmf-pulse-close-btn {
-        background: #c62828;
-        border-color: #c62828;
-        color: #fff;
+    .cmf-pulse-head-actions .cmf-pulse-icon-btn > i {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 16px;
+        line-height: 1;
+        transform-origin: center;
+    }
+
+    .cmf-pulse-head-actions .cmf-pulse-diagonal-arrow {
+        transform: rotate(-45deg) scaleY(0.65);
+    }
+
+    .cmf-pulse-head-actions .cmf-pulse-icon-btn:hover {
+        background: rgba(255, 255, 255, 0.16);
+    }
+
+    .cmf-pulse-head-actions .cmf-pulse-icon-btn:active {
+        background: rgba(255, 255, 255, 0.24);
     }
 
     .cmf-pulse-head-actions .cmf-pulse-close-btn:hover {
-        background: #a61f1f;
-        border-color: #a61f1f;
+        background: #c42b1c;
+    }
+
+    .cmf-pulse-head-actions .cmf-pulse-close-btn:active {
+        background: #a92316;
     }
 
     .cmf-pulse-head-actions .cmf-pulse-icon-btn:focus-visible {
         outline: 2px solid #fff;
-        outline-offset: 2px;
+        outline-offset: -3px;
     }
 
     .cmf-pulse-chips {
@@ -12113,6 +12175,10 @@ td:nth-child(odd), th:nth-child(odd) {
         flex-direction: column;
         gap: 12px;
         background: #f4f8fb;
+    }
+
+    .cmf-pulse-messages:not(:has(> .cmf-pulse-msg)) .cmf-pulse-message-actions {
+        display: none;
     }
 
     .cmf-pulse-msg {
@@ -12541,6 +12607,58 @@ td:nth-child(odd), th:nth-child(odd) {
     .cmf-pulse-submit-btn:disabled {
         cursor: default;
         opacity: 0.6;
+    }
+
+    .cmf-pulse-message-actions {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        flex: 0 0 auto;
+        display: flex;
+        align-items: flex-start;
+        justify-content: flex-end;
+        height: 0;
+        min-height: 0;
+        margin: 0 0 -12px;
+        padding: 0;
+        background: transparent;
+        pointer-events: none;
+    }
+
+    .cmf-pulse-clear-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 32px;
+        height: 32px;
+        margin: 0;
+        padding: 0;
+        border: 1px solid #b8c8d8;
+        border-radius: 6px;
+        background: transparent;
+        color: #526980;
+        cursor: pointer;
+        pointer-events: auto;
+    }
+
+    .cmf-pulse-clear-btn:hover:not(:disabled) {
+        background: #fff1f0;
+        border-color: #f0b4ae;
+        color: #b42318;
+    }
+
+    .cmf-pulse-clear-btn:focus-visible {
+        outline: 2px solid #1768b2;
+        outline-offset: 2px;
+    }
+
+    .cmf-pulse-clear-btn:disabled {
+        cursor: default;
+        opacity: 0.5;
+    }
+
+    .cmf-pulse-clear-btn[hidden] {
+        display: none;
     }
 
     .cmf-pulse-ppt-download {
@@ -26814,6 +26932,33 @@ td:nth-child(odd), th:nth-child(odd) {
             return states[feature];
         }
 
+        function clearCmfPulseHistory() {
+            var feature = window._cmfPulseFeature || 'general';
+            if (feature !== 'general' && feature !== 'trend') return;
+            var state = getCmfPulseFeatureState(feature);
+            if (state.busy) return;
+            var container = document.getElementById('cmfPulseMessages' + (feature === 'general' ? '' : '_trend'));
+            if (!container) return;
+            Array.prototype.forEach.call(container.querySelectorAll('.cmf-pulse-chart-canvas'), function (canvas) {
+                if (typeof echarts === 'undefined') return;
+                var chart = echarts.getInstanceByDom(canvas);
+                if (chart) chart.dispose();
+            });
+            Array.prototype.forEach.call(container.querySelectorAll('.cmf-pulse-pptx-card'), function (card) {
+                if (card._cmfPulseDisposeDownload) card._cmfPulseDisposeDownload();
+            });
+            Array.prototype.forEach.call(container.querySelectorAll('[id^="cmfPulseFbStatus_"]'), function (status) {
+                if (window._cmfPulseFeedbackPrompts) delete window._cmfPulseFeedbackPrompts[status.id.replace('cmfPulseFbStatus_', '')];
+            });
+            state.history = [];
+            var actions = document.getElementById('cmfPulseMessageActions');
+            container.replaceChildren();
+            if (actions) container.appendChild(actions);
+            container.scrollTop = 0;
+            var input = document.getElementById('cmfPulseInput');
+            if (input) input.focus();
+        }
+
         function getCmfPulsePptPlatforms() {
             var platforms = [];
             Array.prototype.forEach.call(document.querySelectorAll('.platform-chip[data-platform]'), function (button) {
@@ -26924,6 +27069,18 @@ td:nth-child(odd), th:nth-child(odd) {
             var state = getCmfPulseFeatureState(feature);
             var input = document.getElementById('cmfPulseInput');
             var button = document.getElementById('cmfPulseSubmitBtn');
+            var clearButton = document.getElementById('cmfPulseClearBtn');
+            if (clearButton) {
+                clearButton.hidden = feature !== 'general' && feature !== 'trend';
+                clearButton.disabled = state.busy;
+                clearButton.title = feature === 'trend' ? 'Clear Trend Graph history' : 'Clear General Query history';
+                clearButton.setAttribute('aria-label', clearButton.title);
+                if (!clearButton.hidden) {
+                    var actions = document.getElementById('cmfPulseMessageActions');
+                    var container = document.getElementById('cmfPulseMessages' + (feature === 'general' ? '' : '_trend'));
+                    if (actions && container && actions.parentNode !== container) container.insertBefore(actions, container.firstChild);
+                }
+            }
             if (!button) return;
             var download = document.getElementById('cmfPulsePptDownload');
             var hasDownload = feature === 'ppt' && (state.pptDownloads || []).length > 0;
@@ -27124,7 +27281,7 @@ td:nth-child(odd), th:nth-child(odd) {
             var isWide = drawer.classList.toggle('is-wide');
             if (btn) {
                 var icon = btn.querySelector('i');
-                if (icon) icon.className = isWide ? 'fas fa-compress-alt' : 'fas fa-expand-alt';
+                if (icon) icon.className = isWide ? 'far fa-clone' : 'fas fa-arrows-alt-h cmf-pulse-diagonal-arrow';
                 btn.title = isWide ? 'Restore compact view' : 'Maximize to wide view';
                 btn.setAttribute('aria-label', btn.title);
                 btn.setAttribute('aria-pressed', String(isWide));
@@ -27269,7 +27426,7 @@ td:nth-child(odd), th:nth-child(odd) {
                     msgDiv.appendChild(pptxCard);
                 }
 
-                if (promptContext && feature !== 'ppt' && !pptxUrl) {
+                if (promptContext && feature === 'trend' && !pptxUrl) {
                     window._cmfPulseFeedbackSeq = (window._cmfPulseFeedbackSeq || 0) + 1;
                     var fbId = window._cmfPulseFeedbackSeq;
                     window._cmfPulseFeedbackPrompts = window._cmfPulseFeedbackPrompts || {};
@@ -27516,6 +27673,15 @@ td:nth-child(odd), th:nth-child(odd) {
 
             var loadingNode = appendCmfPulseMessage('assistant', feature === 'ppt' ? 'Generating your PowerPoint report...'
                 : feature === 'general' ? 'Reading current portal data and checking the answer...' : 'Analyzing live HSDES & CMF database metrics...', null, '', '', '', '', feature);
+            if (loadingNode && (feature === 'general' || feature === 'trend')) {
+                loadingNode.className += ' cmf-pulse-loading';
+                loadingNode.setAttribute('role', 'status');
+                var loadingIcon = document.createElement('span');
+                loadingIcon.className = 'cmf-pulse-icon-option cmf-pulse-chat-icon';
+                loadingIcon.setAttribute('aria-hidden', 'true');
+                loadingIcon.innerHTML = '<i class="far fa-comment" aria-hidden="true"></i><span class="cmf-pulse-chat-dots"><span></span><span></span><span></span></span>';
+                loadingNode.appendChild(loadingIcon);
+            }
 
             var activeTabNode = document.getElementById('<%= lblActiveViewTitle.ClientID %>');
             var activeTab = activeTabNode ? (activeTabNode.textContent || 'Dashboard').trim() : 'Dashboard';
@@ -27529,7 +27695,7 @@ td:nth-child(odd), th:nth-child(odd) {
                 prompt: feature === 'trend' ? 'Create a trend graph for this request: ' + promptText : promptText,
                 platform: currentPlatform || '',
                 activeTab: activeTab,
-                history: state.history.slice(-6)
+                history: feature === 'general' ? state.history.slice() : state.history.slice(-6)
             };
             if (feature === 'trend') {
                 requestBody.dashboardContext = collectLiveDashboardContext() || '';
@@ -30125,7 +30291,7 @@ Submit
 
                 <!-- Global Ask CMF Pulse Floating Launcher & Studio Drawer (Visible Across All Tabs) -->
                 <button type="button" id="cmfPulseFloatingLauncher" class="cmf-pulse-fab" onclick="openCmfPulseDrawer()" title="Analyze. Generate. Assist." aria-label="Ask CMF Pulse">
-                    <span class="cmf-pulse-orb" aria-hidden="true"></span>
+                    <span class="cmf-pulse-icon-option cmf-pulse-heartbeat" aria-hidden="true"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><defs><linearGradient id="cmfPulseLauncherRgb" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="20" y2="0" spreadMethod="repeat"><stop offset="0" stop-color="#ff5b73" /><stop offset="33.333333%" stop-color="#45f0a3" /><stop offset="66.666667%" stop-color="#5a9dff" /><stop offset="100%" stop-color="#ff5b73" /></linearGradient><pattern id="cmfPulseLauncherRgbTrack" patternUnits="userSpaceOnUse" width="20" height="20"><rect class="cmf-pulse-gradient-band" x="-20" y="0" width="40" height="20" fill="url(#cmfPulseLauncherRgb)" /></pattern></defs><path class="cmf-pulse-icon-trace" stroke="url(#cmfPulseLauncherRgbTrack)" d="M1 11H5L7 6L10 16L13 3L15 11H19" /></svg></span>
                     <span>Ask CMF Pulse</span>
                 </button>
 
@@ -30134,13 +30300,13 @@ Submit
                     <div class="cmf-pulse-drawer-head">
                         <div>
                             <h2 class="cmf-pulse-drawer-title">
-                                <span class="cmf-pulse-orb" aria-hidden="true"></span>
+                                <span class="cmf-pulse-icon-option cmf-pulse-heartbeat" aria-hidden="true"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path class="cmf-pulse-icon-track" d="M1 11H5L7 6L10 16L13 3L15 11H19" /><path class="cmf-pulse-icon-trace" pathLength="100" d="M1 11H5L7 6L10 16L13 3L15 11H19" /></svg></span>
                                 <span>Ask CMF Pulse</span>
                             </h2>
                             <div class="cmf-pulse-drawer-sub">Analyze. Generate. Assist. &bull; Live HSDES &amp; Multi-Platform Intelligence</div>
                         </div>
                         <div class="cmf-pulse-head-actions">
-                            <button type="button" id="cmfPulseWideBtn" class="cmf-pulse-icon-btn" onclick="toggleCmfPulseWideMode()" title="Maximize to wide view" aria-label="Maximize to wide view" aria-pressed="false"><i class="fas fa-expand-alt" aria-hidden="true"></i></button>
+                            <button type="button" id="cmfPulseWideBtn" class="cmf-pulse-icon-btn" onclick="toggleCmfPulseWideMode()" title="Maximize to wide view" aria-label="Maximize to wide view" aria-pressed="false"><i class="fas fa-arrows-alt-h cmf-pulse-diagonal-arrow" aria-hidden="true"></i></button>
                             <button type="button" class="cmf-pulse-icon-btn cmf-pulse-close-btn" onclick="closeCmfPulseDrawer()" title="Close Ask CMF Pulse" aria-label="Close Ask CMF Pulse"><i class="fas fa-times" aria-hidden="true"></i></button>
                         </div>
                     </div>
@@ -30154,7 +30320,11 @@ Submit
                         </div>
                     </div>
                     <section id="cmfPulsePanel_general" class="cmf-pulse-feature-panel" role="tabpanel" aria-labelledby="cmfPulseTab_general">
-                        <div id="cmfPulseMessages" class="cmf-pulse-messages" aria-live="polite"></div>
+                        <div id="cmfPulseMessages" class="cmf-pulse-messages" aria-live="polite">
+                            <div id="cmfPulseMessageActions" class="cmf-pulse-message-actions">
+                                <button type="button" id="cmfPulseClearBtn" class="cmf-pulse-clear-btn" onclick="clearCmfPulseHistory()" title="Clear General Query history" aria-label="Clear General Query history"><i class="fas fa-trash" aria-hidden="true"></i></button>
+                            </div>
+                        </div>
                     </section>
                     <section id="cmfPulsePanel_ppt" class="cmf-pulse-feature-panel" role="tabpanel" aria-labelledby="cmfPulseTab_ppt" hidden="hidden">
                     <div class="cmf-pulse-template-bar" style="padding:6px 14px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11px;">

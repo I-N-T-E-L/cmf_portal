@@ -11198,6 +11198,15 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
         return context;
     }
 
+    private static readonly string[] GeneralQueryOptionalFields = {
+        "title", "promoted_id", "priority", "regression", "ww_submitted", "cmf_status", "customer_affected", "customer_impact",
+        "date_debug", "days_active", "days_open", "ext_additional_info", "family", "family_affected", "fixed_in_version",
+        "how_found_category", "location", "me_sku", "merge_id", "operating_system", "original_progress", "owners_name",
+        "platform", "processor", "progress", "promoted_status", "reason", "release", "report_type", "reproducibility",
+        "resolution_type", "soc_stepping", "status_updated_by", "status_updated_on", "submitted_by", "submitter_org",
+        "sysdebug_forum", "third_party_classification", "updated_date"
+    };
+
     private static string BuildGeneralQueryOptionalFieldsSql(string tableName)
     {
         string cacheKey = "cmf-general-columns:" + tableName;
@@ -11214,10 +11223,10 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
             }
             HttpRuntime.Cache.Insert(cacheKey, columns, null, DateTime.UtcNow.AddMinutes(30), System.Web.Caching.Cache.NoSlidingExpiration);
         }
-        string[] optional = { "title", "promoted_id", "priority", "regression", "ww_submitted" };
+        string[] optional = GeneralQueryOptionalFields;
         string unavailable = string.Join(",", optional.Where(column => !columns.Contains(column)).ToArray());
         return string.Join(", ", optional.Select(column => (columns.Contains(column)
-            ? "CAST([" + column + "] AS nvarchar(max))" : "CAST(NULL AS nvarchar(max))") + " AS [" + column + "]"))
+            ? "CONVERT(nvarchar(max), [" + column + "], 126)" : "CAST(NULL AS nvarchar(max))") + " AS [" + column + "]"))
             + ", '" + unavailable + "' AS unavailable_fields, ";
     }
 
@@ -11237,7 +11246,8 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
             if (!string.IsNullOrWhiteSpace(pendingSource))
             {
                 string sql = @"SELECT general_pending_src.*, issue.customer_company, issue.promoted_id, issue.priority,
-issue.regression, issue.repro_on_rvp, issue.los, issue.drivers, issue.idst, issue.ww_submitted, issue.unavailable_fields
+issue.regression, issue.repro_on_rvp, issue.los, issue.drivers, issue.idst, issue.ww_submitted, issue.unavailable_fields,
+" + string.Join(", ", GeneralQueryOptionalFields.Select(field => "issue.[" + field + "] AS [issue_" + field + "]")) + @"
 FROM " + pendingSource + @"
 LEFT JOIN (" + BuildSummaryIssueComponentSourceSql(platform, false, false, false, true) + @") AS issue
 ON CAST(general_pending_src.cp_id AS VARCHAR(64)) = CAST(issue.cp_id AS VARCHAR(64))
