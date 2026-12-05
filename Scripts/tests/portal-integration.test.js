@@ -11,9 +11,13 @@ test('General Query uses canonical portal evidence instead of legacy Pulse SQL',
     const start = server.indexOf('public static CmfGlobalAssistantResponse AskGlobalPortalAssistant(');
     const end = server.indexOf('public static CmfGlobalAssistantResponse GeneratePulsePowerPoint(', start);
     assert.ok(start >= 0 && end > start);
-    assert.match(server.slice(start, end), /CmfGeneralQueryService\.ProcessQuery\(/);
+    assert.match(server.slice(start, end), /CmfGeneralQueryService\.ProcessQueryWithIntent\(/);
     assert.match(server.slice(start, end), /BuildGeneralQueryContext/);
-    assert.match(server.slice(start, end), /\(tables, question\) => BuildGeneralQueryContext\(tables, question, true\)/);
+    assert.match(server.slice(start, end), /\(tables, intent\) => BuildGeneralQueryContext\(tables, intent, true\)/);
+    assert.match(server, /BuildGeneralQueryContext\(tables, CmfGeneralQueryService\.ReadQueryIntent\(question\), evidenceOnly\)/);
+    assert.match(server, /if \(intent\.NeedsRecords\)[\s\S]*?AddGeneralQueryRecordEvidence\(context, label, table, intent,/);
+    assert.match(server, /if \(intent\.NeedsPendingAging\)/);
+    assert.match(server, /if \(intent\.NeedsRules\)/);
 });
 
 test('General Query evidence-only loading preserves shared canonical loaders and leaves dashboard defaults unchanged', () => {
@@ -201,7 +205,8 @@ test('General Query rich records retain canonical scope, actual owners and reque
     assert.match(method, /BuildPendingPredicate\("general_pending_src"\)/);
     assert.match(method, /general_pending_src\.source_platform = issue\.source_platform/);
     assert.match(method, /CmfPlatformCatalog\.CreateReadCommand/);
-    assert.match(method, /AddRecordEvidence\(context, label, issues, pending, question, acceptedTotal, pendingTotal\)/);
+    assert.match(method, /CmfGeneralQueryService\.QueryIntent intent/);
+    assert.match(method, /AddRecordEvidence\(context, label, issues, pending, intent, acceptedTotal, pendingTotal\)/);
     assert.match(server, /"priority", "regression", "ww_submitted"/);
     assert.doesNotMatch(source, /sendCmfPulseSuggestion\('Summarize current CMF disposition TPT, resolution TPT and active critical TPT/);
 });
@@ -2015,6 +2020,26 @@ test('Pulse unsupported replies use a caution icon and muted yellow box without 
     assert.equal(fallback.children[1].textContent, 'No supported graph is available for this request.');
     assert.equal(fallback.attributes.title, 'No supported graph is available for this request.');
     assert.match(source, /\.cmf-pulse-drawer \.cmf-pulse-msg\.is-warning\s*\{[^}]*border:\s*1px solid #d8c780;[^}]*border-radius:\s*6px;[^}]*background:\s*#f4edcf;[^}]*color:\s*#5c512b;/);
+});
+
+test('Pulse Trend communication warnings show visible safe text without an explicit warning flag', () => {
+    const definition = source.match(/        function appendCmfPulseMessage\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    assert.ok(definition);
+    const view = createPulseFeatures();
+    vm.runInContext(definition[0], view.context);
+    for (const isWarning of [undefined, false]) {
+        for (const reason of ['Error communicating with CMF Pulse AI service.', '<img src=x onerror=alert(1)> Request failed.']) {
+            const warning = view.context.appendCmfPulseMessage('assistant', reason, null, '', '', '', '', 'trend', null, isWarning);
+            assert.equal(warning.className, 'cmf-pulse-msg is-warning');
+            assert.equal(warning.children.length, 2);
+            assert.equal(warning.children[0].tagName, 'I');
+            assert.equal(warning.children[1].tagName, 'SPAN');
+            assert.equal(warning.children[1].textContent, reason);
+            assert.equal(warning.getAttribute('role'), 'alert');
+            assert.equal(warning.getAttribute('aria-label'), reason);
+            assert.equal(warning.getAttribute('title'), reason);
+        }
+    }
 });
 
 function createPulsePptxDownload(fetchDownload, featureView, withLabel) {

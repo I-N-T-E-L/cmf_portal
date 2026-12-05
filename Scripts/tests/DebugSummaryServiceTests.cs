@@ -102,6 +102,105 @@ public static class DebugSummaryServiceTests
         records[2]["customer_impact"] = "1-critical";
         records[2]["ext_additional_info"] = new string('e', 42000);
         records[3]["promoted_id"] = "https://jira.example/browse/CMF-42";
+        foreach (var queryCase in new[] {
+            new { Question = "List accepted CMF issues excluding closed", Ids = new[] { "10000001", "10000002", "10000004" } },
+            new { Question = "Show accepted records without closed", Ids = new[] { "10000001", "10000002", "10000004" } },
+            new { Question = "List accepted CMFs except complete and rejected", Ids = new[] { "10000001", "10000002", "10000004" } },
+            new { Question = "Show unique accepted CMF records", Ids = new[] { "10000001", "10000003", "10000004" } },
+            new { Question = "List accepted CMFs excluding CMF_DUPLICATE", Ids = new[] { "10000001", "10000003", "10000004" } },
+            new { Question = "List accepted CMFs without duplicates", Ids = new[] { "10000001", "10000003", "10000004" } },
+            new { Question = "List CMF_INCOMPLETE and CMF_REJECT issue details", Ids = new[] { "10000005", "10000006" } },
+            new { Question = "List implemented CMFs without future", Ids = new[] { "10000002" } },
+            new { Question = "Show details for 10000005 with open and closed statuses", Ids = new[] { "10000005" } }
+        })
+        {
+            var queryContext = new CmfGeneralQueryContext();
+            var queryIntent = CmfGeneralQueryService.ReadQueryIntent(queryCase.Question);
+            CmfGeneralQueryService.AddRecordEvidence(queryContext, "Fixture", records, new[] { pendingRecord }, queryIntent, 4, 1);
+            Check(queryContext.Sources.Where(source => source.Section == "Issue detail").Select(source => source.Values["cp_id"])
+                .SequenceEqual(queryCase.Ids), "Shared intent must select the requested record population: " + queryCase.Question);
+            Check(queryContext.Sources.Single(source => source.Section == "Record evidence definitions").Values["Accepted CMFs"] == "4",
+                "Record predicates must never alter canonical dashboard totals.");
+        }
+        var cohortContext = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(cohortContext, "Fixture", records, new[] { pendingRecord },
+            "Count accepted CMFs by component excluding closed and CMF_DUPLICATE", 4, 1);
+        Check(cohortContext.Sources.Single(source => source.Section == "Query record population").Values["Accepted CMFs"] == "2"
+            && cohortContext.Sources.Single(source => source.Section == "Query record breakdown component_group").Values["Accepted CMFs"] == "2"
+            && cohortContext.Sources.Single(source => source.Section == "Record breakdown component_group").Values["Accepted CMFs"] == "4"
+            && !cohortContext.Sources.Any(source => source.Section == "Issue detail"),
+            "Aggregate predicates must reuse detail semantics in separate cohort evidence without adding unrelated record bodies.");
+        var dispositionContext = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(dispositionContext, "Fixture", records, new[] { pendingRecord },
+            "Count CMF_INCOMPLETE by component", 4, 1);
+        Check(dispositionContext.Sources.Single(source => source.Section == "Query record population").Values["Issue List matches"] == "1"
+            && dispositionContext.Sources.Single(source => source.Section == "Query record population").Values["Accepted CMFs"] == "0"
+            && dispositionContext.Sources.Single(source => source.Section == "Query record population").Values["Pending"] == "0",
+            "Explicit disposition counts must use scoped Issue List rows without relabeling nonaccepted rows or merging Pending.");
+        Check(CmfGeneralQueryService.ReadQueryIntent("Show the latest 2 accepted records").RequestedCount == 2
+            && CmfGeneralQueryService.ReadQueryIntent("List the two latest accepted records").RequestedCount == 2
+            && CmfGeneralQueryService.ReadQueryIntent("Compare counts for the last 12 weeks").RequestedCount == null
+            && CmfGeneralQueryService.ReadQueryIntent("Show HSD 14028713965").RequestedCount == null,
+            "Equivalent bounded list-size wording must normalize without mistaking ticket IDs for list limits.");
+        var limitedContext = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(limitedContext, "Fixture", records, new[] { pendingRecord }, "List 2 accepted records", 4, 1);
+        Check(limitedContext.Sources.Count(source => source.Section == "Issue detail") == 4
+            && limitedContext.Sources.Single(source => source.Section == "Record detail availability").Values["Requested list size"] == "2"
+            && limitedContext.Sources.Single(source => source.Section == "Issue detail" && source.Values["cp_id"] == "10000003").Values["ext_additional_info"].Length == 42000,
+            "Requested answer size must never cap matching evidence or shorten stored fields.");
+        foreach (string question in new[] { "List records where owner = 'Actual owner' and component = iGFX",
+            "List records where customer_owner equals 'Actual owner' and component_group is iGFX" })
+        {
+            var fieldContext = new CmfGeneralQueryContext();
+            var fieldIntent = CmfGeneralQueryService.ReadQueryIntent(question);
+            Check(fieldIntent.FilterClarification == null && fieldIntent.FieldFilters.Select(filter => filter.Field)
+                .SequenceEqual(new[] { "customer_owner", "component_group" }), "Field aliases must normalize to stored keys: " + question);
+            CmfGeneralQueryService.AddRecordEvidence(fieldContext, "Fixture", records, new[] { pendingRecord }, fieldIntent, 4, 1);
+            Check(fieldContext.Sources.Count(source => source.Section == "Issue detail") == 4
+                && fieldContext.Sources.Single(source => source.Section == "Query record population").Values["Accepted CMFs"] == "4",
+                "Equivalent field predicates must drive both details and grouped counts.");
+        }
+        var unknownFieldContext = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(unknownFieldContext, "Fixture", records, new[] { pendingRecord },
+            "List accepted records where repro_on_rvp != No", 4, 1);
+        Check(!unknownFieldContext.Sources.Any(source => source.Section == "Issue detail")
+            && unknownFieldContext.Sources.Single(source => source.Section == "Query filter field coverage").Values["Issue List rows with unknown filter fields"] == "4",
+            "Missing fields must not satisfy inequality predicates or prove absence.");
+        var flagRecords = new[] { record("10000031", "open", "cmf_ok"), record("10000032", "open", "cmf_ok"), record("10000033", "open", "cmf_ok") };
+        flagRecords[0]["regression"] = "false";
+        flagRecords[1]["regression"] = "1";
+        flagRecords[2]["regression"] = "N/A";
+        var flagContext = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(flagContext, "Fixture", flagRecords, new Dictionary<string, string>[0],
+            "List records where regression != No", 3, 0);
+        Check(flagContext.Sources.Single(source => source.Section == "Issue detail").Values["cp_id"] == "10000032"
+            && flagContext.Sources.Single(source => source.Section == "Query filter field coverage").Values["Issue List rows with unknown filter fields"] == "1",
+            "Binary filters must share Yes/No/Unknown definitions; N/A is not a confirmed inequality match.");
+        var literalIntent = CmfGeneralQueryService.ReadQueryIntent("List records with customer_owner = 'unique NVL open'");
+        Check(!literalIntent.UniqueAccepted && literalIntent.StatusFilters.Count == 0 && literalIntent.NamedPlatforms.Count == 0,
+            "Literal filter values must not alter count population, status or platform scope.");
+        var equalityDisposition = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(equalityDisposition, "Fixture", records, new[] { pendingRecord },
+            "List issues with cmf_request = CMF_INCOMPLETE", 4, 1);
+        Check(equalityDisposition.Sources.Single(source => source.Section == "Issue detail").Values["cp_id"] == "10000005",
+            "Explicit disposition equality must use the scoped Issue List, not only accepted CMFs.");
+        var mixedPopulationContext = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(mixedPopulationContext, "Fixture", records, new[] { pendingRecord }, "List open and pending CMFs", 4, 1);
+        Check(mixedPopulationContext.Sources.Where(source => source.Section == "Issue detail").Select(source => source.Values["cp_id"])
+            .SequenceEqual(new[] { "10000001", "10000007" })
+            && mixedPopulationContext.Sources.Single(source => source.Section == "Issue detail" && source.Values["cp_id"] == "10000007").Values["Queue"] == "Pending assessment",
+            "Mixed accepted/Pending list requests must retain both separately labeled record populations.");
+        foreach (string question in new[] { "List records where owner = Actual owner", "List records where owner = Alice or Bob",
+            "List records where owner = Alice or component = iGFX", "List records where priority > 1", "List records where closed_date >= invalid",
+            "Compare Closed across platforms with Open > 0 or Pending > 0" })
+        {
+            var clarificationResult = CmfGeneralQueryService.RunQuery(question, "CMF_NVL_H_ALL_COMPONENTS_TABLE", "Dashboard", null,
+                new List<string> { "CMF_NVL_H_ALL_COMPONENTS_TABLE" }, (tables, query) => { throw new Exception("Must clarify before retrieval"); },
+                text => { throw new Exception("Must not generate"); }, text => { throw new Exception("Must not review"); });
+            Check(!clarificationResult.Success && clarificationResult.ErrorCode == "general-query-clarification"
+                && clarificationResult.Answer == null && clarificationResult.UnsupportedRequest,
+                "Unsafe partial or unsupported predicate syntax must clarify without retrieval/model calls: " + question);
+        }
         var aggregateRecords = new CmfGeneralQueryContext();
         CmfGeneralQueryService.AddRecordEvidence(aggregateRecords, "Fixture", records, new[] { pendingRecord },
             "bring out the total cmf issues across platforms with component wise share", 4, 1);
@@ -191,6 +290,23 @@ public static class DebugSummaryServiceTests
         recencyRecords[1]["date_cmf_decided"] = "2026-12-03T17:22:00";
         recencyRecords[2]["date_cmf_decided"] = "2026-12-04T17:22:00";
         recencyRecords[3]["date_cmf_decided"] = "invalid";
+        var dateRangeContext = new CmfGeneralQueryContext();
+        CmfGeneralQueryService.AddRecordEvidence(dateRangeContext, "Fixture", recencyRecords, new[] { pendingRecord },
+            "List accepted CMFs where date_cmf_decided >= '2026-12-01' and date_cmf_decided <= '2026-12-03'", 3, 1);
+        Check(dateRangeContext.Sources.Single(source => source.Section == "Issue detail").Values["cp_id"] == "10000012"
+            && dateRangeContext.Sources.Single(source => source.Section == "Record evidence definitions").Values["Accepted CMFs"] == "3"
+            && dateRangeContext.Sources.Single(source => source.Section == "Query filter field coverage").Values["Issue List rows with unknown filter fields"] == "1",
+            "Date predicates must include the whole final calendar day, exclude nonaccepted rows and expose missing dates without changing canonical totals.");
+        foreach (string question in new[] { "Show earliest accepted CMF", "List oldest accepted records", "List accepted records by decision date ascending" })
+        {
+            var ascendingContext = new CmfGeneralQueryContext();
+            CmfGeneralQueryService.AddRecordEvidence(ascendingContext, "Fixture", recencyRecords, new[] { pendingRecord }, question, 3, 1);
+            Check(ascendingContext.Sources.Where(source => source.Section == "Issue detail").Select(source => source.Values["cp_id"])
+                .SequenceEqual(new[] { "10000011", "10000012", "10000014" })
+                && ascendingContext.Sources.Single(source => source.Section == "Record detail availability").Values["Ordering"].StartsWith("date_cmf_decided ascending")
+                && ascendingContext.Sources.Single(source => source.Section == "Record detail availability").Values["Unknown ordering dates"] == "1",
+                "Ascending date intent must use real event dates and keep unknowns last: " + question);
+        }
         foreach (string question in new[] { "fetch the hsd id of latest accepted cmf issue in NVL-H", "Latest accepted CMF", "Most recently approved CMF",
             "List recent acceptance records", "Latest accepted CMF; include its submitted date" })
         {
@@ -354,6 +470,56 @@ public static class DebugSummaryServiceTests
         Func<Func<string, string>, Func<string, string>, CmfGlobalAssistantResponse> run = (generate, verify) =>
             CmfGeneralQueryService.RunQuery("Compare implemented CMFs in the NVL family", "CMF_NVL_H_ALL_COMPONENTS_TABLE", "Dashboard", null,
                 platforms, (tables, question) => context, generate, verify, true);
+        string sharedPlan = null;
+        string sharedQuestion = "List the two oldest unique accepted CMF records by component, excluding closed, where owner = 'Actual owner'";
+        var sharedIntentResult = CmfGeneralQueryService.RunQuery(sharedQuestion, platforms[0], "Dashboard", null, platforms, null,
+            text => {
+                const string marker = "\nResolved query intent (server parsing; not source evidence):\n";
+                int start = text.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
+                sharedPlan = text.Substring(start, text.IndexOf("\nServer evidence:\n", start, StringComparison.Ordinal) - start);
+                var plan = (IDictionary)serializer.DeserializeObject(sharedPlan);
+                Check((int)plan["RequestedCount"] == 2 && (bool)plan["OrderAscending"] && (bool)plan["UniqueAccepted"]
+                    && ((IList)plan["ExcludedStatuses"]).Count == 2 && ((IList)plan["FieldFilters"]).Count == 1
+                    && (string)plan["DateScope"] == "All dates" && text.EndsWith("\nQuestion:\n" + sharedQuestion, StringComparison.Ordinal),
+                    "Generation must receive the full normalized intent, actual date scope and unchanged raw question.");
+                return serializer.Serialize(new { answer = "Shared intent fixture.", sources = new[] { "source-1" } });
+            }, text => {
+                Check(sharedPlan != null && text.Contains("\nResolved query intent (server parsing; not source evidence):\n" + sharedPlan + "\nQuestion:\n"),
+                    "Independent review must receive exactly the same resolved query plan as generation.");
+                return approve(text);
+            }, loadIntentContext: (tables, queryIntent) => {
+                Check(queryIntent.RequestedCount == 2 && queryIntent.OrderAscending && queryIntent.ResolvedPlatforms.SequenceEqual(tables),
+                    "The production-style typed loader must receive the same intent and resolved platform scope.");
+                var loaded = new CmfGeneralQueryContext { DateScope = "All dates" };
+                CmfGeneralQueryService.AddRecordEvidence(loaded, "Fixture", records, new[] { pendingRecord }, queryIntent, 4, 1);
+                return loaded;
+            });
+        Check(sharedIntentResult.Success && sharedIntentResult.Mode == "ai", "Shared intent publication still requires independent approval.");
+        var eligibleContext = new CmfGeneralQueryContext { DateScope = "All dates" };
+        foreach (string label in new[] { "Active", "Zero" })
+        {
+            eligibleContext.Add(label, "Summary", new Dictionary<string, string> { { "Metric", "Open" }, { "Value", label == "Active" ? "1" : "0" } });
+            eligibleContext.Add(label, "Summary", new Dictionary<string, string> { { "Metric", "Closed" }, { "Value", "3" } });
+        }
+        string eligibilitySnapshot = serializer.Serialize(eligibleContext);
+        foreach (string question in new[] { "Compare Closed across platforms with Open > 0", "Compare Closed across platforms excluding platforms with no Open issues" })
+        {
+            var eligibilityIntent = CmfGeneralQueryService.ReadQueryIntent(question);
+            Check(eligibilityIntent.StatusFilters.SequenceEqual(new[] { "complete", "rejected" }),
+                "Filter-only platform metrics must not become record-status predicates.");
+            var eligible = CmfGeneralQueryService.SelectQueryContext(eligibilityIntent, eligibleContext);
+            Check(eligible.Sources.Where(source => source.Section == "Summary").All(source => source.Platform == "Active")
+                && eligible.Sources.Single(source => source.Section == "Query platform selection").Values["Matching platform count"] == "1"
+                && eligible.Sources.Select(source => source.Id).Distinct().Count() == eligible.Sources.Count,
+                "General Query must reuse canonical platform eligibility without source-ID collisions.");
+        }
+        var emptyEligibility = CmfGeneralQueryService.SelectQueryContext(CmfGeneralQueryService.ReadQueryIntent("Compare Closed across platforms with Open > 3"), eligibleContext);
+        Check(emptyEligibility.Sources.Single().Values["Matching platform count"] == "0"
+            && serializer.Serialize(eligibleContext) == eligibilitySnapshot,
+            "Verified empty platform cohorts must be explicit and leave the full source context unchanged.");
+        eligibleContext.Sources.First(source => source.Platform == "Zero" && source.Values["Metric"] == "Open").Values["Value"] = "unknown";
+        Check(CmfGeneralQueryService.SelectQueryContext(CmfGeneralQueryService.ReadQueryIntent("Compare Closed across platforms with Open > 0"), eligibleContext) == null,
+            "Missing counts on an excluded platform must not be hidden by General Query eligibility filtering.");
         var result = run(text => {
             Check(text.Contains("Current assistant mode: Trend Graph, not General Query") && text.Contains("they are already using it"),
                 "Trend generation must identify its active mode rather than redirecting to its own tab.");
@@ -467,6 +633,196 @@ public static class DebugSummaryServiceTests
         Check(ambiguous.Contains("14028713965") && ambiguous.Contains("14028739343"), "Ambiguous multiple-ticket context must not silently choose one ticket.");
         Check(CmfGeneralQueryService.BuildChart("Compare unique implemented counts", context).Series[0].Data.SequenceEqual(unique), "Unique charts must use unique evidence.");
         Check(CmfGeneralQueryService.BuildChart("How many implemented CMFs?", context) == null, "Simple counts must not invent a chart.");
+        string openPlatformsQuestion = "compare the open issues across all platforms with open issues";
+        var openPlatformsContext = new CmfGeneralQueryContext { DateScope = "All dates" };
+        for (int index = 0; index < platforms.Count; index++)
+            foreach (string metric in new[] { "Open", "Implemented", "Pending" })
+            {
+                int count = metric == "Open" ? (index == 0 ? 4 : index == platforms.Count - 1 ? 8 : 0)
+                    : index + (metric == "Implemented" ? 10 : 20);
+                openPlatformsContext.Add(platforms[index], "Summary", new Dictionary<string, string> {
+                    { "Metric", metric }, { "Value", count.ToString() }, { "Unique", Math.Max(0, count - 1).ToString() }
+                });
+            }
+        string openPlatformsSnapshot = serializer.Serialize(openPlatformsContext);
+        var allOpenPlatforms = CmfGeneralQueryService.BuildChart("Compare open, implemented and pending issues across all platforms", openPlatformsContext);
+        Check(allOpenPlatforms.Categories.SequenceEqual(platforms) && allOpenPlatforms.Series[0].Data.Contains(0),
+            "Unqualified all-platform comparisons must retain platforms with zero open issues.");
+        var positivePlatformIndices = Enumerable.Range(0, platforms.Count).Where(index => allOpenPlatforms.Series[0].Data[index] > 0).ToList();
+        var positivePlatforms = positivePlatformIndices.Select(index => platforms[index]).ToList();
+        foreach (string question in new[] { openPlatformsQuestion,
+            "Compare open, implemented and pending issues across all platforms with open issues",
+            "Compare open issues across platforms having open issues",
+            "Compare unique open issues across platforms that have any open CMFs" })
+        {
+            var filtered = CmfGeneralQueryService.BuildChart(question, openPlatformsContext);
+            Check(filtered != null && filtered.Categories.SequenceEqual(positivePlatforms)
+                && filtered.Series.Single(series => series.Name == "Open").Data.All(value => value > 0),
+                "Explicit platforms-with-open-issues comparisons must exclude zero-open categories: " + question);
+            foreach (var series in filtered.Series)
+            {
+                var original = allOpenPlatforms.Series.Single(item => item.Name == series.Name);
+                Check(series.Data.SequenceEqual(positivePlatformIndices.Select(index => original.Data[index]
+                    - (question.Contains("unique") && series.Name != "Pending" ? 1 : 0))),
+                    "Filtering platforms must preserve exact metric values and category alignment: " + series.Name);
+            }
+            foreach (var option in CmfGeneralQueryService.BuildTrendChartOptions(question, filtered))
+                Check(option.Chart.Categories.SequenceEqual(filtered.Categories)
+                    && option.Chart.Series.All(series => series.Data.SequenceEqual(filtered.Series.Single(item => item.Name == series.Name).Data)),
+                    "Every compatible chart type must retain the same filtered platform snapshot.");
+        }
+        int openPlatformLoads = 0;
+        var openPlatformsResult = CmfGeneralQueryService.SuggestTrendCharts(openPlatformsQuestion, platforms[0], null,
+            platforms, (tables, question) => {
+                openPlatformLoads++;
+                Check(tables.SequenceEqual(platforms), "Open-platform filtering must use the full requested scope before selecting positive counts.");
+                return openPlatformsContext;
+            });
+        Check(openPlatformsResult.Success && openPlatformLoads == 1 && openPlatformsResult.ChartOptions.Count > 0
+            && openPlatformsResult.ChartOptions.All(option => option.Chart.Categories.SequenceEqual(positivePlatforms)),
+            "The exact user query must return only positive-open platforms in every suggested chart from one snapshot.");
+        Check(serializer.Serialize(openPlatformsContext) == openPlatformsSnapshot,
+            "Platform filtering must not mutate canonical source counts or evidence scope.");
+        var noOpenPlatforms = new CmfGeneralQueryContext();
+        foreach (string platform in platforms)
+            noOpenPlatforms.Add(platform, "Summary", new Dictionary<string, string> {
+                { "Metric", "Open" }, { "Value", "0" }, { "Unique", "0" }
+            });
+        Check(CmfGeneralQueryService.BuildChart(openPlatformsQuestion, noOpenPlatforms) == null,
+            "A request restricted to platforms with open issues must not fabricate a chart when no platforms qualify.");
+        foreach (string question in new[] {
+            "Compare open issues across all platforms; exclude platforms with no open issues",
+            "Compare open issues across all platforms; omit platforms without open issues",
+            "Compare open counts across only platforms with non-zero open counts",
+            "Compare open counts across platforms with positive open counts",
+            "Compare open counts across platforms where open counts are > 0",
+            "Compare open counts across platforms that do not have zero open issues",
+            "Compare open counts across platforms with open counts greater than 0",
+            "Compare open counts across platforms with more than 0 open issues"
+        })
+        {
+            var filtered = CmfGeneralQueryService.BuildChart(question, openPlatformsContext);
+            Check(filtered != null && filtered.Categories.SequenceEqual(positivePlatforms),
+                "Equivalent presence, threshold and zero-exclusion wording must resolve to the same eligibility predicate: " + question);
+        }
+        var zeroPlatforms = platforms.Except(positivePlatforms).ToList();
+        foreach (string question in new[] {
+            "Compare open across platforms without open issues",
+            "Compare open across platforms with no open issues",
+            "Compare open across platforms with zero open counts",
+            "Compare open across platforms; exclude platforms having open issues",
+            "Compare open across platforms where open = 0"
+        })
+        {
+            var filtered = CmfGeneralQueryService.BuildChart(question, openPlatformsContext);
+            Check(filtered != null && filtered.Categories.SequenceEqual(zeroPlatforms) && filtered.Series.Single().Data.All(value => value == 0),
+                "Absence and exclusion must retain zero-count platforms, not invert the request: " + question);
+        }
+        foreach (string platform in platforms)
+            foreach (string metric in new[] { "Closed", "Total CMFs" })
+            {
+                int index = platforms.IndexOf(platform);
+                int count = metric == "Closed" ? (index % 2) * 3 : index + 50;
+                openPlatformsContext.Add(platform, "Summary", new Dictionary<string, string> {
+                    { "Metric", metric }, { "Value", count.ToString() }, { "Unique", Math.Max(0, count - 1).ToString() }
+                });
+            }
+        openPlatformsSnapshot = serializer.Serialize(openPlatformsContext);
+        foreach (string metric in new[] { "Open", "Implemented", "Closed", "Pending", "Total CMFs" })
+            foreach (bool useUnique in new[] { false, true })
+            {
+                string token = metric == "Total CMFs" ? "accepted" : metric.ToLowerInvariant();
+                string question = "Compare " + (useUnique ? "unique " : "") + token + " across all platforms with non-zero " + token + " counts";
+                var expected = openPlatformsContext.Sources.Where(row => row.Section == "Summary" && row.Values["Metric"] == metric)
+                    .Where(row => int.Parse(row.Values[useUnique && metric != "Pending" ? "Unique" : "Value"]) > 0).ToList();
+                var filtered = CmfGeneralQueryService.BuildChart(question, openPlatformsContext);
+                Check(filtered != null && filtered.Categories.SequenceEqual(expected.Select(row => row.Platform))
+                    && filtered.Series.Single().Name == metric
+                    && filtered.Series.Single().Data.SequenceEqual(expected.Select(row => int.Parse(row.Values[useUnique && metric != "Pending" ? "Unique" : "Value"]))),
+                    "All canonical metrics must share eligibility and population handling; Pending stays a separate queue: " + question);
+            }
+        foreach (var thresholdCase in new[] {
+            new { Condition = "at least 4 open issues", Expected = new[] { 0, platforms.Count - 1 } },
+            new { Condition = "AT   LEAST   4 Open issues", Expected = new[] { 0, platforms.Count - 1 } },
+            new { Condition = "more than 4 open issues", Expected = new[] { platforms.Count - 1 } },
+            new { Condition = "open counts >= 4", Expected = new[] { 0, platforms.Count - 1 } },
+            new { Condition = "open counts == 4", Expected = new[] { 0 } },
+            new { Condition = "open counts exactly 4", Expected = new[] { 0 } },
+            new { Condition = "open counts less than 1", Expected = Enumerable.Range(1, platforms.Count - 2).ToArray() },
+            new { Condition = "at most 0 open issues", Expected = Enumerable.Range(1, platforms.Count - 2).ToArray() },
+            new { Condition = "open counts != 0", Expected = new[] { 0, platforms.Count - 1 } }
+        })
+        {
+            var filtered = CmfGeneralQueryService.BuildChart("Compare pending across all platforms with " + thresholdCase.Condition, openPlatformsContext);
+            Check(filtered != null && filtered.Categories.SequenceEqual(thresholdCase.Expected.Select(index => platforms[index]))
+                && filtered.Series.Single().Name == "Pending"
+                && filtered.Series.Single().Data.SequenceEqual(thresholdCase.Expected.Select(index => index + 20)),
+                "Filter-only metrics must not become plotted series; threshold boundaries must be exact: " + thresholdCase.Condition);
+        }
+        var conjunction = CmfGeneralQueryService.BuildChart("Compare pending across platforms with open > 0 and implemented >= 11", openPlatformsContext);
+        Check(conjunction != null && conjunction.Categories.SequenceEqual(new[] { platforms.Last() })
+            && conjunction.Series.Single().Name == "Pending", "Independent metric predicates must intersect without adding filter-only metrics to the chart.");
+        foreach (string chartType in new[] { "horizontal bar", "pie", "donut", "scatter" })
+        {
+            string question = "Show a " + chartType + " chart of " + (chartType == "scatter" ? "open and implemented" : "open")
+                + " across all platforms; exclude platforms with no open issues";
+            var directChart = CmfGeneralQueryService.BuildTrendChart(question, openPlatformsContext);
+            var directResponse = CmfGeneralQueryService.SuggestTrendCharts(question, platforms[0], null, platforms, (tables, dataQuestion) => openPlatformsContext);
+            Check(directChart != null && directChart.Categories.SequenceEqual(positivePlatforms)
+                && directResponse.Success && directResponse.HasChart && directResponse.Chart.Categories.SequenceEqual(positivePlatforms),
+                "Named chart builders and suggestions must preserve the original eligibility intent: " + chartType);
+        }
+        var filterOnlySuggestion = CmfGeneralQueryService.SuggestTrendCharts("Compare closed across platforms with pending assessments",
+            platforms[0], null, platforms, (tables, question) => openPlatformsContext);
+        Check(filterOnlySuggestion.Success && filterOnlySuggestion.ChartOptions.Any(option => option.Type == "stacked-percent")
+            && filterOnlySuggestion.ChartOptions.All(option => option.Chart.Series.Single().Name == "Closed"),
+            "Filter-only Pending must not disable valid composition types or be combined with accepted counts.");
+        foreach (string question in new[] { openPlatformsQuestion,
+            "Compare open across all platforms; exclude platforms with no open issues",
+            "Compare open across all platforms with non-zero open counts" })
+        {
+            var normalized = CmfGeneralQueryService.BuildTrendChart(question, openPlatformsContext);
+            Check(normalized != null && normalized.Subtitle.Contains("Platform selection: Open > 0 (current summary counts)"),
+                "Equivalent nonnegative count predicates must normalize to identical internal semantics and cohort metadata.");
+        }
+        foreach (string question in new[] {
+            "Compare open across platforms with high open counts",
+            "Compare open across platforms with open > 0 or pending > 0",
+            "Compare open across platforms with open > 0 and open = 0",
+            "Compare open across platforms with open > 8 and open < 4",
+            "Compare open across platforms without open and pending issues",
+            "Compare open across platforms with open and unsupported counts",
+            "Compare open across platforms with open > 1.5",
+            "Compare open across platforms with open -1",
+            "Compare open across platforms with open counts between 1 and 4",
+            "Compare open across all platforms including platforms with no open issues",
+            "Compare open across all platforms; don't filter platforms with no open issues",
+            "Compare open across all platforms, not just platforms with open issues",
+            "Compare open across platforms with more than 999999999999999999 open issues",
+            "Compare open across platforms with open > 0; do not exclude platforms with no open issues"
+        })
+        {
+            var warning = CmfGeneralQueryService.SuggestTrendCharts(question, platforms[0], null, platforms,
+                (tables, dataQuestion) => { throw new Exception("Ambiguous predicates must be rejected before loading data."); });
+            var directWarning = CmfGeneralQueryService.ProcessTrendGraph(question, platforms[0], "Dashboard", null, platforms,
+                (tables, dataQuestion) => { throw new Exception("Direct ambiguous predicates must also avoid data loading."); });
+            Check(!warning.Success && warning.Mode == "chart-warning" && !warning.HasChart && !string.IsNullOrWhiteSpace(warning.Message)
+                && !directWarning.Success && directWarning.Mode == "chart-warning",
+                "Ambiguous, conflicting or unrepresentable filters require clarification, never silent inclusion or exclusion: " + question);
+        }
+        foreach (string badValue in new[] { "", "unknown", "-1" })
+        {
+            var badContext = serializer.Deserialize<CmfGeneralQueryContext>(openPlatformsSnapshot);
+            badContext.Sources.Single(row => row.Platform == platforms[1] && row.Values["Metric"] == "Implemented").Values["Value"] = badValue;
+            Check(CmfGeneralQueryService.BuildChart("Compare implemented across platforms with open > 0", badContext) == null,
+                "Invalid counts on an excluded platform must not be hidden by filtering: " + badValue);
+        }
+        var missingPredicateContext = serializer.Deserialize<CmfGeneralQueryContext>(openPlatformsSnapshot);
+        missingPredicateContext.Sources.RemoveAll(row => row.Platform == platforms[1] && row.Values["Metric"] == "Open");
+        Check(CmfGeneralQueryService.BuildChart("Compare implemented across platforms with open > 0", missingPredicateContext) == null,
+            "Missing predicate evidence is not a zero count.");
+        Check(serializer.Serialize(openPlatformsContext) == openPlatformsSnapshot,
+            "Every direct and suggested filter must leave the canonical context immutable.");
         var graphContext = new CmfGeneralQueryContext { DateScope = "All dates" };
         foreach (var metric in new[] { new { Name = "Open", Count = 3 }, new { Name = "Implemented", Count = 4 },
             new { Name = "Closed", Count = 2 }, new { Name = "Total CMFs", Count = 10 }, new { Name = "Pending", Count = 7 } })
@@ -745,6 +1101,47 @@ public static class DebugSummaryServiceTests
         var agingDonut = CmfGeneralQueryService.BuildTrendChart("Show a donut chart of pending aging", graphContext);
         Check(agingDonut != null && agingDonut.Series[0].Data.Sum() == 7 && agingDonut.Categories.Contains("Unknown request date"),
             "Age distributions must retain missing/future request dates and reconcile with Pending.");
+        var crossBuilderContext = new CmfGeneralQueryContext { DateScope = "All dates", CapturedAt = "fixture" };
+        foreach (string label in new[] { "Active", "Zero" })
+            foreach (var sourceRow in graphContext.Sources)
+            {
+                var values = new Dictionary<string, string>(sourceRow.Values);
+                if (label == "Zero" && sourceRow.Section == "Summary" && values["Metric"] == "Open")
+                {
+                    values["Value"] = "0";
+                    values["Unique"] = "0";
+                }
+                crossBuilderContext.Add(label, sourceRow.Section, values);
+            }
+        string crossBuilderSnapshot = serializer.Serialize(crossBuilderContext);
+        foreach (string question in new[] {
+            "Show a stacked bar chart of statuses across platforms with open > 0",
+            "Show a donut chart of accepted statuses across platforms with open > 0",
+            "Show an alluvial chart of accepted statuses across platforms with open > 0",
+            "Show a horizontal graph of total CMFs by component across platforms with open > 0",
+            "Show a donut chart of total CMFs by component across platforms with open > 0",
+            "Show a scatter plot of open and pending by component across platforms with open > 0",
+            "Show a donut chart of pending aging across platforms with open > 0",
+            "Show an area chart of open backlog for the last 4 weeks across platforms with open > 0",
+            "Show weekly accepted and closed events for the last 4 weeks across platforms with open > 0",
+            "Show a combo chart of weekly CMF events across platforms with open > 0"
+        })
+        {
+            var filtered = CmfGeneralQueryService.BuildTrendChart(question, crossBuilderContext);
+            var expected = CmfGeneralQueryService.BuildTrendChart(question, graphContext);
+            Check(filtered != null && expected != null && filtered.Categories.SequenceEqual(expected.Categories.Select(category =>
+                category.StartsWith("NVL-H / ", StringComparison.Ordinal) ? category.Replace("NVL-H / ", "Active / ")
+                : category == "NVL-H" ? "Active" : category)) && filtered.Series.Count == expected.Series.Count,
+                "Current-summary eligibility must consistently select platform sources in status, dimensional, aging and temporal builders: " + question);
+            for (int index = 0; index < filtered.Series.Count; index++)
+                Check(filtered.Series[index].Data.SequenceEqual(expected.Series[index].Data)
+                    && !filtered.Series[index].Name.Contains("Zero"), "Cross-builder selection must preserve exact series data without zero-platform leakage.");
+            var response = CmfGeneralQueryService.SuggestTrendCharts(question, platforms[0], null, platforms, (tables, dataQuestion) => crossBuilderContext);
+            Check(response.Success && (response.HasChart ? response.Chart.Series.Count == filtered.Series.Count
+                : response.ChartOptions.All(option => option.Chart.Series.Count == filtered.Series.Count)),
+                "Direct and suggested cross-builder routes must use identical eligibility: " + question);
+        }
+        Check(serializer.Serialize(crossBuilderContext) == crossBuilderSnapshot, "Cross-builder filtering must leave every original source and metadata value unchanged.");
         var alluvial = CmfGeneralQueryService.BuildTrendChart("Show an alluvial chart of accepted statuses", graphContext);
         Check(alluvial.ChartType == "alluvial" && alluvial.Series[0].Data.Sum() == 10 && !alluvial.Categories.Contains("Pending")
             && alluvial.Subtitle.Contains("not transition history"), "Alluvial status distributions must preserve the accepted population and label current-state semantics.");

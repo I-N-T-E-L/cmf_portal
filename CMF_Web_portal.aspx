@@ -27767,10 +27767,8 @@ td:nth-child(odd), th:nth-child(odd) {
                     msgDiv.setAttribute('title', warningReason);
                     msgDiv.setAttribute('tabindex', '0');
                 }
-                if (feature !== 'trend' || isWarning) {
-                    warningText.textContent = warningReason;
-                    msgDiv.appendChild(warningText);
-                }
+                warningText.textContent = warningReason;
+                msgDiv.appendChild(warningText);
             } else {
                 msgDiv.innerHTML = feature !== 'trend' && text ? renderCmfPulseMessageText(text) : '';
                 if (feature !== 'trend') addCmfPulseTableCopyButtons(msgDiv);
