@@ -2855,7 +2855,7 @@ function createDrawer(response) {
     return { context, elements, requests };
 }
 
-test('CMF Analysis exposes low-confidence guideline explanations only on borderline metrics', () => {
+test('CMF Analysis omits low-confidence guideline label on metric chips', () => {
     const context = vm.createContext({
         escapeHtml: value => String(value).replace(/</g, '&lt;').replace(/>/g, '&gt;'),
         normalizeDimensionScore: value => value,
@@ -2874,10 +2874,8 @@ test('CMF Analysis exposes low-confidence guideline explanations only on borderl
             MatchConfidence: 'Direct' }
     ];
     const html = context.renderCmfMetricChips(rules);
-    assert.equal((html.match(/Low Confidence/g) || []).length, 1);
-    assert.match(html, /role="tooltip">No guideline for &lt;display loss&gt;/);
-    rules[0].MatchConfidence = 'Direct';
-    assert.doesNotMatch(context.renderCmfMetricChips(rules), /Low Confidence/);
+    assert.doesNotMatch(html, /Low Confidence/);
+    assert.doesNotMatch(html, /cmf-borderline-badge/);
 });
 
 test('SQA details and Back preserve the existing AI Recommendation and follow-up panel', () => {

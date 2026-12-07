@@ -28544,15 +28544,9 @@ td:nth-child(odd), th:nth-child(odd) {
                     key = factor.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
                 }
                 seenFactors[key] = true;
-                var isBorderline = String(rule.MatchConfidence || '').trim().toLowerCase() === 'borderline';
-                var borderlineTip = String(rule.BorderlineNote || '').trim() || 'No direct match in active scoring guidelines';
-                var borderlineBadge = isBorderline
-                    ? '<span class="cmf-borderline-badge" tabindex="0">Low Confidence<span class="cmf-borderline-tooltip" role="tooltip">' + escapeHtml(borderlineTip) + '</span></span>'
-                    : '';
                 html += '<div class="cmf-assistant-metric-chip ' + escapeHtml(getCmfMetricScoreClass(score)) + '">';
                 html += '<div class="cmf-assistant-metric-main"><span class="cmf-assistant-metric-name">' + escapeHtml(buildCmfMetricDisplayName(rule)) + '</span><span class="cmf-assistant-metric-value">' + escapeHtml(score) + '/4</span></div>';
                 html += '<div class="cmf-assistant-metric-factor">' + escapeHtml(factor) + '</div>';
-                if (borderlineBadge) html += '<div>' + borderlineBadge + '</div>';
                 html += '</div>';
             }
             return html + '</div>';
