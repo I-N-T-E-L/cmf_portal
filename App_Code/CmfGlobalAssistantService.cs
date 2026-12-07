@@ -21,6 +21,7 @@ public sealed class CmfPulseChartSeries
     public string Platform { get; set; }
     public string Metric { get; set; }
     public List<int> Data { get; set; }
+    public List<decimal?> NumericData { get; set; }
 }
 
 public sealed class CmfPulseChartPayload

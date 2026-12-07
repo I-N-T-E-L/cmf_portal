@@ -637,7 +637,7 @@ test('Pulse clear history is isolated to the active chat and disposes its resour
         view.context.window._cmfPulseFeedbackPrompts = { 1: { prompt: 'Clear this' }, 2: { prompt: 'Keep other feedback' } };
         view.context.clearCmfPulseHistory();
         assert.equal(state.history.length, 0);
-        assert.deepEqual(container.children, [view.element('cmfPulseMessageActions')]);
+        assert.deepEqual(container.children, []);
         assert.equal(container.scrollTop, 0);
         assert.equal(chartsDisposed, 1);
         assert.equal(downloadsDisposed, 1);
@@ -659,9 +659,16 @@ test('Pulse clear history button hides for empty chats, is chat-only, accessible
         view.context.setCmfPulseFeature(feature);
         const state = view.context.getCmfPulseFeatureState(feature);
         const button = view.element('cmfPulseClearBtn');
-        assert.equal(button.hidden, feature === 'ppt');
+        assert.equal(button.hidden, true);
         assert.equal(button.disabled, false);
-        assert.equal(button.attributes['aria-label'], feature === 'trend' ? 'Clear Trend Graph history' : 'Clear General Query history');
+        assert.equal(button.attributes['aria-label'], feature === 'trend' ? 'Refresh Trend Graph history' : 'Refresh General Query history');
+        if (feature !== 'ppt') {
+            const message = view.context.document.createElement('div');
+            message.className = 'cmf-pulse-msg';
+            view.element('cmfPulseMessages' + (feature === 'general' ? '' : '_trend')).appendChild(message);
+        }
+        view.context.syncCmfPulseSubmitButton();
+        assert.equal(button.hidden, feature === 'ppt');
         state.busy = true;
         view.context.syncCmfPulseSubmitButton();
         assert.equal(button.disabled, true);
@@ -674,52 +681,66 @@ test('Pulse clear history button hides for empty chats, is chat-only, accessible
     view.context.clearCmfPulseHistory();
     assert.equal(view.context.getCmfPulseFeatureState('ppt').history.length, 1);
     assert.match(source, /id="cmfPulseClearBtn"[^>]*type=|type="button"[^>]*id="cmfPulseClearBtn"/);
-    assert.match(source, /id="cmfPulseClearBtn"[^>]*onclick="clearCmfPulseHistory\(\)"[^>]*aria-label="Clear General Query history"><i class="fas fa-trash" aria-hidden="true">/);
+    assert.match(source, /id="cmfPulseClearBtn"[^>]*onclick="clearCmfPulseHistory\(\)"[^>]*aria-label="Refresh General Query history"[^>]*><i class="fas fa-sync-alt" aria-hidden="true">/);
     assert.match(source, /\.cmf-pulse-clear-btn\[hidden\]\s*\{\s*display:\s*none;/);
-    assert.match(source, /\.cmf-pulse-messages:not\(:has\(> \.cmf-pulse-msg\)\) \.cmf-pulse-message-actions\s*\{\s*display:\s*none;/);
+    assert.match(source, /clearButton\.hidden = !container \|\| !container\.querySelector\('\.cmf-pulse-msg'\)/);
 });
 
-test('Pulse clear control stays inside the active message area across tab switches and repeated clears', () => {
+test('Pulse clear refresh control stays in the active tab corner across switches and repeated clears', () => {
     const view = createPulseFeatures();
     const actions = view.element('cmfPulseMessageActions');
     const button = actions.appendChild(view.element('cmfPulseClearBtn'));
     for (const feature of ['general', 'trend', 'general', 'trend']) {
         view.context.setCmfPulseFeature(feature);
         const container = view.element('cmfPulseMessages' + (feature === 'general' ? '' : '_trend'));
-        assert.equal(container.firstChild, actions);
+        assert.equal(actions.parentNode, view.element('cmfPulseTabSlot_' + feature));
         assert.equal(button.parentNode, actions);
-        container.appendChild(view.context.document.createElement('div'));
+        const message = view.context.document.createElement('div');
+        message.className = 'cmf-pulse-msg';
+        container.appendChild(message);
+        view.context.syncCmfPulseSubmitButton();
+        assert.equal(button.hidden, false);
         view.context.clearCmfPulseHistory();
         view.context.clearCmfPulseHistory();
-        assert.deepEqual(container.children, [actions]);
+        assert.deepEqual(container.children, []);
+        assert.equal(button.hidden, true);
+        assert.equal(actions.parentNode, view.element('cmfPulseTabSlot_' + feature));
         assert.equal(button.parentNode, actions);
     }
     const general = source.slice(source.indexOf('<section id="cmfPulsePanel_general"'), source.indexOf('<section id="cmfPulsePanel_ppt"'));
-    assert.match(general, /id="cmfPulseMessages"[^>]*>\s*<div id="cmfPulseMessageActions"[^>]*>\s*<button[^>]*id="cmfPulseClearBtn"/);
+    assert.doesNotMatch(general, /cmfPulseClearBtn|cmfPulseMessageActions/);
+    const navigation = source.slice(source.indexOf('<div class="cmf-insights cmf-pulse-feature-navigation">'), source.indexOf('<section id="cmfPulsePanel_general"'));
+    assert.match(navigation, /id="cmfPulseTabSlot_general"[\s\S]*?id="cmfPulseMessageActions"[\s\S]*?id="cmfPulseClearBtn"/);
+    assert.match(navigation, /id="cmfPulseTabSlot_trend"/);
     const composer = source.slice(source.indexOf('<div class="cmf-pulse-input-bar">'), source.indexOf('</aside>', source.indexOf('<div class="cmf-pulse-input-bar">')));
     assert.doesNotMatch(composer, /cmfPulseClearBtn|cmfPulseMessageActions/);
-    assert.match(source, /\.cmf-pulse-message-actions\s*\{[^}]*position:\s*sticky;[^}]*justify-content:\s*flex-start;/);
+    assert.match(source, /\.cmf-pulse-message-actions\s*\{[^}]*position:\s*absolute;[^}]*right:\s*4px;[^}]*justify-content:\s*flex-end;/);
     const overlay = source.match(/^    \.cmf-pulse-message-actions\s*\{([^}]*)\}/m)[1];
-    assert.match(overlay, /height:\s*0;/);
-    assert.match(overlay, /min-height:\s*0;/);
-    assert.match(overlay, /margin:\s*0 0 -12px;/);
+    assert.match(overlay, /top:\s*0;/);
+    assert.match(overlay, /margin:\s*0;/);
     assert.match(overlay, /padding:\s*0;/);
     assert.match(overlay, /background:\s*transparent;/);
-    assert.match(overlay, /pointer-events:\s*none;/);
     assert.doesNotMatch(source, /#cmfPulseMessages_trend \.cmf-pulse-message-actions\s*\{/);
-    assert.match(source, /\.cmf-pulse-clear-btn\s*\{[^}]*border:\s*1px solid #b8c8d8;[^}]*background:\s*transparent;[^}]*pointer-events:\s*auto;/);
-    assert.match(source, /\.cmf-pulse-clear-btn:hover:not\(:disabled\)\s*\{[^}]*background:\s*#fff1f0;[^}]*border-color:\s*#f0b4ae;/);
+    assert.match(source, /\.cmf-pulse-clear-btn\s*\{[^}]*border:\s*0;[^}]*border-radius:\s*0;[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*pointer-events:\s*auto;/);
+    assert.match(source, /\.cmf-pulse-clear-btn:hover:not\(:disabled\)\s*\{[^}]*background:\s*transparent;/);
 });
 
 test('Pulse clear history resets follow-up context for the next request and cannot clear an in-flight reply', async () => {
     for (const feature of ['general', 'trend']) {
         const view = createPulseConversation();
+        const appendMessage = view.context.appendCmfPulseMessage;
+        view.context.appendCmfPulseMessage = (...args) => {
+            const node = appendMessage(...args);
+            view.element('cmfPulseMessages' + (args[7] === 'general' ? '' : '_trend')).appendChild(node);
+            return node;
+        };
         view.context.setCmfPulseFeature(feature);
         const state = view.context.getCmfPulseFeatureState(feature);
         state.history.push({ Role: 'user', Text: 'Old HSD context' });
         view.context.clearCmfPulseHistory();
         const reply = view.context.sendCmfPulsePrompt('Start a fresh conversation');
         assert.deepEqual(view.requests[0].payload.history, []);
+        assert.equal(view.element('cmfPulseClearBtn').hidden, false);
         assert.equal(view.element('cmfPulseClearBtn').disabled, true);
         const history = state.history;
         view.context.clearCmfPulseHistory();
@@ -1238,7 +1259,7 @@ test('Pulse Trend chart choices generate multiple selected charts from one reque
     view.context.clearCmfPulseHistory();
     await view.context.sendCmfPulsePrompt();
     assert.equal(view.context.getCmfPulseFeatureState('trend').history.length, 0);
-    assert.equal(view.element('cmfPulseMessages_trend').children.length, 1);
+    assert.equal(view.element('cmfPulseMessages_trend').children.length, 0);
 });
 
 test('Pulse Trend supersedes previous suggestions for direct charts and failed queries without affecting General Query', async () => {
@@ -1489,6 +1510,16 @@ test('Pulse Trend renders actual line and Sankey types at high resolution and ex
     assert.equal(anchor.download, 'CMF_Trend_Graph.png');
     assert.equal(clicks, 1);
 });
+
+function createEditableChartExportContext() {
+    const context = vm.createContext({ console, Buffer, Blob, TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, setTimeout, clearTimeout });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'pptxgenjs-4.0.1.bundle.js'), 'utf8'), context);
+    context.window = context;
+    vm.runInContext(source.match(/        function isCmfPulseChartPayloadValid\([^)]*\) \{[\s\S]*?\r?\n        \}/)[0] + '\n'
+        + source.match(/        function getCmfPulseChartColors\([^)]*\) \{[\s\S]*?\r?\n        \}/)[0] + '\n'
+        + fs.readFileSync(path.join(__dirname, '..', 'cmf-chart-export.js'), 'utf8'), context);
+    return context;
+}
 
 test('Pulse corporate chart renderers select every explicit style without mutating canonical counts', () => {
     const render = source.match(/        function renderCmfPulseInlineChart\([^)]*\) \{[\s\S]*?\r?\n        \}/);
@@ -1976,7 +2007,14 @@ test('Pulse visual generation belongs to the dedicated Trend Graph route, never 
     assert.ok(start >= 0 && trend > start);
     assert.match(general, /AskGlobalPortalAssistant\(string prompt, string platform, string activeTab, List<CmfGlobalAssistantTurn> history\)/);
     assert.doesNotMatch(general, /StartsWith|ProcessTrendGraph|CmfGlobalAssistantService\.ProcessQuery/);
-    assert.match(server.slice(trend), /CmfGeneralQueryService\.ProcessTrendGraph\(/);
+    assert.match(server.slice(trend), /CmfGeneralQueryService\.SuggestTrendChartsWithIntent\(/);
+    assert.doesNotMatch(server.slice(trend), /AskPortalTrendGraphLegacy|SuggestPortalTrendChartsLegacy|CmfGeneralQueryService\.ProcessTrendGraph\(/);
+    const modelService = fs.readFileSync(path.join(__dirname, '..', '..', 'App_Code', 'AiSummaryService.cs'), 'utf8');
+    for (const method of ['TryInterpretPortalRequest', 'TryAnswerPortalQuestion']) {
+        const implementation = modelService.match(new RegExp('public static bool ' + method + '\\([\\s\\S]*?\\r?\\n    \\}'));
+        assert.ok(implementation, method + ' must remain available.');
+        assert.match(implementation[0], /null, cancellation, true, false\);/, method + ' must disable backup-model fallback.');
+    }
     assert.match(source, /if \(feature === 'trend' && chartPayload/);
 });
 
@@ -2508,6 +2546,7 @@ test('Pulse PPT selection changes and close immediately abort pending preparatio
 test('Pulse replies have no optional feedback bar; Trend retains chart downloads and PPT uses the action slot', () => {
     const definition = source.match(/        function appendCmfPulseMessage\([^)]*\) \{[\s\S]*?\r?\n        \}/);
     assert.ok(definition);
+    const chartExport = createEditableChartExportContext().CMFChartExport;
     for (const feature of ['ppt', 'general', 'trend']) {
         for (const pptxUrl of ['', 'report.pptx']) {
             const view = createPulseFeatures();
@@ -2522,10 +2561,11 @@ test('Pulse replies have no optional feedback bar; Trend retains chart downloads
             if (feature === 'trend' && !pptxUrl) {
                 view.context.echarts = {};
                 view.context.setTimeout = () => {};
+                view.context.window.CMFChartExport = chartExport;
             }
             vm.runInContext(definition[0], view.context);
             const message = view.context.appendCmfPulseMessage('assistant', feature === 'trend' ? '' : 'Result',
-                feature === 'trend' && !pptxUrl ? { Categories: ['NVL-H'], Series: [{ Name: 'Open', Data: [3] }] } : null,
+                feature === 'trend' && !pptxUrl ? { ChartType: 'bar', Categories: ['NVL-H'], Series: [{ Name: 'Open', Data: [3] }] } : null,
                 pptxUrl, 'report.pptx', 'Original request', 'NVL-H', feature, 6);
             if (feature === 'ppt') {
                 const result = view.element('cmfPulsePptDownload');
@@ -2555,8 +2595,19 @@ test('Pulse replies have no optional feedback bar; Trend retains chart downloads
                 assert.equal(message.className.includes('is-graph'), true);
                 const chart = message.children.find(child => child.className === 'cmf-pulse-chart-card');
                 assert.ok(chart);
-                assert.match(chart.innerHTML, /Download graph as PNG/);
+                assert.match(chart.innerHTML, /aria-haspopup="menu"/);
+                assert.match(chart.innerHTML, /PNG image/);
+                assert.match(chart.innerHTML, /Editable PowerPoint/);
                 assert.match(chart.innerHTML, /cmf-pulse-chart-canvas/);
+                for (const type of ['sankey', 'alluvial', 'unsupported']) {
+                    const flowMessage = view.context.appendCmfPulseMessage('assistant', '',
+                        { ChartType: type, Categories: ['NVL-H'], Series: [{ Name: 'Open', Data: [3] }] },
+                        '', '', '', '', 'trend');
+                    const flowCard = flowMessage.children.find(child => child.className === 'cmf-pulse-chart-card');
+                    assert.match(flowCard.innerHTML, /PNG image/, type);
+                    assert.doesNotMatch(flowCard.innerHTML, /Editable PowerPoint|fa-file-powerpoint|\'pptx\'/, type);
+                    assert.match(flowCard.innerHTML, /cmf-pulse-chart-canvas/, type);
+                }
             }
             assert.equal(message.children.filter(child => child.className === 'cmf-pulse-pptx-card').length, pptxUrl ? 1 : 0);
             assert.equal(message.className.includes('is-pptx'), !!pptxUrl);
