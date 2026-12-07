@@ -11107,50 +11107,25 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
     [WebMethod(EnableSession = true)]
     public static CmfGlobalAssistantResponse AskPortalTrendGraph(string prompt, string platform, string activeTab, List<CmfGlobalAssistantTurn> history, string dashboardContext, List<string> contentSections)
     {
-        try
+        const string prefix = "Create a trend graph for this request: ";
+        string question = (prompt ?? string.Empty).StartsWith(prefix, StringComparison.Ordinal) ? prompt.Substring(prefix.Length) : prompt;
+        var response = CmfGeneralQueryService.SuggestTrendChartsWithIntent(question, NormalizePlatformForLookup(platform), history,
+            CmfPlatformCatalog.GetAllPlatformTables().ToList(), (tables, intent) => BuildGeneralQueryContext(tables, intent, true));
+        if (response.Success && response.Mode == "chart-options" && response.ChartOptions != null && response.ChartOptions.Count > 0)
         {
-            const string prefix = "Create a trend graph for this request: ";
-            string question = (prompt ?? string.Empty).StartsWith(prefix, StringComparison.Ordinal) ? prompt.Substring(prefix.Length) : prompt;
-            var warning = CmfGeneralQueryService.ValidateTrendChartRequest(question);
-            if (warning != null) return warning;
-            string resolvedPlatform = NormalizePlatformForLookup(platform);
-            if (CmfGeneralQueryService.SupportsTrendChart(question))
-                return CmfGeneralQueryService.ProcessTrendGraph(question, resolvedPlatform, activeTab, history,
-                    CmfPlatformCatalog.GetAllPlatformTables().ToList(), (tables, text) => BuildGeneralQueryContext(tables, text, true));
-            var response = CmfGlobalAssistantService.ProcessQuery(prefix + question, resolvedPlatform, activeTab, history, dashboardContext, null, null, BuildPulsePortalTableSections, chartOnly: true);
-            if (!response.Success || !response.HasChart || response.Chart == null || response.HasPptx)
-                return new CmfGlobalAssistantResponse { Success = false, UnsupportedRequest = true,
-                    Message = response.Success ? "No supported graph is available for this request. Try a backlog, weekly flow or platform comparison graph." : response.Message };
-            response.Answer = string.Empty;
-            return response;
+            response.Chart = response.ChartOptions[0].Chart;
+            response.HasChart = true;
+            response.Mode = "chart";
+            response.ChartOptions = null;
         }
-        catch (Exception ex)
-        {
-            return CmfGeneralQueryService.Failure("data", ex);
-        }
+        return response;
     }
 
     [WebMethod(EnableSession = true)]
     public static CmfGlobalAssistantResponse SuggestPortalTrendCharts(string prompt, string platform, string activeTab, List<CmfGlobalAssistantTurn> history)
     {
-        try
-        {
-            var warning = CmfGeneralQueryService.ValidateTrendChartRequest(prompt);
-            if (warning != null) return warning;
-            if (!CmfGeneralQueryService.SupportsTrendChart(prompt) && Regex.IsMatch(prompt ?? string.Empty,
-                @"\b(dispositions?|approved|incomplete|duplicates?|cmf_(?:ok|incomplete|duplicate|reject|ask))\b", RegexOptions.IgnoreCase))
-            {
-                var legacy = AskPortalTrendGraph(prompt, platform, activeTab, history, string.Empty, null);
-                if (!legacy.Success) return legacy;
-                return CmfGeneralQueryService.CompleteTrendChartRequest(prompt, legacy.Chart, legacy.ScopeLabel);
-            }
-            return CmfGeneralQueryService.SuggestTrendCharts(prompt, NormalizePlatformForLookup(platform), history,
-                CmfPlatformCatalog.GetAllPlatformTables().ToList(), (tables, question) => BuildGeneralQueryContext(tables, question, true));
-        }
-        catch (Exception ex)
-        {
-            return CmfGeneralQueryService.Failure("data", ex);
-        }
+        return CmfGeneralQueryService.SuggestTrendChartsWithIntent(prompt, NormalizePlatformForLookup(platform), history,
+            CmfPlatformCatalog.GetAllPlatformTables().ToList(), (tables, intent) => BuildGeneralQueryContext(tables, intent, true));
     }
 
     private static CmfGeneralQueryContext BuildGeneralQueryContext(List<string> tables, string question)
@@ -11209,6 +11184,12 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
             AddGeneralQueryTable(context, label, "Design Summary", snapshot.DesignSummary);
             AddGeneralQueryTable(context, label, "Pending Summary", snapshot.PendingSummary);
             AddGeneralQueryTable(context, label, "Milestone Summary", snapshot.MilestoneSummary);
+            if (intent.IndicatorSections.Contains("Ingredient Indicator"))
+                CmfGeneralQueryService.AddIndicatorEvidence(context, label, "Ingredient Indicator", portal.LoadIngredientIndicatorData(table), portal.IsOverallDashboardPlatform(table));
+            if (intent.IndicatorSections.Contains("Design Indicator"))
+                CmfGeneralQueryService.AddIndicatorEvidence(context, label, "Design Indicator", portal.LoadDesignIndicatorData(table), portal.IsOverallDashboardPlatform(table));
+            if (intent.IndicatorSections.Contains("OEM Indicator"))
+                CmfGeneralQueryService.AddIndicatorEvidence(context, label, "OEM Indicator", portal.LoadOemIndicatorData(table), portal.IsOverallDashboardPlatform(table));
             if (intent.NeedsRecords)
                 portal.AddGeneralQueryRecordEvidence(context, label, table, intent,
                     int.Parse(snapshot.SummaryFacts.Single(fact => fact.Label == "Total CMFs").Value, CultureInfo.InvariantCulture),
@@ -11294,13 +11275,17 @@ WHERE CAST(main.cp_id AS VARCHAR(50)) = @lookupIssueId", connection))
         {
             connection.Open();
             string issueSource = BuildSummaryIssueComponentSourceSql(platform, true, false, false, true);
-            using (SqlCommand command = CmfPlatformCatalog.CreateReadCommand("SELECT * FROM (" + issueSource + ") AS general_issue_src", connection))
+            string eventOffsets = string.Join(", ", new[] { "date_cmf_decided", "closed_date" }.Select(field =>
+                "CASE WHEN TRY_CAST(general_issue_src.[" + field + "] AS DATE) <= CAST(GETDATE() AS DATE) THEN DATEDIFF(WEEK, TRY_CAST(general_issue_src.[" + field
+                + "] AS DATE), CAST(GETDATE() AS DATE)) END AS [" + (field == "closed_date" ? "closure" : "acceptance") + "_week_offset]"));
+            using (SqlCommand command = CmfPlatformCatalog.CreateReadCommand("SELECT general_issue_src.*, " + eventOffsets + " FROM (" + issueSource + ") AS general_issue_src", connection))
             using (SqlDataReader reader = command.ExecuteReader())
                 while (reader.Read()) issues.Add(ReadGeneralQueryRecord(reader));
             string pendingSource = BuildPendingAskSourceSql(connection, platform, "general_pending_src");
             if (!string.IsNullOrWhiteSpace(pendingSource))
             {
-                string sql = @"SELECT general_pending_src.*, issue.customer_company, issue.promoted_id, issue.priority,
+                string sql = @"SELECT general_pending_src.*, DATEDIFF(DAY, TRY_CAST(general_pending_src.date_cmf_ask AS DATE), CAST(GETDATE() AS DATE)) AS pending_age_days,
+issue.customer_company, issue.promoted_id, issue.priority,
 issue.regression, issue.repro_on_rvp, issue.los, issue.drivers, issue.idst, issue.ww_submitted, issue.unavailable_fields,
 " + string.Join(", ", GeneralQueryOptionalFields.Select(field => "issue.[" + field + "] AS [issue_" + field + "]")) + @"
 FROM " + pendingSource + @"
@@ -14767,10 +14752,30 @@ firstPatternCaseStatements +
         return DefaultPlatformTable;
     }
 
+    private static string BuildIndicatorTptSampleSql(string tableSource, string dimension, bool includeDuplicates)
+    {
+        string cohort = " FROM " + tableSource + " WHERE sysdebug LIKE('%customer_must_fix%') AND " + dimension + " = A." + dimension;
+        return "(SELECT COUNT(CAST(days_active AS INT))" + cohort
+            + " AND cmf_request IN(" + (includeDuplicates ? "'cmf_ok', 'cmf_duplicate'" : "'cmf_ok'") + ")) AS crit_tpt_samples, "
+            + "(SELECT COUNT(DATEDIFF(DAY, ISNULL(date_cmf_ask, date_cmf_decided), date_cmf_decided))" + cohort
+            + " AND TRY_CAST(date_cmf_decided AS DATE) IS NOT NULL) AS disp_tpt_samples, "
+            + "(SELECT COUNT(CASE WHEN TRY_CAST(implemented_date AS DATE) < TRY_CAST(date_cmf_decided AS DATE) THEN 0 "
+            + "ELSE DATEDIFF(DAY, ISNULL(date_cmf_decided, implemented_date), implemented_date) END)" + cohort
+            + " AND TRY_CAST(implemented_date AS DATE) IS NOT NULL) AS resolve_tpt_samples, ";
+    }
+
     private void BindGridView_design_summary(string filtervalue = null)
     {
+        DataTable dt = LoadDesignIndicatorData(ResolveSummaryQuickLinkPlatform());
+        GridView_design_summary.DataSource = dt;
+        GridView_design_summary.DataBind();
+        GridView_design_indicator_modal.DataSource = dt;
+        GridView_design_indicator_modal.DataBind();
+    }
+
+    private DataTable LoadDesignIndicatorData(string summaryPlatform)
+    {
         string connectionString = CmfAssistantConfigService.ResolveDatabaseConnectionString();
-        string summaryPlatform = ResolveSummaryQuickLinkPlatform();
         bool isOverallSummary = IsOverallDashboardPlatform(summaryPlatform);
 
         if (isOverallSummary)
@@ -14802,6 +14807,9 @@ SELECT
     ISNULL(AVG(CAST(CASE WHEN ask_date IS NOT NULL AND implemented_date IS NOT NULL AND implemented_date >= ask_date THEN DATEDIFF(DAY, ask_date, implemented_date) END AS DECIMAL(10, 2))), 0) AS crit_tpt,
     CAST(0 AS DECIMAL(10, 2)) AS disp_tpt,
     ISNULL(AVG(CAST(CASE WHEN ask_date IS NOT NULL AND implemented_date IS NOT NULL AND implemented_date >= ask_date THEN DATEDIFF(DAY, ask_date, implemented_date) END AS DECIMAL(10, 2))), 0) AS resolve_tpt,
+    COUNT(CASE WHEN ask_date IS NOT NULL AND implemented_date IS NOT NULL AND implemented_date >= ask_date THEN 1 END) AS crit_tpt_samples,
+    CAST(0 AS INT) AS disp_tpt_samples,
+    COUNT(CASE WHEN ask_date IS NOT NULL AND implemented_date IS NOT NULL AND implemented_date >= ask_date THEN 1 END) AS resolve_tpt_samples,
     CASE
         WHEN SUM(CASE WHEN cmf_request_norm IN ('cmf_ok', 'cmf_duplicate') AND sysdebug_norm LIKE '%customer_must_fix%' THEN 1 ELSE 0 END) = 0 THEN 'N/A'
         ELSE
@@ -14932,14 +14940,9 @@ ORDER BY Total_CMF_Approved DESC";
                 sda.Fill(dt);
                 NormalizeDashboardMissingValues(dt);
 
-                GridView_design_summary.DataSource = dt;
-                GridView_design_summary.DataBind();
-
-                GridView_design_indicator_modal.DataSource = dt;
-                GridView_design_indicator_modal.DataBind();
+                return dt;
             }
 
-            return;
         }
 
         string selectedPlatform = FilterDashboardTableSource(summaryPlatform) + " AS dated_summary";
@@ -14954,7 +14957,7 @@ ORDER BY Total_CMF_Approved DESC";
                                     WHEN A.customer_detail IS NULL OR A.customer_detail = '' THEN 'unassigned'
                                     ELSE A.customer_detail
                                 END AS Design,  
-                                " + swImageFreezeSelect + @" 
+                                " + swImageFreezeSelect + BuildIndicatorTptSampleSql(selectedPlatform, "customer_detail", true) + @" 
                                  
                                 (SELECT COUNT(cp_id)
                                  FROM " + selectedPlatform + @"
@@ -15162,11 +15165,7 @@ ORDER BY Total_CMF_Approved DESC";
                     sda.Fill(dt);
                     NormalizeDashboardMissingValues(dt);
 
-                    GridView_design_summary.DataSource = dt;
-                    GridView_design_summary.DataBind();
-
-                    GridView_design_indicator_modal.DataSource = dt;
-                    GridView_design_indicator_modal.DataBind();
+                    return dt;
                 }
             }
 
@@ -17605,8 +17604,16 @@ ORDER BY
 
     private void BindGridView_component_summary(string filtervalue = null)
     {
+        DataTable dt = LoadIngredientIndicatorData(ResolveSummaryQuickLinkPlatform());
+        GridView_component_summary.DataSource = dt;
+        GridView_component_summary.DataBind();
+        GridView_ingredient_indicator_modal.DataSource = dt;
+        GridView_ingredient_indicator_modal.DataBind();
+    }
+
+    private DataTable LoadIngredientIndicatorData(string summaryPlatform)
+    {
         string connectionString = CmfAssistantConfigService.ResolveDatabaseConnectionString();
-        string summaryPlatform = ResolveSummaryQuickLinkPlatform();
         bool isOverallSummary = IsOverallDashboardPlatform(summaryPlatform);
 
         if (isOverallSummary)
@@ -17631,6 +17638,9 @@ SELECT
     ISNULL(AVG(CAST(CASE WHEN ask_date IS NOT NULL AND implemented_date IS NOT NULL AND implemented_date >= ask_date THEN DATEDIFF(DAY, ask_date, implemented_date) END AS DECIMAL(10, 2))), 0) AS crit_tpt,
     CAST(0 AS DECIMAL(10, 2)) AS disp_tpt,
     ISNULL(AVG(CAST(CASE WHEN ask_date IS NOT NULL AND implemented_date IS NOT NULL AND implemented_date >= ask_date THEN DATEDIFF(DAY, ask_date, implemented_date) END AS DECIMAL(10, 2))), 0) AS resolve_tpt,
+    COUNT(CASE WHEN ask_date IS NOT NULL AND implemented_date IS NOT NULL AND implemented_date >= ask_date THEN 1 END) AS crit_tpt_samples,
+    CAST(0 AS INT) AS disp_tpt_samples,
+    COUNT(CASE WHEN ask_date IS NOT NULL AND implemented_date IS NOT NULL AND implemented_date >= ask_date THEN 1 END) AS resolve_tpt_samples,
     CASE
         WHEN SUM(CASE WHEN cmf_request_norm = 'cmf_ok' AND sysdebug_norm LIKE '%customer_must_fix%' THEN 1 ELSE 0 END) = 0 THEN 'N/A'
         ELSE
@@ -17762,14 +17772,9 @@ ORDER BY Total_CMF_Approved DESC";
                 sda.Fill(dt);
                 NormalizeDashboardMissingValues(dt);
 
-                GridView_component_summary.DataSource = dt;
-                GridView_component_summary.DataBind();
-
-                GridView_ingredient_indicator_modal.DataSource = dt;
-                GridView_ingredient_indicator_modal.DataBind();
+                return dt;
             }
 
-            return;
         }
 
         string selectedPlatform = FilterDashboardTableSource(summaryPlatform) + " AS dated_summary";
@@ -17780,7 +17785,8 @@ ORDER BY Total_CMF_Approved DESC";
         string main_query = @"SELECT CASE
                                     WHEN A.component_group IS NULL OR A.component_group = '' THEN 'unassigned'
                                     ELSE A.component_group
-                                END AS Component,                             
+                                END AS Component,
+                            " + BuildIndicatorTptSampleSql(selectedPlatform, "component_group", false) + @"
                             (SELECT COUNT(cp_id)
                              FROM " + selectedPlatform + @"
                              WHERE cmf_request IN ('cmf_ask','cmf_incomplete') AND component_group = A.component_group AND status not in ('complete','rejected')) AS Issues_in_CMF_ASK,
@@ -17987,11 +17993,7 @@ ORDER BY Total_CMF_Approved DESC";
                     sda.Fill(dt);
                     NormalizeDashboardMissingValues(dt);
 
-                    GridView_component_summary.DataSource = dt;
-                    GridView_component_summary.DataBind();
-
-                    GridView_ingredient_indicator_modal.DataSource = dt;
-                    GridView_ingredient_indicator_modal.DataBind();
+                    return dt;
                 }
             }
 
@@ -18003,8 +18005,16 @@ ORDER BY Total_CMF_Approved DESC";
     // Bind data to OEM Summary GridView
     private void BindGridView_oem_summary(string filtervalue = null)
     {
+        DataTable dt = LoadOemIndicatorData(ResolveSummaryQuickLinkPlatform());
+        GridView_oem_summary.DataSource = dt;
+        GridView_oem_summary.DataBind();
+        GridView_oem_indicator_modal.DataSource = dt;
+        GridView_oem_indicator_modal.DataBind();
+    }
+
+    private DataTable LoadOemIndicatorData(string summaryPlatform)
+    {
         string connectionString = CmfAssistantConfigService.ResolveDatabaseConnectionString();
-        string summaryPlatform = ResolveSummaryQuickLinkPlatform();
         bool isOverallSummary = IsOverallDashboardPlatform(summaryPlatform);
 
         if (isOverallSummary)
@@ -18030,6 +18040,9 @@ SELECT
     ISNULL(AVG(CAST(CASE WHEN ask_date IS NOT NULL AND implemented_date IS NOT NULL AND implemented_date >= ask_date THEN DATEDIFF(DAY, ask_date, implemented_date) END AS DECIMAL(10, 2))), 0) AS crit_tpt,
     CAST(0 AS DECIMAL(10, 2)) AS disp_tpt,
     ISNULL(AVG(CAST(CASE WHEN ask_date IS NOT NULL AND implemented_date IS NOT NULL AND implemented_date >= ask_date THEN DATEDIFF(DAY, ask_date, implemented_date) END AS DECIMAL(10, 2))), 0) AS resolve_tpt,
+    COUNT(CASE WHEN ask_date IS NOT NULL AND implemented_date IS NOT NULL AND implemented_date >= ask_date THEN 1 END) AS crit_tpt_samples,
+    CAST(0 AS INT) AS disp_tpt_samples,
+    COUNT(CASE WHEN ask_date IS NOT NULL AND implemented_date IS NOT NULL AND implemented_date >= ask_date THEN 1 END) AS resolve_tpt_samples,
     CASE
         WHEN SUM(CASE WHEN cmf_request_norm IN ('cmf_ok', 'cmf_duplicate') AND sysdebug_norm LIKE '%customer_must_fix%' THEN 1 ELSE 0 END) = 0 THEN 'N/A'
         ELSE
@@ -18160,14 +18173,9 @@ ORDER BY Total_CMF_Approved DESC";
                 sda.Fill(dt);
                 NormalizeDashboardMissingValues(dt);
 
-                GridView_oem_summary.DataSource = dt;
-                GridView_oem_summary.DataBind();
-
-                GridView_oem_indicator_modal.DataSource = dt;
-                GridView_oem_indicator_modal.DataBind();
+                return dt;
             }
 
-            return;
         }
 
         string selectedPlatform = FilterDashboardTableSource(summaryPlatform) + " AS dated_summary";
@@ -18177,8 +18185,8 @@ ORDER BY Total_CMF_Approved DESC";
                             CASE 
                                 WHEN A.customer_company IS NULL OR A.customer_company = '' THEN 'unassigned'
                                 ELSE A.customer_company
-                            END AS OEM,  
-                             
+                            END AS OEM,
+                            " + BuildIndicatorTptSampleSql(selectedPlatform, "customer_company", true) + @"
                             (SELECT COUNT(cp_id)
                              FROM " + selectedPlatform + @"
                              WHERE cmf_request IN ('cmf_ask','cmf_incomplete') AND customer_company = A.customer_company AND status not in ('complete','rejected') ) AS Issues_in_CMF_ASK,
@@ -18382,11 +18390,7 @@ ORDER BY Total_CMF_Approved DESC";
                     sda.Fill(dt);
                     NormalizeDashboardMissingValues(dt);
 
-                    GridView_oem_summary.DataSource = dt;
-                    GridView_oem_summary.DataBind();
-
-                    GridView_oem_indicator_modal.DataSource = dt;
-                    GridView_oem_indicator_modal.DataBind();
+                    return dt;
                 }
             }
         }

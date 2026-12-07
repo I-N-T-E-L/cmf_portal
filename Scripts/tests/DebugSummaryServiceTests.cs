@@ -471,6 +471,7 @@ public static class DebugSummaryServiceTests
             CmfGeneralQueryService.RunQuery("Compare implemented CMFs in the NVL family", "CMF_NVL_H_ALL_COMPONENTS_TABLE", "Dashboard", null,
                 platforms, (tables, question) => context, generate, verify, true);
         string sharedPlan = null;
+        int sharedInferenceCalls = 0;
         string sharedQuestion = "List the two oldest unique accepted CMF records by component, excluding closed, where owner = 'Actual owner'";
         var sharedIntentResult = CmfGeneralQueryService.RunQuery(sharedQuestion, platforms[0], "Dashboard", null, platforms, null,
             text => {
@@ -478,7 +479,7 @@ public static class DebugSummaryServiceTests
                 int start = text.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
                 sharedPlan = text.Substring(start, text.IndexOf("\nServer evidence:\n", start, StringComparison.Ordinal) - start);
                 var plan = (IDictionary)serializer.DeserializeObject(sharedPlan);
-                Check((int)plan["RequestedCount"] == 2 && (bool)plan["OrderAscending"] && (bool)plan["UniqueAccepted"]
+                Check((string)plan["IntentOrigin"] == "ai" && (int)plan["RequestedCount"] == 2 && (bool)plan["OrderAscending"] && (bool)plan["UniqueAccepted"]
                     && ((IList)plan["ExcludedStatuses"]).Count == 2 && ((IList)plan["FieldFilters"]).Count == 1
                     && (string)plan["DateScope"] == "All dates" && text.EndsWith("\nQuestion:\n" + sharedQuestion, StringComparison.Ordinal),
                     "Generation must receive the full normalized intent, actual date scope and unchanged raw question.");
@@ -493,8 +494,12 @@ public static class DebugSummaryServiceTests
                 var loaded = new CmfGeneralQueryContext { DateScope = "All dates" };
                 CmfGeneralQueryService.AddRecordEvidence(loaded, "Fixture", records, new[] { pendingRecord }, queryIntent, 4, 1);
                 return loaded;
+            }, inferIntent: text => {
+                sharedInferenceCalls++;
+                return serializer.Serialize(new { Decision = "apply", Clarification = "",
+                    Intent = CmfRequestIntentService.CreateBaseline(sharedQuestion) });
             });
-        Check(sharedIntentResult.Success && sharedIntentResult.Mode == "ai", "Shared intent publication still requires independent approval.");
+        Check(sharedIntentResult.Success && sharedIntentResult.Mode == "ai" && sharedInferenceCalls == 1, "AI shared intent publication still requires independent approval and exactly one planning call.");
         var eligibleContext = new CmfGeneralQueryContext { DateScope = "All dates" };
         foreach (string label in new[] { "Active", "Zero" })
         {
@@ -903,7 +908,7 @@ public static class DebugSummaryServiceTests
         Check(groupedStatusResult.Success && groupedStatusResult.Mode == "chart-options" && groupedStatusLoads == 1,
             "The exact grouped-status request must produce deterministic suggestions from one snapshot.");
         Check(groupedStatusResult.ChartOptions.Select(option => option.Type).OrderBy(type => type)
-            .SequenceEqual(new[] { "bar", "horizontal-bar", "sankey" }),
+            .SequenceEqual(new[] { "bar", "horizontal-bar", "line", "sankey" }),
             "Ordinary four-metric comparisons must offer Sankey without redundant Alluvial or composition charts.");
         string componentFlowQuestion = "open, implemented and pending across various component in all platforms";
         var componentFlowContext = new CmfGeneralQueryContext { DateScope = "All dates" };
@@ -927,7 +932,7 @@ public static class DebugSummaryServiceTests
             "Platform/component/status comparisons must infer a third stage from the requested status metrics and offer Alluvial.");
         var componentAlluvial = componentFlowResult.ChartOptions.Single(option => option.Type == "alluvial").Chart;
         Check(componentFlowResult.ChartOptions.Select(option => option.Type).OrderBy(type => type)
-            .SequenceEqual(new[] { "alluvial", "bar", "horizontal-bar" }),
+            .SequenceEqual(new[] { "alluvial", "bar", "horizontal-bar", "line" }),
             "A mixed component distribution must not bypass stacked/pie/combined-total safeguards.");
         Check(componentAlluvial.DimensionField == "component_group" && !componentAlluvial.SeparatePopulations
             && componentAlluvial.Categories.SequenceEqual(new[] { "Shared component" })
@@ -1037,7 +1042,7 @@ public static class DebugSummaryServiceTests
                 && explicitResult.Chart.ChartType == explicitRequest.Type && explicitResult.ChartOptions == null && explicitLoads == 1,
                 "An explicitly supported type must render directly from one snapshot, without suggesting alternatives.");
         }
-        Check(groupedStatusResult.ChartOptions.Select(option => option.Type).SequenceEqual(new[] { "bar", "horizontal-bar", "sankey" })
+        Check(groupedStatusResult.ChartOptions.Select(option => option.Type).SequenceEqual(new[] { "bar", "horizontal-bar", "line", "sankey" })
             && groupedStatusResult.Message == string.Empty,
             "Compatible suggestions must use deterministic order without an AI-ranking notice.");
         var fuzzy = CmfGeneralQueryService.SuggestTrendCharts("Show a sanky chart of " + groupedStatusQuestion,
@@ -1095,7 +1100,7 @@ public static class DebugSummaryServiceTests
             "A directly requested chart must preserve explicit population grouping intent.");
         var unknownType = CmfGeneralQueryService.SuggestTrendCharts("Show a curvy chart of " + groupedStatusQuestion,
             platforms[0], null, platforms, (tables, question) => groupedStatusContext);
-        Check(unknownType.Success && unknownType.ChartOptions.Count == 3 && unknownType.Message.Contains("Compatible alternatives"),
+        Check(unknownType.Success && unknownType.ChartOptions.Count == 4 && unknownType.Message.Contains("Compatible alternatives"),
             "Unrecognized terminology must offer compatible alternatives without declaring a definite unsupported type.");
         var namedLine = CmfGeneralQueryService.SuggestTrendCharts("Show a line chart of unique open backlog", platforms[0], null,
             platforms, (tables, question) => graphContext);
@@ -1193,8 +1198,8 @@ public static class DebugSummaryServiceTests
             "Suggestions must load one data snapshot without generating charts, model prose or a report.");
         Check(suggestions.ChartOptions.Any(option => option.Type == "donut")
             && !suggestions.ChartOptions.Any(option => option.Type == "treemap")
-            && !suggestions.ChartOptions.Any(option => option.Type == "line"),
-            "An untyped component request must offer compatible distribution types, not time-series charts.");
+            && suggestions.ChartOptions.Any(option => option.Type == "line"),
+            "An untyped component request must offer Line as a categorical comparison without enabling removed chart types.");
         foreach (var option in suggestions.ChartOptions)
             Check(option.Chart.Categories.Count == 8 && option.Chart.Series[0].Data.SequenceEqual(Enumerable.Range(0, 8)),
                 "Every component choice must preserve all categories and exact unique counts.");
