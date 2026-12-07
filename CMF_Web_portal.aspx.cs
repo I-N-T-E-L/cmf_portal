@@ -7879,41 +7879,6 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
 
             // Set the platform-specific dashboard link
             UpdatePlatformDashboardLink();
-
-            // Total Visits Logic
-            string session_count_table = "CMFUserVisitCounts_Final";
-            string identity = HttpContext.Current.User.Identity.Name;
-            int checkidentity = identity.LastIndexOf('\\');
-            string var_username = identity.Substring(checkidentity + 1);
-
-            using (SqlConnection con = new SqlConnection(ConnectionString))
-            {
-                con.Open();
-                string query = "SELECT COUNT(*) FROM " + session_count_table + " WHERE Username = @username";
-                SqlCommand cmd = CmfPlatformCatalog.CreateReadCommand(query, con);
-                cmd.Parameters.AddWithValue("@username", var_username);
-                int count = (int)cmd.ExecuteScalar();
-
-                if (count > 0)
-                {
-                    query = "UPDATE " + session_count_table + " SET SessionCount = SessionCount + 1 WHERE Username = @username";
-                    cmd = new SqlCommand(query, con);
-                    cmd.Parameters.AddWithValue("@username", var_username);
-                    cmd.ExecuteNonQuery();
-                }
-                else
-                {
-                    query = "INSERT INTO " + session_count_table + " (Username, SessionCount) VALUES (@username, 1)";
-                    cmd = new SqlCommand(query, con);
-                    cmd.Parameters.AddWithValue("@username", var_username);
-                    cmd.ExecuteNonQuery();
-                }
-
-                query = "SELECT ISNULL(SUM(SessionCount), 0) FROM " + session_count_table;
-                cmd = CmfPlatformCatalog.CreateReadCommand(query, con);
-                count = (int)cmd.ExecuteScalar();
-                session_count.Text = "Total Visits: " + count.ToString();
-            }
         }
         else
         {

@@ -23,7 +23,7 @@
     <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.3.1/js/bootstrap.min.js"></script>
     <!-- ECharts for Reports & Analytics charts -->
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
-    <script src="Scripts/cmf-chart-export.js?v=4"></script>
+    <script src="Scripts/cmf-chart-export.js?v=7"></script>
     
     <!-- Markdown rendering library -->
     <script src="https://cdn.jsdelivr.net/npm/marked@11.0.0"></script>
@@ -28172,7 +28172,16 @@ td:nth-child(odd), th:nth-child(odd) {
             var line = chartPayload.ChartType === 'line';
             var sankey = chartPayload.ChartType === 'sankey';
             var font = typeof getComputedStyle === 'function' ? getComputedStyle(dom).fontFamily : 'Intel Clear, sans-serif';
-            var title = { text: chartPayload.Title || 'CMF graph', subtext: '', left: 6, top: 4,
+            var categoryParts = chartPayload.Categories.map(function (name) { return name.split(' / '); });
+            var categoryPrefix = categoryParts.length > 1 ? categoryParts[0].slice(0, -1).map(function (part, index) {
+                return categoryParts.every(function (parts) { return index < parts.length - 1 && parts[index] === part; }) ? index : -1;
+            }).filter(function (index) { return index >= 0; }) : [];
+            var categoryLabels = categoryParts.map(function (parts) { return parts.filter(function (_, index) { return categoryPrefix.indexOf(index) < 0; }).join(' / '); });
+            function categoryLabel(value) {
+                var index = chartPayload.Categories.indexOf(value);
+                return index < 0 ? value : categoryLabels[index];
+            }
+            var title = { text: chartPayload.Title || 'CMF graph', subtext: categoryPrefix.map(function (index) { return categoryParts[0][index]; }).join(' / '), left: 6, top: 4,
                 textStyle: { fontFamily: font, fontSize: 12, color: '#24354e', width: dom.clientWidth - 48, overflow: 'break' },
                 subtextStyle: { fontFamily: font, fontSize: 10, color: '#526980', width: dom.clientWidth - 48, overflow: 'truncate' } };
             var colors = getCmfPulseChartColors();
@@ -28228,7 +28237,10 @@ td:nth-child(odd), th:nth-child(odd) {
             if (!componentFlow && !populationFlow && corporate.indexOf(chartPayload.ChartType) >= 0) {
                 option = buildCmfPulseCorporateChartOption(chartPayload, option);
                 if (!option) return false;
-                dom.style.height = chartPayload.ChartType === 'horizontal-bar' ? Math.max(320, Math.min(600, chartPayload.Categories.length * 24 + 136)) + 'px'
+                var horizontalLabelLength = categoryLabels.reduce(function (length, name) { return Math.max(length, name.length); }, 0);
+                var horizontalRowHeight = chartPayload.ChartType === 'horizontal-bar'
+                    ? Math.max(28, Math.ceil(horizontalLabelLength * 10 / option.yAxis.axisLabel.width) * 12 + 12) : 0;
+                dom.style.height = chartPayload.ChartType === 'horizontal-bar' ? Math.max(320, Math.min(15, chartPayload.Categories.length) * horizontalRowHeight + 148) + 'px'
                     : chartPayload.ChartType === 'alluvial' ? Math.max(320, Math.max(chartPayload.Categories.length, chartPayload.Series.length) * 40 + 112) + 'px' : '320px';
                 if (chartPayload.ChartType === 'alluvial') dom.style.overflow = 'hidden';
                 chart.resize();
@@ -28238,8 +28250,17 @@ td:nth-child(odd), th:nth-child(odd) {
                 option.dataZoom = [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 6, showDetail: false,
                     startValue: 0, endValue: Math.min(11, Math.max(1, Math.floor(dom.clientWidth / 70) - 1)) }];
             }
+            if (chartPayload.ChartType === 'bar') {
+                var columnLabelLength = categoryLabels.reduce(function (length, name) { return Math.max(length, name.length); }, 0);
+                if (categoryPrefix.length) option.xAxis.axisLabel.rotate = 0;
+                if (columnLabelLength > 12) {
+                    Object.assign(option.xAxis.axisLabel, { rotate: 90, hideOverlap: false, lineHeight: 12 });
+                    option.xAxis.axisTick = { interval: 0, alignWithLabel: true };
+                    dom.style.height = Math.max(320, 300 + columnLabelLength * 10) + 'px';
+                }
+            }
             if (line) {
-                var longestLabel = chartPayload.Categories.reduce(function (length, name) { return Math.max(length, name.length); }, 0);
+                var longestLabel = categoryLabels.reduce(function (length, name) { return Math.max(length, name.length); }, 0);
                 var lineRotation = chartPayload.Categories.length > 5 || longestLabel > 12 ? 90 : 0;
                 var lineCapacity = Math.max(5, Math.floor((dom.clientWidth - 126) / (lineRotation ? 16 : 60)) + 1);
                 var visibleCategories = Math.min(chartPayload.Categories.length, lineCapacity);
@@ -28258,6 +28279,137 @@ td:nth-child(odd), th:nth-child(odd) {
                     });
                 }
             }
+            if (categoryPrefix.length) {
+                [option.xAxis, option.yAxis].forEach(function (axis) {
+                    if (axis && axis.type === 'category') axis.axisLabel.formatter = categoryLabel;
+                });
+                if (['pie', 'donut'].indexOf(chartPayload.ChartType) >= 0) option.legend.formatter = categoryLabel;
+                option.series.forEach(function (series) {
+                    if (series.type === 'scatter') series.label.formatter = function (params) { return categoryLabel(params.name); };
+                    if (series.type === 'sankey') (series.data || []).forEach(function (node) {
+                        if (node.label && typeof node.label.formatter === 'string' && chartPayload.Categories.indexOf(node.displayName) >= 0) {
+                            var countLines = node.label.formatter.split('\n').slice(1);
+                            node.label.formatter = [categoryLabel(node.displayName)].concat(countLines).join('\n');
+                        }
+                    });
+                });
+            }
+            if (option.legend && ['pie', 'donut'].indexOf(chartPayload.ChartType) < 0 && chartPayload.Series.length === 1
+                && chartPayload.Series[0].Name.trim().toLowerCase() === title.text.trim().toLowerCase()) option.legend.show = false;
+            function formatValue(value, seriesIndex) {
+                if (!Number.isFinite(value)) return '';
+                var name = chartPayload.Series[seriesIndex].Name;
+                var unit = /%|\bpercent(?:age)?\b/i.test(name) ? '%'
+                    : /\(days?\)/i.test(name) ? ' days' : '';
+                return value.toLocaleString('en-US', { maximumFractionDigits: 2 }) + unit;
+            }
+            if (option.grid) {
+                option.grid.containLabel = false;
+                var maximumValueWidth = chartPayload.Series.reduce(function (width, row, index) {
+                    return row.Data.reduce(function (maximum, value) { return Math.max(maximum, formatValue(value, index).length * 6 + 12); }, width);
+                }, 24);
+                [option.xAxis, option.yAxis].forEach(function (axis) {
+                    if (!axis || axis.type !== 'value') return;
+                    var percentAxis = chartPayload.ChartType === 'stacked-percent';
+                    axis.axisLabel = Object.assign({}, axis.axisLabel, { margin: 10, hideOverlap: true, showMaxLabel: false,
+                        formatter: function (value) { return (value !== 0 && (Math.abs(value) < 0.01 || Math.abs(value) >= 1e12)
+                            ? value.toExponential(2).replace(/\.00e/, 'e') : value.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 2 })) + (percentAxis ? '%' : ''); } });
+                    axis.splitNumber = axis === option.xAxis ? Math.max(2, Math.floor((dom.clientWidth - option.grid.left - option.grid.right) / 58)) : 5;
+                });
+                if (option.xAxis.type === 'category') {
+                    option.grid.left = Math.max(58, option.grid.left);
+                    option.grid.right = Math.max(30, option.grid.right);
+                    var categoryWidth = categoryLabels.reduce(function (width, name) { return Math.max(width, name.length * 10); }, 0);
+                    var plotWidth = dom.clientWidth - option.grid.left - option.grid.right;
+                    var rotateCategories = categoryWidth > 100 || categoryLabels.length * (categoryWidth + 14) > plotWidth;
+                    var groupedSeries = option.series.filter(function (series) { return series.type === 'bar' && !series.stack; }).length;
+                    var categoryStep = Math.max(rotateCategories ? 22 : categoryWidth + 14, maximumValueWidth * Math.max(1, groupedSeries));
+                    var categoryCapacity = Math.max(2, Math.floor(plotWidth / categoryStep));
+                    var categoryZoom = categoryLabels.length > categoryCapacity;
+                    Object.assign(option.xAxis.axisLabel, { rotate: rotateCategories ? 90 : 0, interval: 0, hideOverlap: false,
+                        width: undefined, overflow: undefined, lineHeight: 12, margin: 10, showMinLabel: true, showMaxLabel: true });
+                    option.xAxis.axisTick = { interval: 0, alignWithLabel: true };
+                    option.grid.bottom = Math.max(option.grid.bottom, (rotateCategories ? categoryWidth : 12) + (categoryZoom || option.dataZoom.length ? 44 : 24));
+                    dom.style.height = Math.max(parseInt(dom.style.height, 10), option.grid.top + 220 + option.grid.bottom) + 'px';
+                    if (categoryZoom) {
+                        if (!option.dataZoom.length) option.dataZoom = [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 6, showDetail: false }];
+                        var firstAvailable = chartPayload.Series[0].NumericData ? chartPayload.Series[0].NumericData.findIndex(function (value) { return value !== null; }) : 0;
+                        var categoryStart = Math.min(categoryLabels.length - categoryCapacity, Math.max(0, firstAvailable - Math.floor(categoryCapacity / 2)));
+                        option.dataZoom.forEach(function (zoom) {
+                            zoom.startValue = categoryStart;
+                            zoom.endValue = categoryStart + categoryCapacity - 1;
+                            zoom.maxValueSpan = categoryCapacity - 1;
+                        });
+                    }
+                } else if (chartPayload.ChartType === 'scatter') {
+                    option.grid.left = 96;
+                    option.grid.right = 36;
+                    option.grid.bottom = Math.max(80, 52 + Math.ceil(chartPayload.Series[0].Name.length * 6 / Math.max(60, dom.clientWidth - 132)) * 12);
+                    option.xAxis.nameGap = 40;
+                    option.yAxis.nameGap = 60;
+                    option.xAxis.nameTextStyle = { fontSize: 10, width: Math.max(60, dom.clientWidth - 132), overflow: 'breakAll', lineHeight: 12 };
+                    option.yAxis.nameTextStyle = { fontSize: 10, width: 220, overflow: 'breakAll', lineHeight: 12 };
+                    dom.style.height = Math.max(380, option.grid.top + 220 + option.grid.bottom) + 'px';
+                }
+                if (chartPayload.ChartType === 'horizontal-bar') {
+                    option.grid.right = Math.max(option.grid.right, maximumValueWidth + 12, 76);
+                    (option.dataZoom || []).forEach(function (zoom) {
+                        zoom.startValue = 0;
+                        zoom.endValue = Math.min(14, categoryLabels.length - 1);
+                        zoom.maxValueSpan = 14;
+                    });
+                }
+            }
+            var valueLabelRects = [], lastValueLabel = [-1, -1];
+            option.series.forEach(function (series, seriesIndex) {
+                if (series.type === 'sankey') return;
+                var stacked = !!series.stack;
+                series.label = Object.assign({}, series.label, { show: true, fontSize: 10, lineHeight: 13,
+                    color: '#24354e', textBorderColor: '#ffffff', textBorderWidth: 3,
+                    position: series.type === 'pie' ? 'outside' : stacked && series.type === 'bar' ? 'inside' : chartPayload.ChartType === 'horizontal-bar' ? 'right' : 'top',
+                    formatter: function (params) {
+                        if (series.type === 'pie') return formatValue(params.value, 0) + '\n(' + params.percent.toFixed(1) + '%)';
+                        if (series.type === 'scatter') return categoryLabel(params.name) + (Array.isArray(params.value)
+                            ? '\n(' + params.value.map(function (value, index) { return formatValue(value, index); }).join(', ') + ')' : '');
+                        if (chartPayload.ChartType === 'stacked-percent') return params.value == null ? ''
+                            : formatValue(params.data.count, seriesIndex) + '\n(' + params.value.toFixed(1) + '%)';
+                        return formatValue(params.value, seriesIndex);
+                    } });
+                series.labelLayout = function (params) {
+                    if (seriesIndex < lastValueLabel[0] || (seriesIndex === lastValueLabel[0] && params.dataIndex <= lastValueLabel[1])) valueLabelRects = [];
+                    lastValueLabel = [seriesIndex, params.dataIndex];
+                    var rect = params.labelRect;
+                    var left = Math.max(option.grid ? option.grid.left + 4 : 4, Math.min(rect.x, dom.clientWidth - (option.grid && chartPayload.ChartType !== 'horizontal-bar' ? option.grid.right : 0) - rect.width - 4));
+                    var top = option.grid ? option.grid.top + 8 : 88;
+                    var bottom = dom.clientHeight - (option.grid ? option.grid.bottom + 12 : 8) - rect.height;
+                    var initialY = Math.max(top, Math.min(rect.y, bottom)), labelY = initialY;
+                    function overlaps() { return valueLabelRects.some(function (placed) {
+                        return left < placed.x + placed.width + 3 && left + rect.width + 3 > placed.x
+                            && labelY < placed.y + placed.height + 3 && labelY + rect.height + 3 > placed.y;
+                    }); }
+                    while (overlaps() && labelY - rect.height - 4 >= top) labelY -= rect.height + 4;
+                    if (overlaps()) {
+                        labelY = initialY;
+                        while (overlaps() && labelY + rect.height + 4 <= bottom) labelY += rect.height + 4;
+                    }
+                    valueLabelRects.push({ x: left, y: labelY, width: rect.width, height: rect.height });
+                    return { x: left, y: labelY, align: 'left', verticalAlign: 'top', hideOverlap: false };
+                };
+                if (series.type === 'line') series.showSymbol = true;
+                if (stacked && series.type === 'bar') Object.assign(series.label, {
+                    color: '#ffffff', textBorderWidth: 0, backgroundColor: 'rgba(23,32,51,0.78)', padding: [2, 3], borderRadius: 2 });
+                series.labelLine = { show: false };
+                if (series.type === 'pie') {
+                    series.minShowLabelAngle = 0;
+                    series.radius = chartPayload.ChartType === 'donut' ? ['28%', '46%'] : '46%';
+                    dom.style.height = Math.max(320, chartPayload.Categories.length * 26 + 140) + 'px';
+                }
+            });
+            if (option.grid && chartPayload.ChartType === 'horizontal-bar') option.grid.right = Math.max(option.grid.right, 76);
+            if (option.yAxis && option.yAxis.type === 'value' && chartPayload.ChartType !== 'stacked-percent') {
+                option.yAxis.max = null;
+                option.yAxis.boundaryGap = [0, '15%'];
+            }
             if (previous) {
                 if (previous.legend && previous.legend[0] && option.legend) option.legend.selected = previous.legend[0].selected;
                 (option.dataZoom || []).forEach(function (zoom, index) {
@@ -28265,6 +28417,14 @@ td:nth-child(odd), th:nth-child(odd) {
                     if (oldZoom) ['start', 'end', 'startValue', 'endValue'].forEach(function (key) {
                         if (oldZoom[key] != null) zoom[key] = oldZoom[key];
                     });
+                    if (oldZoom && zoom.maxValueSpan != null) {
+                        var zoomStart = oldZoom.startValue != null ? oldZoom.startValue : Math.round((oldZoom.start || 0) * (chartPayload.Categories.length - 1) / 100);
+                        var zoomEnd = oldZoom.endValue != null ? oldZoom.endValue : Math.round((oldZoom.end == null ? 100 : oldZoom.end) * (chartPayload.Categories.length - 1) / 100);
+                        delete zoom.start; delete zoom.end;
+                        var retainedSpan = Math.min(zoom.maxValueSpan, Math.max(0, zoomEnd - zoomStart));
+                        zoom.startValue = Math.max(0, Math.min(zoomStart, chartPayload.Categories.length - retainedSpan - 1));
+                        zoom.endValue = zoom.startValue + retainedSpan;
+                    }
                 });
             }
             chart.resize();
@@ -28513,7 +28673,7 @@ td:nth-child(odd), th:nth-child(odd) {
             } else if (type === 'horizontal-bar') {
                 var axisLabelWidth = Math.min(120, Math.floor((option.title.textStyle.width + 48) * 0.32));
                 option.xAxis = { type: 'value', minInterval: rows[0].NumericData ? 0 : 1, axisLabel: { fontSize: 10, showMaxLabel: false } };
-                option.yAxis = { type: 'category', inverse: true, data: categories, axisLabel: { fontSize: 10, width: axisLabelWidth, align: 'right', interval: 0, overflow: 'truncate' } };
+                option.yAxis = { type: 'category', inverse: true, data: categories, axisLabel: { fontSize: 10, width: axisLabelWidth, align: 'right', interval: 0, overflow: 'breakAll', lineHeight: 12, hideOverlap: false } };
                 option.grid.containLabel = false;
                 option.grid.left = axisLabelWidth + 18;
                 option.grid.bottom = 42;
@@ -30253,7 +30413,7 @@ td:nth-child(odd), th:nth-child(odd) {
             </asp:DropDownList>
             <div class="portal-header-metadata">
                 <div class="portal-header-updated">Updated <asp:Label ID="lblHomeDashboardGeneratedAt" runat="server" /></div>
-                <asp:Label ID="session_count" runat="server" CssClass="portal-header-visits" Text="Total Visits: " />
+                <asp:Label ID="session_count" runat="server" CssClass="portal-header-visits" Text="Total Visits: NA" />
             </div>
         </div>
         <div class="sidebar-toggle-div">

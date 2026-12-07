@@ -520,6 +520,7 @@ public static class CmfGeneralQueryService
                 intent.FieldFilters, intent.FilterClarification,
                 intent.PendingRecords, intent.IncludeAcceptedRecords, intent.PromotedOnly, intent.OrderingDate, intent.OrderAscending, intent.RequestedCount,
                 intent.ResolvedPlatforms, intent.PlatformFilters, intent.PlatformClarification, intent.IndicatorSections,
+                intent.PublishedFields, SelectedPublishedFields = GetQueryFieldCatalog().Where(field => intent.PublishedFields.Any(selection => selection.FieldId == field.Id)).ToList(),
                 intent.IntentOrigin, intent.InferenceNotice, context.DateScope });
             string evidence = allowCharts ? serializer.Serialize(context) : SerializeEvidence(context);
             var turns = (history ?? new List<CmfGlobalAssistantTurn>()).Where(turn => turn != null);
@@ -852,6 +853,52 @@ public static class CmfGeneralQueryService
         { "ThirdPartyPercentage", "Third-party issue percentage" }, { "CustomerIssuePercentage", "Customer issue percentage" }
     };
 
+    public sealed class QueryFieldDefinition
+    {
+        public string Id { get; set; }
+        public string SourceField { get; set; }
+        public string DisplayName { get; set; }
+        public string Section { get; set; }
+        public string DataType { get; set; }
+        public string Unit { get; set; }
+        public string GroupField { get; set; }
+        public string Population { get; set; }
+        public string[] Operations { get; set; }
+        public string PlanTarget { get; set; }
+    }
+
+    internal static List<QueryFieldDefinition> GetQueryFieldCatalog()
+    {
+        var catalog = new List<QueryFieldDefinition>();
+        foreach (var source in new[] {
+            new { Section = "Ingredient Indicator", Column = "Component", GroupField = "component_group" },
+            new { Section = "Design Indicator", Column = "Design", GroupField = "customer_detail" },
+            new { Section = "OEM Indicator", Column = "OEM", GroupField = "customer_company" }
+        })
+        {
+            foreach (var column in IndicatorColumnNames)
+            {
+                bool identity = column.Key == source.Column;
+                bool text = identity || column.Key == "SWImageFreeze";
+                if (new[] { "Component", "Design", "OEM" }.Contains(column.Key) && !identity) continue;
+                if (column.Key == "SWImageFreeze" && source.Section != "Design Indicator") continue;
+                string unit = text ? string.Empty : column.Value.EndsWith("(days)", StringComparison.Ordinal) ? "days"
+                    : column.Value.IndexOf("percentage", StringComparison.OrdinalIgnoreCase) >= 0 ? "percent" : "records";
+                catalog.Add(new QueryFieldDefinition {
+                    Id = source.Section + "." + column.Key, SourceField = column.Key, DisplayName = column.Value,
+                    Section = source.Section, DataType = text ? "text" : "number", Unit = unit, GroupField = source.GroupField,
+                    Population = "Published dashboard indicator in platform/date scope. "
+                        + (source.Section == "Ingredient Indicator" ? "Approved rows are customer_must_fix CMF_OK only, excluding duplicates. "
+                            : "Approved rows are customer_must_fix CMF_OK and CMF_DUPLICATE, including duplicates. ")
+                        + "Other measures retain their own indicator definitions; not canonical Summary or Pending counts. No record-filtered or unique-only recomputation; do not pool averages.",
+                    Operations = text ? new[] { "select" } : new[] { "select", "rank", "chart" },
+                    PlanTarget = "PublishedFields"
+                });
+            }
+        }
+        return catalog;
+    }
+
     public static void AddIndicatorEvidence(CmfGeneralQueryContext context, string platform, string section, DataTable table, bool overall)
     {
         if (table == null) throw new InvalidOperationException("The dashboard indicator table is unavailable.");
@@ -886,8 +933,15 @@ public static class CmfGeneralQueryService
             }
             rows.Add(values);
         }
-        context.Add(platform, section + " definitions", new Dictionary<string, string> {
-            { "Rows", table.Rows.Count.ToString(CultureInfo.InvariantCulture) },
+        var definitions = GetIndicatorDefinitions(section, overall);
+        definitions.Add("Rows", table.Rows.Count.ToString(CultureInfo.InvariantCulture));
+        context.Add(platform, section + " definitions", definitions);
+        foreach (var values in rows) context.Add(platform, section, values);
+    }
+
+    internal static Dictionary<string, string> GetIndicatorDefinitions(string section, bool overall)
+    {
+        return new Dictionary<string, string> {
             { "Scope", "Complete dashboard indicator table in platform/date scope. No question-specific record filters or unique-only requests applied. Rank only measured rows in this indicator; preserve ties. Never sum averages, average averages, or pool truncated averages across platforms." },
             { "Approved population", "customer_must_fix " + (section == "Ingredient Indicator" ? "CMF_OK only; excludes duplicates." : "CMF_OK and CMF_DUPLICATE; includes duplicates.") },
             { "TPT basis", overall
@@ -895,8 +949,7 @@ public static class CmfGeneralQueryService
                 : "Platform dashboard indicator: Overall TPT averages stored days_active over the approved population. Disposition TPT averages request-to-decision calendar days over all must-fix rows with valid decision dates; missing request falls back to decision. Resolution TPT averages decision-to-implementation days over all must-fix rows with valid implementation dates; missing decision falls back to implementation and implementation before decision contributes zero. All three use SQL AVG(int), so displayed averages are truncated whole days. Use the supplied published values directly, not a recalculated average." },
             { "Count and percentage basis", "Active CMF ASK / INCOMPLETE excludes complete/rejected issue rows; it is not the separately sourced Pending queue. CMF REJECT is a disposition count, not canonical Closed. Open percentage uses approved rows whose status is not complete/rejected/implemented/future, not the canonical Open card. Noise/Intel/third-party/customer percentages use closed approved rows and the dashboard closed-reason classifications; they do not prove a root cause or an exhaustive partition. Zero denominators are undefined." },
             { "Design coverage", section != "Design Indicator" || overall ? "Source indicator grouping." : "Only designs with matching design-table metadata are included; do not claim coverage of unmatched issue designs." }
-        });
-        foreach (var values in rows) context.Add(platform, section, values);
+        };
     }
 
     public static void AddPendingAgingEvidence(CmfGeneralQueryContext context, string platform, IEnumerable<int?> ages, int expectedCount)
@@ -922,6 +975,8 @@ public static class CmfGeneralQueryService
 
     public sealed class QueryIntent
     {
+        public QueryIntent() { PublishedFields = new List<PublishedFieldSelection>(); }
+
         public string Question { get; set; }
         public List<string> Metrics { get; set; }
         public List<string> GroupFields { get; set; }
@@ -941,6 +996,7 @@ public static class CmfGeneralQueryService
         public bool NeedsPendingAging { get; set; }
         public bool NeedsRules { get; set; }
         public List<string> IndicatorSections { get; set; }
+        public List<PublishedFieldSelection> PublishedFields { get; set; }
         public string OrderingDate { get; set; }
         public bool OrderAscending { get; set; }
         public int? RequestedCount { get; set; }
@@ -953,6 +1009,12 @@ public static class CmfGeneralQueryService
         public TrendIntent Trend { get; set; }
         public string IntentOrigin { get; set; }
         public string InferenceNotice { get; set; }
+    }
+
+    public sealed class PublishedFieldSelection
+    {
+        public string FieldId { get; set; }
+        public string Operation { get; set; }
     }
 
     public sealed class TrendIntent
@@ -2338,6 +2400,7 @@ public static class CmfGeneralQueryService
         bool saved = SaveDiagnostic(reference, stage, details);
         string message = stage == "data" ? "Could not load the current portal data. No partial counts were used."
             : stage == "scope" ? "Could not resolve the requested platforms. Specify a platform or family."
+            : stage == "intent" ? "The AI could not interpret the request into a valid CMF plan. No answer was generated. Please rephrase or retry."
             : stage == "graph" ? "The requested chart cannot be built from the current portal data. Use a supported CMF comparison or trend."
             : stage == "grounding" ? "The answer did not pass the evidence check. No unverified answer was published. Please retry."
             : stage == "answer-format" ? "The AI provider returned an invalid answer format. Please retry."
