@@ -1108,7 +1108,11 @@ public static class CmfGeneralQueryService
             && chart.Series.Any(series => series.Name == "Pending") && chart.Series.Any(series => series.Name != "Pending")
             && chart.Series.All(series => new[] { "Open", "Implemented", "Closed", "Pending" }.Contains(series.Name))
             && chart.Series.Select(series => series.Name).Distinct().Count() == chart.Series.Count;
-        bool separatePopulations = mixedPopulationFlow && Regex.IsMatch(question ?? string.Empty,
+        bool componentFlow = !temporal && chart.DimensionField == "component_group"
+            && !metrics.Contains("Total CMFs") && chart.Series.All(series => !string.IsNullOrWhiteSpace(series.Platform)
+                && new[] { "Open", "Implemented", "Closed", "Pending" }.Contains(series.Metric))
+            && chart.Series.Select(series => series.Platform + "\0" + series.Metric).Distinct(StringComparer.OrdinalIgnoreCase).Count() == chart.Series.Count;
+        bool separatePopulations = (mixedPopulationFlow || componentFlow) && Regex.IsMatch(question ?? string.Empty,
             @"\b(?:separate|distinct|independent)\s+(?:population\s+)?(?:groups?|panels?|charts?|branches?|flows?)\b(?!\s+(?:for\s+)?(?:(?:each|every|all)\s+platforms?|(?:by|per)\s+platforms?)\b)"
             + @"|\b(?:group(?:ed)?|split|separate)\s+by\s+populations?\b"
             + @"|\b(?:keep|show|plot|render|display|present|separate|split)\s+(?:the\s+)?pending(?:\s+(?:issues?|assessments?|queue|records?))?\s+(?:separate(?:ly)?|apart|from\b|on\s+(?:its|their)\s+own)"
@@ -1116,7 +1120,7 @@ public static class CmfGeneralQueryService
             RegexOptions.IgnoreCase) && !Regex.IsMatch(question ?? string.Empty,
                 @"\b(?:do\s+not|don't|dont|never|without|no)\s+(?:separat(?:e|ing|ion)|split(?:ting)?|independent|distinct)\b"
                 + @"|\b(?:together|same\s+(?:chart|graph|panel|flow))\b", RegexOptions.IgnoreCase);
-            bool allowAlluvial = GetRequestedTrendChartType(question) == "alluvial" || RequestsMultiStageBreakdown(question);
+        bool allowAlluvial = GetRequestedTrendChartType(question) == "alluvial" || RequestsMultiStageBreakdown(question, componentFlow);
         bool positive = chart.Series.Any(series => series.Data.Any(value => value > 0));
         var types = new[] {
             new { Type = "bar", Label = "Column", Allowed = true },
@@ -1128,7 +1132,7 @@ public static class CmfGeneralQueryService
             new { Type = "pie", Label = "Pie", Allowed = positive && composition && chart.Series.Count == 1 },
             new { Type = "donut", Label = "Donut", Allowed = positive && composition && chart.Series.Count == 1 },
             new { Type = "sankey", Label = "Sankey", Allowed = positive && (composition || mixedPopulationFlow) },
-            new { Type = "alluvial", Label = "Alluvial", Allowed = allowAlluvial && positive && (composition || mixedPopulationFlow) },
+            new { Type = "alluvial", Label = "Alluvial", Allowed = allowAlluvial && positive && (composition || mixedPopulationFlow || componentFlow) },
             new { Type = "scatter", Label = "Scatter", Allowed = !temporal && chart.Series.Count == 2 },
             new { Type = "combo", Label = "Combination", Allowed = chart.ChartType == "combo" }
         };
@@ -1136,15 +1140,18 @@ public static class CmfGeneralQueryService
             .OrderByDescending(item => item.Type == chart.ChartType))
         {
             var payload = new CmfPulseChartPayload { Title = chart.Title, Subtitle = chart.Subtitle,
-                ChartType = type.Type, Categories = chart.Categories.ToList(), Series = chart.Series.Select(series =>
-                    new CmfPulseChartSeries { Name = series.Name, Color = series.Color, Data = series.Data.ToList() }).ToList() };
+                ChartType = type.Type, DimensionField = chart.DimensionField,
+                FlowStages = chart.FlowStages == null ? null : chart.FlowStages.ToList(),
+                Categories = chart.Categories.ToList(), Series = chart.Series.Select(series =>
+                    new CmfPulseChartSeries { Name = series.Name, Color = series.Color, Platform = series.Platform,
+                        Metric = series.Metric, Data = series.Data.ToList() }).ToList() };
             if (type.Type == "sankey" || type.Type == "alluvial")
             {
-                if (mixedPopulationFlow)
+                if (mixedPopulationFlow || (type.Type == "alluvial" && componentFlow))
                 {
                     payload.SeparatePopulations = separatePopulations;
                     foreach (var series in payload.Series)
-                        series.Population = series.Name == "Pending" ? "pending-assessment" : "accepted-status";
+                        series.Population = (componentFlow ? series.Metric : series.Name) == "Pending" ? "pending-assessment" : "accepted-status";
                     payload.Subtitle = (payload.Subtitle ?? string.Empty)
                         + " | Counts by category; no combined total";
                 }
@@ -1155,13 +1162,32 @@ public static class CmfGeneralQueryService
         return options;
     }
 
-    private static bool RequestsMultiStageBreakdown(string question)
+    private static List<string> ReadComponentFlowStages(string question)
+    {
+        string stage = @"(?:platforms?|components?|ingredients?|status(?:es)?|(?:open|implemented|closed|pending)(?:\s*(?:vs\.?|versus|and|,|/)\s*(?:open|implemented|closed|pending))*)";
+        string connector = @"\s*(?:->|\u2192|>|\b(?:to|then|followed\s+by)\b)\s*(?:the\s+)?";
+        var path = Regex.Match(question ?? string.Empty, @"\b(?<first>" + stage + ")" + connector
+            + "(?<second>" + stage + ")" + connector + "(?<third>" + stage + @")\b", RegexOptions.IgnoreCase);
+        if (!path.Success) return new List<string> { "platform", "component_group", "status" };
+        var stages = new[] { "first", "second", "third" }.Select(key => {
+            string value = path.Groups[key].Value.ToLowerInvariant();
+            return value.StartsWith("platform") ? "platform" : value.StartsWith("component") || value.StartsWith("ingredient") ? "component_group" : "status";
+        }).ToList();
+        return new[] { "platform,component_group,status", "platform,status,component_group" }.Contains(string.Join(",", stages.ToArray())) ? stages : null;
+    }
+
+    private static bool RequestsMultiStageBreakdown(string question, bool inferStatusMetrics = false)
     {
         string text = question ?? string.Empty;
         if (Regex.IsMatch(text, @"\b(?:no|not|without|don't|do\s+not)\s+(?:(?:a|any)\s+)?(?:multi[\s-]*(?:stage|level)|hierarchical|nested)\b",
             RegexOptions.IgnoreCase)) return false;
         if (Regex.IsMatch(text, @"\b(?:multi[\s-]*(?:stage|level)|(?:three|four|3|4)[\s-]*(?:stage|level)|hierarchical|nested)\s+(?:cmf\s+)?(?:breakdowns?|splits?|flows?|charts?|graphs?|comparisons?)\b",
             RegexOptions.IgnoreCase)) return true;
+        var metrics = ReadSummaryChartIntent(text).Metrics;
+        if (inferStatusMetrics && Regex.IsMatch(text, @"\bplatforms?\b", RegexOptions.IgnoreCase)
+            && Regex.IsMatch(text, @"\b(?:components?|ingredients?)\b", RegexOptions.IgnoreCase)
+            && metrics.Count >= 2 && metrics.All(metric => new[] { "Open", "Implemented", "Closed", "Pending" }.Contains(metric))
+            && Regex.IsMatch(text, @"\b(?:across|within|by|per|break\s*down|breakdowns?|splits?)\b", RegexOptions.IgnoreCase)) return true;
         int dimensions = new[] { @"\bplatforms?\b", @"\b(?:components?|ingredients?)\b", @"\bstatus(?:es)?\b",
             @"\b(?:customers?|oems?)\b", @"\bdesigns?\b", @"\b(?:owners?|assignees?)\b",
             @"\bpriorit(?:y|ies)\b", @"\bmilestones?\b" }
@@ -1289,7 +1315,6 @@ public static class CmfGeneralQueryService
         if (temporal) return null;
         bool composition = new[] { "stacked", "stacked-percent", "pie", "donut", "alluvial" }.Contains(type);
         var requested = intent.Metrics.ToList();
-        if (composition && requested.Count > 1 && (requested.Contains("Pending") || requested.Contains("Total CMFs"))) return null;
         var dimensions = new[] {
             new { Field = "component_group", Pattern = @"\b(components?|ingredients?|graphics)\b" },
             new { Field = "customer_company", Pattern = @"\b(customers?|oems?)\b" },
@@ -1300,14 +1325,20 @@ public static class CmfGeneralQueryService
             new { Field = "closed_reason", Pattern = @"\bclosure\s+reasons?\b" }
         }.Where(item => Regex.IsMatch(question, item.Pattern, RegexOptions.IgnoreCase)).ToList();
         if (dimensions.Count > 1) return null;
+        bool componentFlow = dimensions.Count == 1 && dimensions[0].Field == "component_group"
+            && (RequestsMultiStageBreakdown(question, true) || type == "alluvial")
+            && requested.Count > 0 && requested.All(metric => new[] { "Open", "Implemented", "Closed", "Pending" }.Contains(metric));
+        if (composition && requested.Count > 1 && (requested.Contains("Pending") || requested.Contains("Total CMFs"))
+            && !(type == "alluvial" && componentFlow)) return null;
         if (dimensions.Count == 1)
         {
-            if (Regex.IsMatch(question, @"\bstatus(?:es)?\b", RegexOptions.IgnoreCase)) return null;
+            if (Regex.IsMatch(question, @"\bstatus(?:es)?\b", RegexOptions.IgnoreCase) && !componentFlow) return null;
             if (requested.Count == 0) requested.AddRange(dimensions[0].Field == "closed_reason" ? new[] { "Closed" }
                 : type == "scatter" ? new[] { "Open", "Pending" } : new[] { "Total CMFs" });
             if (dimensions[0].Field == "closed_reason" && requested.Any(metric => metric != "Closed")) return null;
             if ((type == "scatter" && requested.Count != 2)
-                || (new[] { "pie", "donut", "alluvial" }.Contains(type) && requested.Count != 1)) return null;
+                || (new[] { "pie", "donut", "alluvial" }.Contains(type) && requested.Count != 1
+                    && !(type == "alluvial" && componentFlow))) return null;
             return BuildBusinessDimensionChart(question, type, dimensions[0].Field, requested, context);
         }
         bool statuses = Regex.IsMatch(question, @"\bstatus(?:es)?\b", RegexOptions.IgnoreCase)
@@ -1395,6 +1426,15 @@ public static class CmfGeneralQueryService
             + (metrics.Contains("Pending") ? "; Pending is a separate queue" : ""), Categories = groups, Series = new List<CmfPulseChartSeries>() };
         if (type == "alluvial") chart.Subtitle += " | Current distribution, not transition history";
         bool points = type == "scatter";
+        bool componentFlow = field == "component_group" && !points
+            && (RequestsMultiStageBreakdown(question, true) || type == "alluvial")
+            && metrics.All(metric => new[] { "Open", "Implemented", "Closed", "Pending" }.Contains(metric));
+        if (componentFlow)
+        {
+            chart.DimensionField = field;
+            chart.FlowStages = ReadComponentFlowStages(question);
+            if (chart.FlowStages == null) return null;
+        }
         if (points) chart.Categories = platforms.SelectMany(platform => groups.Select(group => platform + " / " + group)).ToList();
         foreach (string metric in metrics)
         {
@@ -1408,7 +1448,8 @@ public static class CmfGeneralQueryService
                         && (row.Values["Metric"] == "Total CMFs" || row.Values["Metric"] == "Pending")).ToList();
                     if (totals.Count != 2 || totals.Any(row => row.Values["Value"] != "0")) return null;
                 }
-                var series = new CmfPulseChartSeries { Name = platform + " - " + metric, Data = new List<int>() };
+                var series = new CmfPulseChartSeries { Name = platform + " - " + metric,
+                    Platform = componentFlow ? platform : null, Metric = componentFlow ? metric : null, Data = new List<int>() };
                 foreach (string group in groups)
                 {
                     var row = platformRows.SingleOrDefault(item => string.Equals(item.Values["Value"], group, StringComparison.OrdinalIgnoreCase));
@@ -1463,6 +1504,16 @@ public static class CmfGeneralQueryService
             chart.Title = backlog ? "CMF backlog (estimated)" : "Weekly CMF acceptance / closure events";
             chart.Categories = weeks.Select(date => dated.First(item => item.Date == date).Source.Values["Week"]).ToList();
             string[] metrics = backlog ? new[] { "Open", "Implemented" } : new[] { "Accepted", "Closed" };
+            if (!backlog)
+            {
+                bool acceptedEvents = Regex.IsMatch(question, @"\b(accepted|acceptance)\b", RegexOptions.IgnoreCase);
+                bool closedEvents = Regex.IsMatch(question, @"\b(closed|closures?)\b", RegexOptions.IgnoreCase);
+                if (acceptedEvents != closedEvents)
+                {
+                    metrics = acceptedEvents ? new[] { "Accepted" } : new[] { "Closed" };
+                    chart.Title = acceptedEvents ? "Weekly CMF acceptance events" : "Weekly CMF closure events";
+                }
+            }
             if (Regex.IsMatch(question, @"\bopen\b", RegexOptions.IgnoreCase) && !Regex.IsMatch(question, @"\bimplemented\b", RegexOptions.IgnoreCase) && backlog)
                 metrics = new[] { "Open" };
             if (Regex.IsMatch(question, @"\bimplemented\b", RegexOptions.IgnoreCase) && !Regex.IsMatch(question, @"\bopen\b", RegexOptions.IgnoreCase) && backlog)

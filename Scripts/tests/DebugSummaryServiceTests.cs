@@ -847,6 +847,20 @@ public static class DebugSummaryServiceTests
         var events = CmfGeneralQueryService.BuildTrendChart("Show weekly issue flow", graphContext);
         Check(events.Series.Count == 2 && events.Series[0].Data.All(value => value == 4) && events.Series[1].Data.All(value => value == 3),
             "Weekly event flow must use acceptance and closure events, never backlog balances.");
+        foreach (string eventQuestion in new[] { "Show weekly closed CMFs for the last 6 weeks", "Show weekly closure events for the last 6 weeks" })
+        {
+            var closedEvents = CmfGeneralQueryService.BuildTrendChart(eventQuestion, graphContext);
+            Check(closedEvents != null && closedEvents.Series.Count == 1 && closedEvents.Categories.Count == 6
+                && closedEvents.Series.Single().Name.Contains("Closed events") && closedEvents.Series.Single().Data.All(value => value == 3)
+                && closedEvents.Title == "Weekly CMF closure events", "Closed-only weekly requests must not add acceptance events.");
+        }
+        foreach (string eventQuestion in new[] { "Show weekly accepted CMFs", "Show weekly acceptance events" })
+        {
+            var acceptedEvents = CmfGeneralQueryService.BuildTrendChart(eventQuestion + " unique", graphContext);
+            Check(acceptedEvents != null && acceptedEvents.Series.Count == 1 && acceptedEvents.Categories.Count == 12
+                && acceptedEvents.Series.Single().Name.Contains("Accepted events") && acceptedEvents.Series.Single().Data.All(value => value == 3)
+                && acceptedEvents.Title == "Weekly CMF acceptance events", "Accepted-only weekly requests must preserve unique counts without adding closures.");
+        }
         Check(CmfGeneralQueryService.BuildTrendChart("Show pending backlog", graphContext) == null
             && CmfGeneralQueryService.BuildTrendChart("Show backlog for the last 999 weeks", graphContext) == null,
             "Unavailable pending history and excess requested weeks must not be fabricated.");
@@ -891,6 +905,102 @@ public static class DebugSummaryServiceTests
         Check(groupedStatusResult.ChartOptions.Select(option => option.Type).OrderBy(type => type)
             .SequenceEqual(new[] { "bar", "horizontal-bar", "sankey" }),
             "Ordinary four-metric comparisons must offer Sankey without redundant Alluvial or composition charts.");
+        string componentFlowQuestion = "open, implemented and pending across various component in all platforms";
+        var componentFlowContext = new CmfGeneralQueryContext { DateScope = "All dates" };
+        var componentFlowPlatforms = platforms.Take(2).ToList();
+        foreach (string componentPlatform in componentFlowPlatforms)
+        {
+            foreach (var componentMetric in new[] {
+                new { Name = "Total CMFs", Value = "6" }, new { Name = "Open", Value = "4" },
+                new { Name = "Implemented", Value = "2" }, new { Name = "Pending", Value = "3" }
+            }) componentFlowContext.Add(componentPlatform, "Summary", new Dictionary<string, string> {
+                { "Metric", componentMetric.Name }, { "Value", componentMetric.Value }
+            });
+            componentFlowContext.Add(componentPlatform, "Record breakdown component_group", new Dictionary<string, string> {
+                { "Field", "component_group" }, { "Value", "Shared component" }, { "Accepted CMFs", "6" },
+                { "Unique accepted", "5" }, { "Open", "4" }, { "Implemented", "2" }, { "Pending", "3" }
+            });
+        }
+        var componentFlowResult = CmfGeneralQueryService.SuggestTrendCharts(componentFlowQuestion, platforms[0], null,
+            componentFlowPlatforms, (tables, question) => componentFlowContext);
+        Check(componentFlowResult.Success && componentFlowResult.ChartOptions.Any(option => option.Type == "alluvial"),
+            "Platform/component/status comparisons must infer a third stage from the requested status metrics and offer Alluvial.");
+        var componentAlluvial = componentFlowResult.ChartOptions.Single(option => option.Type == "alluvial").Chart;
+        Check(componentFlowResult.ChartOptions.Select(option => option.Type).OrderBy(type => type)
+            .SequenceEqual(new[] { "alluvial", "bar", "horizontal-bar" }),
+            "A mixed component distribution must not bypass stacked/pie/combined-total safeguards.");
+        Check(componentAlluvial.DimensionField == "component_group" && !componentAlluvial.SeparatePopulations
+            && componentAlluvial.Categories.SequenceEqual(new[] { "Shared component" })
+            && componentAlluvial.Series.Count == componentFlowPlatforms.Count * 3,
+            "Three-stage options must retain every scoped platform/component/metric identity.");
+        foreach (var componentSeries in componentAlluvial.Series)
+        {
+            Check(componentFlowPlatforms.Contains(componentSeries.Platform)
+                && new[] { "Open", "Implemented", "Pending" }.Contains(componentSeries.Metric)
+                && componentSeries.Data.Single() == (componentSeries.Metric == "Open" ? 4 : componentSeries.Metric == "Implemented" ? 2 : 3)
+                && componentSeries.Population == (componentSeries.Metric == "Pending" ? "pending-assessment" : "accepted-status"),
+                "Scoped component counts and Pending provenance must survive suggestion cloning.");
+        }
+        Check(componentAlluvial.Subtitle.Contains("no combined total") && componentAlluvial.Subtitle.Contains("not transition history"),
+            "Three-stage mixed flows must describe current distributions, not accepted totals or transitions.");
+        foreach (string componentQuestion in new[] {
+            componentFlowQuestion, "Break down open, implemented and pending by platform -> component -> status",
+            "Show open, implemented and pending by component within all platforms"
+        })
+        {
+            var dimensionalFlow = CmfGeneralQueryService.SuggestTrendCharts(componentQuestion, platforms[0], null,
+                componentFlowPlatforms, (tables, question) => componentFlowContext);
+            Check(dimensionalFlow.Success && dimensionalFlow.ChartOptions.Single(option => option.Type == "alluvial").Chart.DimensionField == "component_group",
+                "Implicit and explicit component stages must use structured canonical evidence.");
+        }
+        var directComponentFlow = CmfGeneralQueryService.SuggestTrendCharts("Show an alluvial chart of " + componentFlowQuestion,
+            platforms[0], null, componentFlowPlatforms, (tables, question) => componentFlowContext);
+        Check(directComponentFlow.Success && directComponentFlow.Mode == "chart" && directComponentFlow.Chart.DimensionField == "component_group"
+            && directComponentFlow.Chart.Series.SelectMany(series => series.Data).Sum() == componentAlluvial.Series.SelectMany(series => series.Data).Sum(),
+            "An explicit component Alluvial must render directly with the same canonical matrix.");
+        Check(componentAlluvial.FlowStages.SequenceEqual(new[] { "platform", "component_group", "status" }),
+            "Unordered component requests must retain the existing default stage order.");
+        foreach (string orderedQuestion in new[] {
+            "alluvial graph for all platforms to open vs implemented vs pending to components",
+            "alluvial graph by platform -> status -> component for open, implemented and pending",
+            "alluvial graph by platform then status followed by components for open, implemented and pending"
+        })
+        {
+            var ordered = CmfGeneralQueryService.SuggestTrendCharts(orderedQuestion, platforms[0], null,
+                componentFlowPlatforms, (tables, question) => componentFlowContext);
+            Check(ordered.Success && ordered.Mode == "chart"
+                && ordered.Chart.FlowStages.SequenceEqual(new[] { "platform", "status", "component_group" })
+                && ordered.Chart.Series.SelectMany(series => series.Data).Sum() == componentAlluvial.Series.SelectMany(series => series.Data).Sum(),
+                "Explicit platform/status/component paths must preserve their requested order and canonical counts.");
+            var orderedOptions = CmfGeneralQueryService.BuildTrendChartOptions(orderedQuestion, ordered.Chart);
+            orderedOptions[0].Chart.FlowStages[1] = "Changed stage";
+            Check(ordered.Chart.FlowStages[1] == "status" && orderedOptions[1].Chart.FlowStages[1] == "status",
+                "Stage lists must be independently cloned for every chart option.");
+        }
+        var separateComponentFlow = CmfGeneralQueryService.SuggestTrendCharts("Keep Pending separate; " + componentFlowQuestion,
+            platforms[0], null, componentFlowPlatforms, (tables, question) => componentFlowContext);
+        Check(separateComponentFlow.ChartOptions.Single(option => option.Type == "alluvial").Chart.SeparatePopulations,
+            "Explicit population separation must survive three-stage component routing.");
+        foreach (string unsupportedOrder in new[] { "component -> status -> platform", "status to platform to component",
+            "component then platform followed by status", "Open vs Implemented vs Pending -> components -> platforms" })
+        {
+            var unsupported = CmfGeneralQueryService.SuggestTrendCharts("Alluvial chart " + unsupportedOrder
+                + " for Open, Implemented and Pending across all platforms", platforms[0], null,
+                componentFlowPlatforms, (tables, question) => componentFlowContext);
+            Check(unsupported.UnsupportedRequest && !unsupported.HasChart,
+                "Unsupported explicit stage orders must not be silently replaced by a different flow.");
+        }
+        Check(!CmfGeneralQueryService.SuggestTrendCharts("Without a multi-stage breakdown; " + componentFlowQuestion,
+            platforms[0], null, componentFlowPlatforms, (tables, question) => componentFlowContext)
+            .ChartOptions.Any(option => option.Type == "alluvial"), "Negated stage intent must not implicitly offer component Alluvial.");
+        var componentBar = componentFlowResult.ChartOptions.Single(option => option.Type == "bar").Chart;
+        componentBar.Categories[0] = "Changed component";
+        componentBar.Series[0].Platform = "Changed platform";
+        componentBar.Series[0].Metric = "Changed metric";
+        componentBar.Series[0].Data[0] = 999;
+        Check(componentAlluvial.Categories[0] == "Shared component" && componentAlluvial.Series[0].Platform == componentFlowPlatforms[0]
+            && componentAlluvial.Series[0].Metric == "Open" && componentAlluvial.Series[0].Data[0] == 4,
+            "Component identities and count arrays must be independently cloned for every option.");
         foreach (string multiStageQuestion in new[] {
             "Show a multi-stage breakdown of " + groupedStatusQuestion,
             "Show a nested breakdown of " + groupedStatusQuestion,
