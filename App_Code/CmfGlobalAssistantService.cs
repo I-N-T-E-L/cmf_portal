@@ -18,6 +18,8 @@ public sealed class CmfPulseChartSeries
     public string Name { get; set; }
     public string Color { get; set; }
     public string Population { get; set; }
+    public string Platform { get; set; }
+    public string Metric { get; set; }
     public List<int> Data { get; set; }
 }
 
@@ -27,6 +29,8 @@ public sealed class CmfPulseChartPayload
     public string Subtitle { get; set; }
     public string ChartType { get; set; }
     public bool SeparatePopulations { get; set; }
+    public string DimensionField { get; set; }
+    public List<string> FlowStages { get; set; }
     public List<string> Categories { get; set; }
     public List<CmfPulseChartSeries> Series { get; set; }
 }

@@ -27773,7 +27773,7 @@ td:nth-child(odd), th:nth-child(odd) {
                 msgDiv.innerHTML = feature !== 'trend' && text ? renderCmfPulseMessageText(text) : '';
                 if (feature !== 'trend') addCmfPulseTableCopyButtons(msgDiv);
 
-                if (feature === 'trend' && chartPayload && chartPayload.Categories && chartPayload.Categories.length > 0 && typeof echarts !== 'undefined') {
+                if (feature === 'trend' && chartPayload && chartPayload.Categories && chartPayload.Categories.length > 0) {
                     msgDiv.className += ' is-graph';
                     window._cmfPulseChartCounter = (window._cmfPulseChartCounter || 0) + 1;
                     var chartDomId = 'cmfPulseChart_' + window._cmfPulseChartCounter;
@@ -27782,7 +27782,14 @@ td:nth-child(odd), th:nth-child(odd) {
                     chartCard.innerHTML = '<button type="button" class="cmf-pulse-chart-download" title="Download graph as PNG" aria-label="Download graph as PNG" onclick="downloadCmfPulseChart(\'' + chartDomId + '\')"><i class="fas fa-download" aria-hidden="true"></i></button><div id="' + chartDomId + '" class="cmf-pulse-chart-canvas" role="img" aria-label="' + escapeHtml(chartPayload.Title || 'CMF graph') + '"></div>';
                     msgDiv.appendChild(chartCard);
                     setTimeout(function () {
-                        renderCmfPulseInlineChart(chartDomId, chartPayload);
+                        if (renderCmfPulseInlineChart(chartDomId, chartPayload) === false) {
+                            var canvas = document.getElementById(chartDomId);
+                            if (!canvas) return;
+                            canvas.textContent = typeof echarts === 'undefined' ? 'Chart library unavailable. Refresh the portal to try again.'
+                                : 'No compatible graph data is available for this chart.';
+                            canvas.setAttribute('role', 'alert');
+                            chartCard.querySelector('.cmf-pulse-chart-download').disabled = true;
+                        }
                     }, 60);
                 }
 
@@ -27810,12 +27817,7 @@ td:nth-child(odd), th:nth-child(odd) {
             options = (Array.isArray(options) ? options : []).filter(function (option) {
                 if (!option || !/^(bar|horizontal-bar|line|area|stacked|stacked-percent|pie|donut|sankey|alluvial|scatter|combo)$/.test(option.Type)
                     || seen.has(option.Type) || !option.Chart || option.Chart.ChartType !== option.Type
-                    || !Array.isArray(option.Chart.Categories) || !option.Chart.Categories.length
-                    || !Array.isArray(option.Chart.Series) || !option.Chart.Series.length
-                    || option.Chart.Series.some(function (series) {
-                        return !series || !Array.isArray(series.Data) || series.Data.length !== option.Chart.Categories.length
-                            || series.Data.some(function (value) { return !Number.isInteger(value) || value < 0; });
-                    })) return false;
+                    || !isCmfPulseChartPayloadValid(option.Chart)) return false;
                 seen.add(option.Type);
                 return true;
             });
@@ -27883,6 +27885,9 @@ td:nth-child(odd), th:nth-child(odd) {
                 title.setAttribute('tabindex', disabled ? '-1' : '0');
                 picker.setAttribute('aria-disabled', String(disabled));
                 if (selection.expired) {
+                    choices.forEach(function (choice) { choice.checked = false; });
+                    selection.selectedCount = 0;
+                    title.setAttribute('aria-pressed', 'false');
                     title.setAttribute('title', 'Superseded by a newer query');
                     picker.setAttribute('title', title.getAttribute('title'));
                 }
@@ -28052,18 +28057,51 @@ td:nth-child(odd), th:nth-child(odd) {
             });
         }
 
+        function isCmfPulseChartPayloadValid(payload) {
+            if (!payload || !/^(bar|horizontal-bar|line|area|stacked|stacked-percent|pie|donut|sankey|alluvial|scatter|combo)$/.test(payload.ChartType)
+                || !Array.isArray(payload.Categories) || !payload.Categories.length
+                || payload.Categories.some(function (name) { return typeof name !== 'string' || !name.trim(); })
+                || !Array.isArray(payload.Series) || !payload.Series.length
+                || payload.Series.some(function (series) {
+                    return !series || typeof series.Name !== 'string' || !series.Name.trim()
+                        || !Array.isArray(series.Data) || series.Data.length !== payload.Categories.length
+                        || series.Data.some(function (value) { return !Number.isSafeInteger(value) || value < 0; })
+                        || !Number.isSafeInteger(series.Data.reduce(function (sum, value) { return sum + value; }, 0));
+                }) || (new Set(payload.Series.map(function (series) { return series.Name; })).size !== payload.Series.length
+                    && !(payload.ChartType === 'alluvial' && payload.DimensionField === 'component_group'))
+                || payload.Categories.some(function (_, column) { return !Number.isSafeInteger(payload.Series.reduce(function (sum, series) { return sum + series.Data[column]; }, 0)); })) return false;
+            if (['pie', 'donut'].indexOf(payload.ChartType) >= 0 && payload.Series.length !== 1) return false;
+            if (payload.ChartType === 'scatter' && payload.Series.length !== 2) return false;
+            if (['pie', 'donut', 'sankey', 'alluvial', 'stacked-percent'].indexOf(payload.ChartType) >= 0
+                && !payload.Series.some(function (series) { return series.Data.some(function (value) { return value > 0; }); })) return false;
+            return true;
+        }
+
         function getCmfPulseChartColors() {
             return ['#0077d9', '#00a878', '#ef476f', '#f59e0b', '#7c3aed', '#06b6d4', '#84cc16', '#e6492d', '#d633a6', '#16a34a'];
         }
 
         function renderCmfPulseInlineChart(domId, chartPayload) {
             var dom = document.getElementById(domId);
-            if (!dom || typeof echarts === 'undefined') return;
-            dom._cmfPulseChartPayload = chartPayload;
-            if (!dom.clientWidth) return;
+            if (!dom || !isCmfPulseChartPayloadValid(chartPayload) || typeof echarts === 'undefined') return false;
+            var redraw = dom._cmfPulseChartPayload === chartPayload;
+            if (typeof ResizeObserver !== 'undefined' && !dom._cmfPulseChartResizeObserver) {
+                dom._cmfPulseChartResizeObserver = new ResizeObserver(function () {
+                    if (!dom.clientWidth) return;
+                    var current = echarts.getInstanceByDom(dom);
+                    if (current) current.dispatchAction({ type: 'hideTip' });
+                    if (dom._cmfPulseChartPayload && dom._cmfPulseChartRenderedWidth !== dom.clientWidth)
+                        renderCmfPulseInlineChart(dom.id, dom._cmfPulseChartPayload);
+                    else if (current) current.resize();
+                });
+                dom._cmfPulseChartResizeObserver.observe(dom);
+            }
+            if (!dom.clientWidth) { dom._cmfPulseChartPayload = chartPayload; return true; }
             var corporate = ['stacked', 'stacked-percent', 'horizontal-bar', 'pie', 'donut', 'alluvial', 'scatter', 'area', 'combo'];
             if (['bar', 'line', 'sankey'].concat(corporate).indexOf(chartPayload.ChartType) < 0) return;
+            if (chartPayload.ChartType === 'bar' || chartPayload.ChartType === 'line') dom.style.height = '320px';
             var chart = echarts.getInstanceByDom(dom) || echarts.init(dom, null, { renderer: 'canvas', devicePixelRatio: Math.max(2, window.devicePixelRatio || 1) });
+            var previous = redraw && typeof chart.getOption === 'function' ? chart.getOption() : null;
             var line = chartPayload.ChartType === 'line';
             var sankey = chartPayload.ChartType === 'sankey';
             var font = typeof getComputedStyle === 'function' ? getComputedStyle(dom).fontFamily : 'Intel Clear, sans-serif';
@@ -28103,53 +28141,176 @@ td:nth-child(odd), th:nth-child(odd) {
             };
             var populationFlow = (sankey || chartPayload.ChartType === 'alluvial')
                 && (chartPayload.Series || []).some(function (series) { return !!series.Population; });
-            if (populationFlow) {
+            var componentFlow = chartPayload.ChartType === 'alluvial' && chartPayload.DimensionField === 'component_group';
+            if (componentFlow) {
+                option = buildCmfPulseComponentFlowOption(chartPayload, option, dom);
+                if (!option) return false;
+                chart.resize();
+            } else if (populationFlow) {
                 option = buildCmfPulseSeparatedFlowOption(chartPayload, option, dom);
-                if (!option) return;
+                if (!option) return false;
                 chart.resize();
             } else if (sankey) {
-                var nodes = (chartPayload.Categories || []).map(function (name, index) { return { name: name, itemStyle: { color: colors[index % colors.length] } }; });
-                var links = [];
-                (chartPayload.Series || []).forEach(function (series, index) {
-                    nodes.push({ name: series.Name, itemStyle: { color: colors[index % colors.length] } });
-                    (series.Data || []).forEach(function (value, index) {
-                        if (Number.isFinite(value) && value > 0 && chartPayload.Categories[index] !== series.Name)
-                            links.push({ source: series.Name, target: chartPayload.Categories[index], value: value });
-                    });
-                });
+                option = buildCmfPulseCorporateChartOption(chartPayload, option);
+                if (!option) return false;
                 dom.style.height = Math.max(320, Math.max(chartPayload.Categories.length, chartPayload.Series.length) * 40 + 112) + 'px';
                 chart.resize();
-                option = { color: colors, backgroundColor: '#ffffff', textStyle: { fontFamily: font }, title: title,
-                    tooltip: { trigger: 'item', confine: true, textStyle: { fontFamily: font, fontSize: 11 },
-                        extraCssText: 'max-width:min(280px,calc(100vw - 80px));max-height:260px;overflow:auto;white-space:normal;' },
-                    series: [{ type: 'sankey', left: 78, right: 116, top: 76, bottom: 18, nodeWidth: 12, nodeGap: 26,
-                        data: nodes, links: links, lineStyle: { color: 'source', opacity: 0.35, curveness: 0.5 },
-                        label: { show: true, fontSize: 10, lineHeight: 12, width: 108, overflow: 'truncate', formatter: function (params) { return params.name + '\n' + (params.value || 0); } },
-                        labelLayout: { hideOverlap: false, moveOverlap: 'shiftY' },
-                        levels: [{ depth: 0, label: { position: 'left', width: 72 } }, { depth: 1, label: { position: 'right' } }],
-                        emphasis: { focus: 'adjacency' } }] };
             }
-            if (!populationFlow && corporate.indexOf(chartPayload.ChartType) >= 0) {
+            if (!componentFlow && !populationFlow && corporate.indexOf(chartPayload.ChartType) >= 0) {
                 option = buildCmfPulseCorporateChartOption(chartPayload, option);
-                if (!option) return;
+                if (!option) return false;
                 dom.style.height = chartPayload.ChartType === 'horizontal-bar' ? Math.max(320, Math.min(600, chartPayload.Categories.length * 24 + 136)) + 'px'
                     : chartPayload.ChartType === 'alluvial' ? Math.max(320, Math.max(chartPayload.Categories.length, chartPayload.Series.length) * 40 + 112) + 'px' : '320px';
                 if (chartPayload.ChartType === 'alluvial') dom.style.overflow = 'hidden';
                 chart.resize();
             }
-            chart.setOption(option, true);
-            if (typeof ResizeObserver !== 'undefined' && !dom._cmfPulseChartResizeObserver) {
-                dom._cmfPulseChartResizeObserver = new ResizeObserver(function () {
-                    var current = echarts.getInstanceByDom(dom);
-                    if (current) {
-                        current.dispatchAction({ type: 'hideTip' });
-                        if (dom._cmfPulseChartPayload && ['alluvial', 'sankey'].indexOf(dom._cmfPulseChartPayload.ChartType) >= 0)
-                            renderCmfPulseInlineChart(dom.id, dom._cmfPulseChartPayload);
-                        else current.resize();
-                    }
-                });
-                dom._cmfPulseChartResizeObserver.observe(dom);
+            if (option.xAxis && option.xAxis.type === 'category' && chartPayload.Categories.length > 12 && !option.dataZoom.length) {
+                option.grid.bottom = 54;
+                option.dataZoom = [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 6, showDetail: false,
+                    startValue: 0, endValue: Math.min(11, Math.max(1, Math.floor(dom.clientWidth / 70) - 1)) }];
             }
+            if (previous) {
+                if (previous.legend && previous.legend[0] && option.legend) option.legend.selected = previous.legend[0].selected;
+                (option.dataZoom || []).forEach(function (zoom, index) {
+                    var oldZoom = previous.dataZoom && previous.dataZoom[index];
+                    if (oldZoom) ['start', 'end', 'startValue', 'endValue'].forEach(function (key) {
+                        if (oldZoom[key] != null) zoom[key] = oldZoom[key];
+                    });
+                });
+            }
+            chart.resize();
+            chart.setOption(option, true);
+            dom._cmfPulseChartPayload = chartPayload;
+            dom._cmfPulseChartRenderedWidth = dom.clientWidth;
+            return true;
+        }
+
+        function buildCmfPulseComponentFlowOption(payload, option, dom) {
+            var categories = payload.Categories || [], rows = payload.Series || [];
+            var allowed = ['Open', 'Implemented', 'Closed', 'Pending'];
+            if (!categories.length || !rows.length || categories.some(function (name) { return typeof name !== 'string'; })
+                || new Set(categories.map(function (name) { return name.toLowerCase(); })).size !== categories.length
+                || rows.some(function (row) {
+                    return typeof row.Platform !== 'string' || !row.Platform.trim() || allowed.indexOf(row.Metric) < 0
+                        || row.Population !== (row.Metric === 'Pending' ? 'pending-assessment' : 'accepted-status')
+                        || !Array.isArray(row.Data) || row.Data.length !== categories.length
+                        || row.Data.some(function (value) { return !Number.isSafeInteger(value) || value < 0; });
+                }) || new Set(rows.map(function (row) { return JSON.stringify([row.Platform.toLowerCase(), row.Metric]); })).size !== rows.length) return null;
+            var platforms = Array.from(new Set(rows.map(function (row) { return row.Platform; })));
+            var metrics = Array.from(new Set(rows.map(function (row) { return row.Metric; })));
+            if (rows.length !== platforms.length * metrics.length) return null;
+            var stages = payload.FlowStages || ['platform', 'component_group', 'status'];
+            if (!Array.isArray(stages) || ['platform,component_group,status', 'platform,status,component_group'].indexOf(stages.join(',')) < 0) return null;
+            var statusFirst = stages[1] === 'status';
+            var groups = payload.SeparatePopulations === true ? [
+                { key: 'accepted-status', label: 'Accepted Statuses', metrics: metrics.filter(function (metric) { return metric !== 'Pending'; }) },
+                { key: 'pending-assessment', label: 'Pending Assessments', metrics: metrics.filter(function (metric) { return metric === 'Pending'; }) }
+            ].filter(function (group) { return group.metrics.length; }) : [{ key: 'comparison', label: 'Current Distribution', metrics: metrics }];
+            var metricTitle = metrics.length === 1 ? metrics[0]
+                : metrics.slice(0, -1).join(', ') + ' and ' + metrics[metrics.length - 1];
+            option.title.text = statusFirst ? 'Platform to ' + metricTitle + ' to Component' : metricTitle + ' by Platform and Component';
+            var colors = getCmfPulseChartColors(), flows = [], titles = [option.title], top = 80;
+            var labelWidth = Math.min(104, Math.floor((dom.clientWidth - 48) / 4));
+            var headingStyle = Object.assign({}, option.title.textStyle, { fontSize: 10, width: dom.clientWidth - 12 });
+            function escape(value) { return String(value).replace(/[&<>"']/g, function (character) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]; }); }
+            groups.forEach(function (group) {
+                var nodes = [], links = [], metricTotals = group.metrics.map(function () { return 0; }), maxLabelLines = 2;
+                var componentTotals = categories.map(function () { return group.metrics.map(function () { return 0; }); });
+                function addNode(id, displayName, depth, counts, platform, platformCounts) {
+                    var values = counts.map(function (count) { return count.value; }), vector = values.join(' / ');
+                    var countLabel = vector.length * 6 <= labelWidth ? vector : values.join('\n');
+                    maxLabelLines = Math.max(maxLabelLines, 1 + countLabel.split('\n').length);
+                    var limit = Math.max(4, Math.floor(labelWidth / 6));
+                    var metricNode = stages[depth] === 'status';
+                    var shortName = !metricNode && displayName.length > limit ? displayName.slice(0, limit - 3) + '...' : displayName;
+                    nodes.push({ name: id, displayName: displayName, platform: platform, depth: depth, stage: stages[depth],
+                        platformCounts: platformCounts,
+                        metricCounts: counts, value: values.reduce(function (sum, value) { return sum + value; }, 0),
+                        itemStyle: { color: colors[(metricNode ? metrics.indexOf(displayName)
+                            : depth === 2 ? categories.indexOf(displayName) : platforms.indexOf(platform)) % colors.length] },
+                        label: { formatter: shortName + '\n' + countLabel, width: depth === 1 ? null : labelWidth } });
+                }
+                platforms.forEach(function (platform, platformIndex) {
+                    var members = group.metrics.map(function (metric) { return rows.find(function (row) { return row.Platform === platform && row.Metric === metric; }); });
+                    var platformCounts = members.map(function (row) { return { metric: row.Metric, value: row.Data.reduce(function (sum, value) { return sum + value; }, 0) }; });
+                    if (!platformCounts.some(function (count) { return count.value > 0; })) return;
+                    var platformId = group.key + '-platform-' + platformIndex;
+                    addNode(platformId, platform, 0, platformCounts, platform);
+                    if (statusFirst) platformCounts.forEach(function (count, metricIndex) {
+                        if (!count.value) return;
+                        var metricId = group.key + '-metric-' + metricIndex;
+                        links.push({ source: platformId, target: metricId, value: count.value, platform: platform,
+                            metric: count.metric, displayName: platform + ' / ' + count.metric, metricCounts: [count] });
+                    });
+                    categories.forEach(function (component, column) {
+                        var counts = members.map(function (row) { return { metric: row.Metric, value: row.Data[column] }; });
+                        var total = counts.reduce(function (sum, count) { return sum + count.value; }, 0);
+                        if (!total) return;
+                        var componentId = group.key + '-component-' + platformIndex + '-' + column;
+                        if (!statusFirst) {
+                            addNode(componentId, component, 1, counts, platform);
+                            links.push({ source: platformId, target: componentId, value: total,
+                                platform: platform, component: component, metricCounts: counts });
+                        }
+                        counts.forEach(function (count, metricIndex) {
+                            metricTotals[metricIndex] += count.value;
+                            componentTotals[column][metricIndex] += count.value;
+                            if (count.value && !statusFirst) links.push({ source: componentId, target: group.key + '-metric-' + metricIndex,
+                                value: count.value, platform: platform, component: component,
+                                metricCounts: [count], metric: count.metric,
+                                lineStyle: { color: colors[metrics.indexOf(count.metric) % colors.length] } });
+                        });
+                    });
+                });
+                group.metrics.forEach(function (metric, index) {
+                    var platformCounts = statusFirst ? platforms.map(function (platform) {
+                        var row = rows.find(function (row) { return row.Platform === platform && row.Metric === metric; });
+                        return { platform: platform, value: row.Data.reduce(function (sum, value) { return sum + value; }, 0) };
+                    }) : null;
+                    if (metricTotals[index]) addNode(group.key + '-metric-' + index, metric, statusFirst ? 1 : 2,
+                        [{ metric: metric, value: metricTotals[index] }], null, platformCounts);
+                });
+                if (statusFirst) categories.forEach(function (component, column) {
+                    var counts = group.metrics.map(function (metric, index) { return { metric: metric, value: componentTotals[column][index] }; });
+                    if (counts.some(function (count) { return count.value; })) addNode(group.key + '-component-' + column, component, 2, counts, null);
+                    counts.forEach(function (count, metricIndex) {
+                        if (!count.value) return;
+                        var platformCounts = platforms.map(function (platform) {
+                            var row = rows.find(function (row) { return row.Platform === platform && row.Metric === count.metric; });
+                            return { platform: platform, value: row.Data[column] };
+                        });
+                        links.push({ source: group.key + '-metric-' + metricIndex, target: group.key + '-component-' + column,
+                            value: count.value, component: component, metric: count.metric, metricCounts: [count], platformCounts: platformCounts,
+                            lineStyle: { color: colors[metrics.indexOf(count.metric) % colors.length] } });
+                    });
+                });
+                if (payload.SeparatePopulations === true) titles.push({ text: group.label, left: 6, top: top - 22, textStyle: headingStyle });
+                var gap = Math.max(26, maxLabelLines * 12 + 6);
+                var height = Math.max(240, Math.max.apply(null, [0, 1, 2].map(function (depth) { return nodes.filter(function (node) { return node.depth === depth; }).length; })) * (gap + 32) + 32);
+                flows.push({ name: group.label, type: 'sankey', nodeAlign: 'justify', layoutIterations: 0,
+                    left: labelWidth + 12, right: labelWidth + 12, top: top, height: height,
+                    nodeWidth: 8, nodeGap: gap, data: nodes, links: links,
+                    label: { show: true, fontSize: 10, lineHeight: 12 }, labelLayout: { hideOverlap: false, moveOverlap: 'shiftY' },
+                    levels: [{ depth: 0, label: { position: 'left' } },
+                        { depth: 1, label: { position: 'left', color: '#24354e', textBorderWidth: 0 } },
+                        { depth: 2, label: { position: 'right' } }],
+                    lineStyle: { color: 'source', opacity: 0.45, curveness: 0.45 }, emphasis: { focus: 'adjacency' } });
+                top += height + 48;
+            });
+            delete option.xAxis; delete option.yAxis; delete option.grid; delete option.dataZoom;
+            option.title = titles; option.legend.show = false; option.tooltip.trigger = 'item';
+            option.tooltip.formatter = function (params) {
+                var data = params.data;
+                var name = data.component != null ? (data.platform || data.metric) + ' / ' + data.component
+                    : data.depth === 1 && data.platform ? data.platform + ' / ' + data.displayName : data.displayName;
+                return escape(name) + '<br>' + data.metricCounts.map(function (count) {
+                    return escape(count.metric) + ': ' + count.value + (count.metric === 'Pending' ? ' (separate queue)' : ' (accepted status)');
+                }).join('<br>') + (data.platformCounts ? '<br>' + data.platformCounts.map(function (count) {
+                    return escape(count.platform) + ': ' + count.value;
+                }).join('<br>') : '');
+            };
+            option.series = flows; dom.style.height = (top - 24) + 'px'; dom.style.overflow = 'hidden';
+            return option;
         }
 
         function buildCmfPulseSeparatedFlowOption(payload, option, dom) {
@@ -28160,11 +28321,13 @@ td:nth-child(odd), th:nth-child(odd) {
                     || (row.Population === 'pending-assessment' ? row.Name !== 'Pending'
                         : row.Population !== 'accepted-status' || ['Open', 'Implemented', 'Closed'].indexOf(row.Name) < 0);
             }) || new Set(rows.map(function (row) { return row.Name; })).size !== rows.length) return null;
-            var groups = [{ key: 'accepted-status', label: 'Accepted Statuses', note: 'Selected statuses only' },
-                { key: 'pending-assessment', label: 'Pending Assessments', note: 'Independent assessment counts; not transitions' }];
+            var groups = [{ key: 'accepted-status', label: 'Accepted Statuses' },
+                { key: 'pending-assessment', label: 'Pending Assessments' }];
             if (groups.some(function (group) { return !rows.some(function (row) { return row.Population === group.key; }); })) return null;
             var separate = payload.SeparatePopulations === true;
             if (!separate) groups = [{ key: 'comparison', label: 'Requested Categories' }];
+            var measures = rows.map(function (row) { return row.Name; });
+            option.title.text = measures.slice(0, -1).join(', ') + ' and ' + measures[measures.length - 1] + ' by Platform';
             var colors = getCmfPulseChartColors();
             var leftWidth = Math.min(96, Math.floor(dom.clientWidth * 0.25));
             var rightWidth = Math.min(separate ? 108 : 140, Math.floor(dom.clientWidth * (separate ? 0.27 : 0.34)));
@@ -28179,7 +28342,7 @@ td:nth-child(odd), th:nth-child(odd) {
                 var rowHeight = 54;
                 var height = Math.max(240, Math.max(totals.filter(function (value) { return value > 0; }).length, positiveRows.length) * rowHeight + 72);
                 var nodes = [], links = [];
-                if (separate) titles.push({ text: group.label, subtext: group.note, left: 6, top: top,
+                if (separate) titles.push({ text: group.label, subtext: '', left: 6, top: top,
                     textStyle: headingStyle, subtextStyle: noteStyle });
                 categories.forEach(function (name, column) {
                     var metricCounts = members.map(function (row) { return row.Name + ': ' + row.Data[column]; });
@@ -28209,8 +28372,6 @@ td:nth-child(odd), th:nth-child(odd) {
                     levels: [{ depth: 0, label: { position: 'left' } }, { depth: 1, label: { position: 'right' } }],
                     lineStyle: { color: 'source', opacity: payload.ChartType === 'alluvial' ? 0.45 : 0.35, curveness: 0.45 },
                     emphasis: { focus: 'adjacency' } });
-                if (!separate) titles.push({ text: members.map(function (row) { return row.Name; }).join(' / '),
-                    left: 6, top: top + height, textStyle: Object.assign({}, headingStyle, { fontSize: 10 }) });
                 top += height + 24;
             });
             delete option.xAxis; delete option.yAxis; delete option.grid; delete option.dataZoom;
@@ -28255,14 +28416,19 @@ td:nth-child(odd), th:nth-child(odd) {
                     option.yAxis.max = 100;
                     option.yAxis.axisLabel.formatter = '{value}%';
                     option.tooltip.formatter = function (params) {
-                        return params.map(function (item) { return escape(item.seriesName) + ': '
+                        var category = params.length && (params[0].axisValueLabel != null ? params[0].axisValueLabel : params[0].axisValue);
+                        return (category != null && category !== false ? escape(category) + '<br>' : '') + params.map(function (item) { return escape(item.seriesName) + ': '
                             + (Number.isFinite(item.value) ? item.value.toFixed(1) + '% (' + item.data.count + ' records)' : 'No population'); }).join('<br>');
                     };
                 }
             } else if (type === 'horizontal-bar') {
-                option.xAxis = { type: 'value', minInterval: 1, axisLabel: { fontSize: 10 } };
-                option.yAxis = { type: 'category', inverse: true, data: categories, axisLabel: { fontSize: 10, width: 120, overflow: 'truncate' } };
-                option.grid.right = categories.length > 15 ? 34 : 14;
+                var axisLabelWidth = Math.min(120, Math.floor((option.title.textStyle.width + 48) * 0.32));
+                option.xAxis = { type: 'value', minInterval: 1, axisLabel: { fontSize: 10, showMaxLabel: false } };
+                option.yAxis = { type: 'category', inverse: true, data: categories, axisLabel: { fontSize: 10, width: axisLabelWidth, align: 'right', interval: 0, overflow: 'truncate' } };
+                option.grid.containLabel = false;
+                option.grid.left = axisLabelWidth + 18;
+                option.grid.bottom = 42;
+                option.grid.right = categories.length > 15 ? 34 : 20;
                 if (categories.length > 15) { option.dataZoom = zoom('y'); option.dataZoom[1].startValue = 0; option.dataZoom[1].endValue = 14; }
                 option.series.forEach(function (series) { series.itemStyle.borderRadius = [0, 3, 3, 0]; });
             } else if (type === 'area' || type === 'combo') {
@@ -28282,7 +28448,7 @@ td:nth-child(odd), th:nth-child(odd) {
                     avoidLabelOverlap: true, minShowLabelAngle: 10,
                     label: { position: 'inside', formatter: '{d}%', color: '#ffffff', fontSize: 10 }, labelLine: { show: false },
                     data: categories.map(function (name, index) { return { name: name, value: rows[0].Data[index], itemStyle: { color: colors[index % colors.length] } }; }) }];
-            } else if (type === 'alluvial') {
+            } else if (type === 'alluvial' || type === 'sankey') {
                 var flowNodes = [], flowLinks = [];
                 var chartWidth = option.title.textStyle.width + 48;
                 var leftWidth = Math.min(96, Math.floor(chartWidth * 0.25));
@@ -28308,12 +28474,12 @@ td:nth-child(odd), th:nth-child(odd) {
                 option.tooltip.formatter = function (params) { return params.dataType === 'edge'
                     ? escape(params.data.sourceLabel) + ' → ' + escape(params.data.targetLabel) + ': ' + params.data.value
                     : escape(params.data.displayName) + ': ' + params.value; };
-                option.series = [{ type: 'sankey', nodeAlign: 'justify', layoutIterations: 0, data: flowNodes, links: flowLinks,
+                option.series = [{ type: 'sankey', nodeAlign: 'justify', layoutIterations: type === 'alluvial' ? 0 : 32, data: flowNodes, links: flowLinks,
                     left: leftWidth + 12, right: rightWidth + 12, top: 86, bottom: 24, nodeWidth: 8,
                     nodeGap: 26,
                     label: { show: true, fontSize: 10, lineHeight: 12, overflow: 'truncate' }, labelLayout: { hideOverlap: false, moveOverlap: 'shiftY' },
                     levels: [{ depth: 0, label: { position: 'left' } }, { depth: 1, label: { position: 'right' } }],
-                    lineStyle: { color: 'source', opacity: 0.45, curveness: 0.45 }, emphasis: { focus: 'adjacency' } }];
+                    lineStyle: { color: 'source', opacity: type === 'alluvial' ? 0.45 : 0.35, curveness: 0.45 }, emphasis: { focus: 'adjacency' } }];
             } else if (type === 'scatter') {
                 if (rows.length !== 2) return null;
                 option.legend.show = false;
@@ -28463,13 +28629,7 @@ td:nth-child(odd), th:nth-child(odd) {
                 }
                 var directChart = feature === 'trend' && res && res.HasChart && res.Chart
                     && (!Array.isArray(res.ChartOptions) || !res.ChartOptions.length)
-                    && /^(bar|horizontal-bar|line|area|stacked|stacked-percent|pie|donut|sankey|alluvial|scatter|combo)$/.test(res.Chart.ChartType)
-                    && Array.isArray(res.Chart.Categories) && res.Chart.Categories.length
-                    && Array.isArray(res.Chart.Series) && res.Chart.Series.length
-                    && res.Chart.Series.every(function (series) {
-                        return series && Array.isArray(series.Data) && series.Data.length === res.Chart.Categories.length
-                            && series.Data.every(function (value) { return Number.isInteger(value) && value >= 0; });
-                    });
+                    && isCmfPulseChartPayloadValid(res.Chart);
                 if (!res || res.Success !== true || (feature === 'trend' && ((!directChart && (!Array.isArray(res.ChartOptions) || !res.ChartOptions.length)) || res.HasPptx))) {
                     if (feature === 'general' || feature === 'trend') {
                         state.draft = promptText;
