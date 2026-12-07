@@ -431,6 +431,7 @@ test('Pulse dashboard tooltips stay hidden while the drawer is open without hidi
 
 function createPulseConversation() {
     const view = createPulseFeatures();
+    vm.runInContext(source.match(/        function isCmfPulseChartPayloadValid\([^)]*\) \{[\s\S]*?\r?\n        \}/)[0], view.context);
     view.platforms.push(...['NVL-H', 'NVL-Hx', 'PTL'].map(name => ({ getAttribute: () => name, querySelector: () => ({ textContent: name }) })));
     view.context.getCmfPulseFeatureState('ppt').selectedPlatforms = ['NVL-H'];
     const requests = [];
@@ -1274,7 +1275,8 @@ test('Pulse Trend supersedes previous suggestions for direct charts and failed q
         selection.generate();
         await view.context.sendCmfPulsePrompt();
         assert.equal(checkbox.disabled, true);
-        assert.equal(checkbox.checked, true);
+        assert.equal(checkbox.checked, false);
+        assert.equal(selection.selectedCount, 0);
         assert.equal(view.context.getCmfPulseFeatureState('trend').chartPicker, null);
         assert.equal(view.element('cmfPulseSubmitBtn').disabled, true);
         assert.equal(results.children.length, 1);
@@ -1359,6 +1361,9 @@ test('Pulse Trend suggestion message toggles all choices and becomes permanently
     const work = view.context.sendCmfPulsePrompt('Newer request');
     assert.equal(selection.expired, true);
     assert.ok(choices.every(choice => choice.disabled));
+    assert.deepEqual(selected(), [false, false, false]);
+    assert.equal(selection.selectedCount, 0);
+    assert.equal(title.getAttribute('aria-pressed'), 'false');
     assert.equal(title.getAttribute('aria-disabled'), 'true');
     assert.equal(title.getAttribute('tabindex'), '-1');
     assert.equal(picker.getAttribute('title'), 'Superseded by a newer query');
@@ -1379,9 +1384,10 @@ test('Pulse Trend suggestion message toggles all choices and becomes permanently
     view.context.setCmfPulseFeature('general');
     view.context.setCmfPulseFeature('trend');
     assert.equal(state.chartPicker, newerSelection, 'An earlier message must never reactivate after a new query.');
-    assert.deepEqual(selected(), [true, true, true]);
+    assert.deepEqual(selected(), [false, false, false]);
     assert.ok(choices.every(choice => choice.disabled));
-    assert.equal(selection.selectedCount, 3);
+    assert.equal(selection.selectedCount, 0);
+    assert.equal(title.getAttribute('aria-pressed'), 'false');
     assert.equal(newer._cmfPulseChartSelection.selectedCount, 1);
     assert.equal(newer.getAttribute('aria-disabled'), 'false');
     assert.equal(newer.querySelector('.cmf-pulse-chart-options-title').getAttribute('tabindex'), '0');
@@ -1438,6 +1444,7 @@ test('Pulse Trend rejects successful text-only replies and preserves its draft w
 test('Pulse Trend renders actual line and Sankey types at high resolution and exports a local PNG', () => {
     const render = source.match(/        function renderCmfPulseInlineChart\([^)]*\) \{[\s\S]*?\r?\n        \}/);
     const palette = source.match(/        function getCmfPulseChartColors\([^)]*\) \{[\s\S]*?\r?\n        \}/);
+    const corporate = source.match(/        function buildCmfPulseCorporateChartOption\([^)]*\) \{[\s\S]*?\r?\n        \}/);
     const download = source.match(/        function downloadCmfPulseChart\([^)]*\) \{[\s\S]*?\r?\n        \}/);
     assert.ok(render && download);
     let option, initOptions, exportOptions, anchor, clicks = 0;
@@ -1447,7 +1454,7 @@ test('Pulse Trend renders actual line and Sankey types at high resolution and ex
     const context = vm.createContext({ window: { devicePixelRatio: 1 }, document: {
         getElementById: () => dom, createElement: () => (anchor = { click() { clicks++; } })
     }, echarts: { getInstanceByDom: () => null, init(element, theme, options) { initOptions = options; return chart; } } });
-    vm.runInContext(palette[0] + '\n' + render[0] + '\n' + download[0], context);
+    vm.runInContext(source.match(/        function isCmfPulseChartPayloadValid\([^)]*\) \{[\s\S]*?\r?\n        \}/)[0] + '\n' + palette[0] + '\n' + render[0] + '\n' + corporate[0] + '\n' + download[0], context);
     context.renderCmfPulseInlineChart('chart', { Title: 'Backlog (estimated)', ChartType: 'line', Categories: ['WW1', 'WW2'],
         Series: [{ Name: 'Open', Data: [3, 4], Color: '#667085' }] });
     assert.equal(option.series[0].type, 'line');
@@ -1463,8 +1470,15 @@ test('Pulse Trend renders actual line and Sankey types at high resolution and ex
     assert.equal(option.series[0].lineStyle.opacity, 0.35, 'Sankey links must retain their softer transparency.');
     assert.equal(option.tooltip.confine, true);
     assert.deepEqual(JSON.parse(JSON.stringify(option.series[0].links)), [
-        { source: 'NVL-H accepted', target: 'Open', value: 3 }, { source: 'NVL-H accepted', target: 'Closed', value: 2 }
+        { source: 'source-0', target: 'category-0', sourceLabel: 'NVL-H accepted', targetLabel: 'Open', value: 3 },
+        { source: 'source-0', target: 'category-2', sourceLabel: 'NVL-H accepted', targetLabel: 'Closed', value: 2 }
     ]);
+    const matchingLabels = { ChartType: 'sankey', Categories: ['Open', '<script>'],
+        Series: [{ Name: 'Open', Data: [4, 2] }, { Name: 'Other', Data: [1, 0] }] };
+    context.renderCmfPulseInlineChart('chart', matchingLabels);
+    assert.equal(new Set(option.series[0].data.map(node => node.name)).size, option.series[0].data.length);
+    assert.equal(option.series[0].links.reduce((sum, link) => sum + link.value, 0), 7);
+    assert.match(option.tooltip.formatter({ dataType: 'edge', data: option.series[0].links[1] }), /&lt;script&gt;/);
     assert.equal(dom.style.height, '320px');
     context.echarts.getInstanceByDom = () => chart;
     context.downloadCmfPulseChart('chart');
@@ -1486,7 +1500,7 @@ test('Pulse corporate chart renderers select every explicit style without mutati
     const chart = { setOption(value) { option = value; }, resize() {} };
     const context = vm.createContext({ window: { devicePixelRatio: 1 }, document: { getElementById: () => dom },
         echarts: { getInstanceByDom: () => chart } });
-    vm.runInContext(palette[0] + '\n' + render[0] + '\n' + corporate[0], context);
+    vm.runInContext(source.match(/        function isCmfPulseChartPayloadValid\([^)]*\) \{[\s\S]*?\r?\n        \}/)[0] + '\n' + palette[0] + '\n' + render[0] + '\n' + corporate[0], context);
     const types = { stacked: 'bar', 'stacked-percent': 'bar', 'horizontal-bar': 'bar', pie: 'pie', donut: 'pie',
         alluvial: 'sankey', scatter: 'scatter', area: 'line', combo: 'bar' };
     for (const [type, expected] of Object.entries(types)) {
@@ -1527,7 +1541,7 @@ test('Pulse corporate chart renderers select every explicit style without mutati
 });
 
 test('Pulse Sankey and alluvial group Pending only when separation is requested and preserve category counts', () => {
-    const definitions = ['getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseSeparatedFlowOption', 'buildCmfPulseCorporateChartOption']
+    const definitions = ['isCmfPulseChartPayloadValid', 'getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseSeparatedFlowOption', 'buildCmfPulseCorporateChartOption']
         .map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
     let option, resize;
     const dom = { id: 'chart', clientWidth: 444, style: {} };
@@ -1546,7 +1560,7 @@ test('Pulse Sankey and alluvial group Pending only when separation is requested 
         context.renderCmfPulseInlineChart('chart', payload);
         assert.equal(option.series.length, 1);
         assert.equal(option.title[0].subtext, '', 'Population flows must also omit the primary chart subtitle.');
-        assert.deepEqual(Array.from(option.title, title => title.text), ['Four-metric comparison', 'Open / Implemented / Pending / Closed']);
+        assert.deepEqual(Array.from(option.title, title => title.text), ['Open, Implemented, Pending and Closed by Platform']);
         const comparison = option.series[0];
         assert.deepEqual(Array.from(comparison.data.filter(node => node.depth === 0), node => node.displayName),
             ['Open', 'Implemented', 'Pending', 'Closed']);
@@ -1573,7 +1587,8 @@ test('Pulse Sankey and alluvial group Pending only when separation is requested 
         assert.deepEqual(Array.from(option.series, flow => flow.name), ['Accepted Statuses', 'Pending Assessments']);
         assert.deepEqual(Array.from(option.series, flow => flow.links.reduce((sum, link) => sum + link.value, 0)), [16, 4]);
         assert.equal(option.series[0].top + option.series[0].height < option.series[1].top, true);
-        assert.deepEqual(Array.from(option.title, title => title.text), ['Four-metric comparison', 'Accepted Statuses', 'Pending Assessments']);
+        assert.deepEqual(Array.from(option.title, title => title.text), ['Open, Implemented, Pending and Closed by Platform', 'Accepted Statuses', 'Pending Assessments']);
+        assert.ok(option.title.every(title => !title.subtext), 'Separate diagrams retain only their population headings, not repetitive subtitles.');
         for (const flow of option.series) {
             const population = flow.name === 'Accepted Statuses' ? 'accepted-status' : 'pending-assessment';
             assert.ok(flow.data.every(node => node.name.startsWith(population + '-') && node.populationLabel === flow.name));
@@ -1617,8 +1632,124 @@ test('Pulse Sankey and alluvial group Pending only when separation is requested 
     }
 });
 
+test('Pulse component alluvial preserves three stages, scoped paths and separate Pending provenance', () => {
+    const definitions = ['isCmfPulseChartPayloadValid', 'getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseComponentFlowOption']
+        .map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    let option, resize;
+    const dom = { id: 'chart', clientWidth: 444, style: {} };
+    const chart = { setOption(value) { option = value; }, resize() {}, dispatchAction() {} };
+    const context = vm.createContext({ window: {}, document: { getElementById: () => dom },
+        echarts: { getInstanceByDom: () => chart }, ResizeObserver: class { constructor(callback) { resize = callback; } observe() {} } });
+    vm.runInContext(definitions.join('\n'), context);
+    const payload = { Title: 'Component counts', ChartType: 'alluvial', DimensionField: 'component_group',
+        Categories: ['Shared component', '<script>', 'Empty'], Series: [] };
+    const fixtures = [
+        { Platform: 'A - Pending', Open: [4, 0, 0], Implemented: [2, 1, 0], Pending: [3, 0, 0] },
+        { Platform: 'B', Open: [1, 2, 0], Implemented: [5, 0, 0], Pending: [2, 1, 0] },
+        { Platform: 'Zero platform', Open: [0, 0, 0], Implemented: [0, 0, 0], Pending: [0, 0, 0] }
+    ];
+    for (const fixture of fixtures) for (const Metric of ['Open', 'Implemented', 'Pending']) payload.Series.push({
+        Name: 'Opaque display name', Platform: fixture.Platform, Metric,
+        Population: Metric === 'Pending' ? 'pending-assessment' : 'accepted-status', Data: fixture[Metric].slice()
+    });
+    for (const statusFirst of [false, true]) for (const separate of [false, true]) {
+        payload.FlowStages = statusFirst ? ['platform', 'status', 'component_group'] : ['platform', 'component_group', 'status'];
+        payload.SeparatePopulations = separate;
+        const original = JSON.stringify(payload);
+        context.renderCmfPulseInlineChart('chart', payload);
+        assert.equal(option.series.length, separate ? 2 : 1);
+        const primaryTitle = statusFirst ? 'Platform to Open, Implemented and Pending to Component' : 'Open, Implemented and Pending by Platform and Component';
+        assert.deepEqual(Array.from(option.title, title => title.text), separate
+            ? [primaryTitle, 'Accepted Statuses', 'Pending Assessments']
+            : [primaryTitle], 'Component Alluvial must use one descriptive primary title without repeated captions.');
+        assert.deepEqual(Array.from(option.series, flow => flow.name), separate ? ['Accepted Statuses', 'Pending Assessments'] : ['Current Distribution']);
+        for (const flow of option.series) {
+            assert.deepEqual(Array.from(new Set(flow.data.map(node => node.depth))).sort(), [0, 1, 2]);
+            assert.equal(flow.nodeAlign, 'justify');
+            assert.equal(flow.layoutIterations, 0);
+            assert.equal(flow.levels.length, 3);
+            assert.ok(flow.data.every(node => node.stage === payload.FlowStages[node.depth]), 'Node depths must follow the requested stage order.');
+            const componentLabel = flow.levels.find(level => level.depth === 1).label;
+            assert.equal(componentLabel.textBorderWidth, 0, 'Middle labels must not use the white glyph outline.');
+            assert.equal(componentLabel.color, '#24354e');
+            assert.equal(componentLabel.backgroundColor, undefined, 'Middle labels must not use a background.');
+            assert.equal(componentLabel.padding, undefined);
+            assert.ok(flow.levels.filter(level => level.depth !== 1).every(level => !level.label.backgroundColor));
+            assert.equal(flow.labelLayout.hideOverlap, false);
+            assert.equal(new Set(flow.data.map(node => node.name)).size, flow.data.length);
+            assert.equal(new Set(flow.links.map(link => JSON.stringify([link.source, link.target]))).size, flow.links.length,
+                'Shared status nodes must aggregate parallel component links rather than create duplicate edges.');
+            assert.ok(flow.data.every(node => node.displayName !== 'Empty' && node.platform !== 'Zero platform'));
+            for (const node of flow.data) {
+                const incoming = flow.links.filter(link => link.target === node.name).reduce((sum, link) => sum + link.value, 0);
+                const outgoing = flow.links.filter(link => link.source === node.name).reduce((sum, link) => sum + link.value, 0);
+                if (node.depth > 0) assert.equal(incoming, node.value);
+                if (node.depth < 2) assert.equal(outgoing, node.value);
+                const text = option.tooltip.formatter({ data: node });
+                assert.doesNotMatch(text, /<script>/);
+                if (node.metricCounts.some(count => count.metric === 'Pending')) assert.match(text, /Pending: \d+ \(separate queue\)/);
+                if (node.depth === 1) assert.equal(node.label.width, null, 'Middle labels must fit their text.');
+                else assert.ok(Number.isFinite(node.label.width));
+            }
+            const shared = flow.data.filter(node => node.stage === 'component_group' && node.displayName === 'Shared component');
+            assert.equal(shared.length, statusFirst ? 1 : 2);
+            if (!statusFirst) assert.deepEqual(Array.from(shared, node => node.platform), ['A - Pending', 'B']);
+            else {
+                const statuses = flow.data.filter(node => node.depth === 1);
+                assert.equal(new Set(statuses.map(node => node.displayName)).size, statuses.length, 'Each middle status must appear only once.');
+                for (const node of statuses) {
+                    assert.equal(node.value, fixtures.reduce((sum, fixture) => sum + fixture[node.displayName].reduce((sum, value) => sum + value, 0), 0));
+                    assert.equal(node.platform, null);
+                    assert.equal(node.platformCounts.reduce((sum, count) => sum + count.value, 0), node.value);
+                    assert.ok(flow.links.filter(link => link.source === node.name).every(link => link.metric === node.displayName));
+                    assert.doesNotMatch(option.tooltip.formatter({ data: node }), /null|undefined/);
+                }
+            }
+            for (const link of flow.links) {
+                assert.equal(flow.data.find(node => node.name === link.target).depth - flow.data.find(node => node.name === link.source).depth, 1);
+                assert.doesNotMatch(option.tooltip.formatter({ dataType: 'edge', data: link }), /<script>/);
+                if (link.component === '<script>') assert.match(option.tooltip.formatter({ data: link }), /&lt;script&gt;/);
+                if (link.platformCounts) {
+                    assert.equal(link.platformCounts.reduce((sum, count) => sum + count.value, 0), link.value);
+                    assert.match(option.tooltip.formatter({ data: link }), /A - Pending: \d+/);
+                    assert.doesNotMatch(option.tooltip.formatter({ data: link }), /null|undefined/);
+                }
+            }
+        }
+        for (const row of payload.Series) for (let column = 0; column < payload.Categories.length; column++) {
+            const links = option.series.flatMap(flow => flow.links).filter(link => link.component === payload.Categories[column]
+                && link.metric === row.Metric && (statusFirst || link.platform === row.Platform));
+            assert.equal(links.reduce((sum, link) => sum + (statusFirst
+                ? link.platformCounts.find(count => count.platform === row.Platform).value : link.value), 0), row.Data[column]);
+        }
+        dom.clientWidth = 306;
+        resize();
+        assert.equal(option.series.flatMap(flow => flow.data).find(node => node.stage === 'status' && node.displayName === 'Implemented')
+            .label.formatter.split('\n')[0], 'Implemented', 'Canonical status labels must remain complete on mobile.');
+        assert.ok(option.series.every(flow => flow.left + flow.right + 24 < dom.clientWidth));
+        assert.ok(option.series.every(flow => flow.top + flow.height < parseInt(dom.style.height, 10)));
+        assert.equal(JSON.stringify(payload), original);
+        if (separate) assert.ok(option.series[0].top + option.series[0].height < option.series[1].top);
+    }
+    for (const mutate of [row => { row.Population = 'unknown'; }, row => { row.Metric = 'Total CMFs'; },
+        row => { row.Platform = ''; }, row => { row.Data[0] = -1; }, row => { row.Data.pop(); }]) {
+        const malformed = JSON.parse(JSON.stringify(payload));
+        mutate(malformed.Series[0]);
+        const preceding = option;
+        context.renderCmfPulseInlineChart('chart', malformed);
+        assert.equal(option, preceding, 'Malformed structured flows must not fall through to flattened charts.');
+    }
+    for (const malformed of [Object.assign({}, payload, { Series: payload.Series.slice(1) }),
+        Object.assign({}, payload, { Series: payload.Series.concat(payload.Series[0]) }),
+        Object.assign({}, payload, { FlowStages: ['platform', 'unknown', 'component_group'] })]) {
+        const preceding = option;
+        context.renderCmfPulseInlineChart('chart', malformed);
+        assert.equal(option, preceding, 'Missing/duplicate scoped metrics must not render.');
+    }
+});
+
 test('Pulse alluvial flows conserve counts and distinguish stages even when labels match', () => {
-    const definitions = ['getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    const definitions = ['isCmfPulseChartPayloadValid', 'getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
     let option;
     const context = vm.createContext({ window: {}, document: { getElementById: () => ({ clientWidth: 306, style: {} }) },
         echarts: { getInstanceByDom: () => ({ setOption(value) { option = value; }, resize() {} }) } });
@@ -1652,7 +1783,7 @@ test('Pulse alluvial flows conserve counts and distinguish stages even when labe
 });
 
 test('Pulse alluvial and Sankey resize rebuild title and layout widths for mobile', () => {
-    const definitions = ['getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    const definitions = ['isCmfPulseChartPayloadValid', 'getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
     for (const type of ['alluvial', 'sankey']) {
         let option, resize;
         const dom = { id: 'chart', clientWidth: 444, style: {} };
@@ -1671,8 +1802,107 @@ test('Pulse alluvial and Sankey resize rebuild title and layout widths for mobil
     }
 });
 
+test('Pulse Trend rejects malformed chart replies without losing its draft or adding false history', async () => {
+    for (const change of [chart => { chart.Series[0].Data = [1, null]; }, chart => { chart.Series[0].Data = [1, 1.5]; },
+        chart => { chart.Series[0].Data = [1, Number.MAX_SAFE_INTEGER + 1]; }, chart => { chart.Series[0] = null; },
+        chart => { chart.Series[0].Name = ''; }, chart => { chart.Categories = ['A', null]; },
+        chart => { chart.Series.push({ Name: 'Open', Data: [2, 3] }); }]) {
+        const view = createPulseConversation();
+        view.context.setCmfPulseFeature('trend');
+        const chart = { ChartType: 'bar', Categories: ['A', 'B'], Series: [{ Name: 'Open', Data: [1, 2] }] };
+        change(chart);
+        const work = view.context.sendCmfPulsePrompt('Graph open issues');
+        view.complete(0, { Success: true, HasChart: true, Chart: chart });
+        await work;
+        assert.equal(view.context.getCmfPulseFeatureState('trend').history.length, 0);
+        assert.equal(view.context.getCmfPulseFeatureState('trend').draft, 'Graph open issues');
+        assert.equal(view.messages.at(-1).chart, null);
+    }
+});
+
+test('Pulse Trend chart validation rejects invalid shapes, unsafe counts and unavailable renderers', () => {
+    const definitions = ['isCmfPulseChartPayloadValid', 'getCmfPulseChartColors', 'renderCmfPulseInlineChart']
+        .map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    const dom = { id: 'chart', clientWidth: 390, style: {} };
+    let option, initializations = 0;
+    const chart = { setOption(value) { option = value; }, resize() {} };
+    const context = vm.createContext({ window: {}, document: { getElementById: () => dom },
+        echarts: { getInstanceByDom: () => chart, init() { initializations++; return chart; } } });
+    vm.runInContext(definitions.join('\n'), context);
+    const payload = { ChartType: 'bar', Categories: ['A', 'B'], Series: [{ Name: 'Open', Data: [0, 2] }] };
+    assert.equal(context.renderCmfPulseInlineChart('chart', payload), true);
+    const previous = option;
+    for (const invalid of [null, {}, { ...payload, Categories: [] }, { ...payload, Series: [null] },
+        { ...payload, Series: [{ Name: 'Open', Data: [Number.MAX_SAFE_INTEGER, 1] }] },
+        { ...payload, ChartType: 'scatter' }, { ...payload, ChartType: 'pie', Series: payload.Series.concat({ Name: 'Closed', Data: [2, 3] }) },
+        { ...payload, ChartType: 'sankey', Series: [{ Name: 'Open', Data: [0, 0] }] }]) {
+        assert.equal(context.renderCmfPulseInlineChart('chart', invalid), false);
+        assert.equal(option, previous);
+        assert.equal(dom._cmfPulseChartPayload, payload);
+    }
+    delete context.echarts;
+    assert.equal(context.renderCmfPulseInlineChart('chart', payload), false);
+    assert.equal(initializations, 0);
+    assert.match(source, /Chart library unavailable\. Refresh the portal to try again\./);
+});
+
+test('Pulse Trend every chart style rebuilds width and preserves legend and zoom when resized', () => {
+    const definitions = ['isCmfPulseChartPayloadValid', 'getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption']
+        .map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    for (const type of ['bar', 'horizontal-bar', 'line', 'area', 'stacked', 'stacked-percent', 'pie', 'donut', 'sankey', 'alluvial', 'scatter', 'combo']) {
+        let option, observeResize, renderedWidth;
+        const dom = { id: 'chart', clientWidth: 444, style: {} };
+        const chart = { setOption(value) { option = value; }, resize() { renderedWidth = dom.clientWidth; }, dispatchAction() {},
+            getOption() { return option ? { legend: [option.legend], dataZoom: option.dataZoom } : {}; } };
+        const context = vm.createContext({ window: {}, document: { getElementById: () => dom }, echarts: { getInstanceByDom: () => chart },
+            ResizeObserver: class { constructor(callback) { observeResize = callback; } observe() {} } });
+        vm.runInContext(definitions.join('\n'), context);
+        const payload = { Title: 'Current counts', ChartType: type, Categories: ['A', 'B'], Series: [{ Name: 'Open', Data: [1, 2] }] };
+        if (type === 'scatter') payload.Series.push({ Name: 'Closed', Data: [2, 1] });
+        const original = JSON.stringify(payload);
+        context.renderCmfPulseInlineChart('chart', payload);
+        option.legend.selected = { Open: false };
+        if (option.dataZoom && option.dataZoom.length) Object.assign(option.dataZoom[0], { start: 20, end: 75 });
+        dom.clientWidth = 306;
+        observeResize();
+        assert.equal(option.title.textStyle.width, 258, type);
+        assert.equal(renderedWidth, 306, type);
+        assert.equal(option.legend.selected.Open, false, type);
+        if (option.dataZoom && option.dataZoom.length) {
+            assert.equal(option.dataZoom[0].start, 20, type);
+            assert.equal(option.dataZoom[0].end, 75, type);
+        }
+        assert.equal(JSON.stringify(payload), original, type);
+    }
+});
+
+test('Pulse Trend hidden charts render on becoming visible and dense columns keep all categories reachable', () => {
+    const definitions = ['isCmfPulseChartPayloadValid', 'getCmfPulseChartColors', 'renderCmfPulseInlineChart']
+        .map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    let option, resize, instance, initializations = 0;
+    const dom = { id: 'chart', clientWidth: 0, style: {} };
+    const chart = { setOption(value) { option = value; }, resize() {}, dispatchAction() {} };
+    const context = vm.createContext({ window: {}, document: { getElementById: () => dom }, echarts: {
+        getInstanceByDom: () => instance, init() { initializations++; instance = chart; return chart; }
+    }, ResizeObserver: class { constructor(callback) { resize = callback; } observe() {} } });
+    vm.runInContext(definitions.join('\n'), context);
+    const payload = { ChartType: 'bar', Categories: Array.from({ length: 45 }, (_, index) => 'Component ' + index),
+        Series: [{ Name: 'Open', Data: Array.from({ length: 45 }, (_, index) => index) }] };
+    assert.equal(context.renderCmfPulseInlineChart('chart', payload), true);
+    assert.equal(initializations, 0);
+    dom.clientWidth = 306;
+    resize();
+    assert.equal(initializations, 1);
+    assert.equal(option.xAxis.data.length, 45);
+    assert.equal(option.series[0].data.length, 45);
+    assert.equal(option.dataZoom.length, 2);
+    assert.ok(option.dataZoom[1].endValue < 12);
+    resize();
+    assert.equal(initializations, 1);
+});
+
 test('Pulse dense flow charts preserve every tiny node count without hiding labels or capping vertical space', () => {
-    const definitions = ['getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    const definitions = ['isCmfPulseChartPayloadValid', 'getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
     let option;
     const dom = { clientWidth: 306, style: {} };
     const context = vm.createContext({ window: {}, document: { getElementById: () => dom },
@@ -1694,7 +1924,7 @@ test('Pulse dense flow charts preserve every tiny node count without hiding labe
         assert.equal(flow.links.reduce((sum, link) => sum + link.value, 0), 100044);
         for (const node of flow.data) {
             const total = flow.links.filter(link => link.source === node.name || link.target === node.name).reduce((sum, link) => sum + link.value, 0);
-            const text = type === 'alluvial' ? node.label.formatter : flow.label.formatter({ name: node.name, value: total });
+            const text = node.label.formatter;
             assert.equal(Number(text.split('\n').pop()), total);
         }
         assert.equal(JSON.stringify(payload), original);
@@ -1702,7 +1932,7 @@ test('Pulse dense flow charts preserve every tiny node count without hiding labe
 });
 
 test('Pulse percentage charts keep raw counts, gaps for empty populations and escaped tooltip labels', () => {
-    const definitions = ['getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    const definitions = ['isCmfPulseChartPayloadValid', 'getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
     let option;
     const context = vm.createContext({ window: {}, document: { getElementById: () => ({ clientWidth: 390, style: {} }) },
         echarts: { getInstanceByDom: () => ({ setOption(value) { option = value; }, resize() {} }) } });
@@ -1716,10 +1946,13 @@ test('Pulse percentage charts keep raw counts, gaps for empty populations and es
     assert.match(tooltip, /75\.0% \(3 records\)/);
     assert.match(tooltip, /&lt;img/);
     assert.doesNotMatch(tooltip, /<img/);
+    const namedTooltip = option.tooltip.formatter([{ axisValueLabel: '<script> component', seriesName: 'Open', value: 75, data: { count: 3 } }]);
+    assert.match(namedTooltip, /^&lt;script&gt; component<br>Open: 75\.0% \(3 records\)/);
+    assert.doesNotMatch(namedTooltip, /<script>/);
 });
 
 test('Pulse dense horizontal bars preserve every category and provide vertical zoom', () => {
-    const definitions = ['getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
+    const definitions = ['isCmfPulseChartPayloadValid', 'getCmfPulseChartColors', 'renderCmfPulseInlineChart', 'buildCmfPulseCorporateChartOption'].map(name => source.match(new RegExp('        function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n        \\}'))[0]);
     let option;
     const context = vm.createContext({ window: {}, document: { getElementById: () => ({ clientWidth: 390, style: {} }) },
         echarts: { getInstanceByDom: () => ({ setOption(value) { option = value; }, resize() {} }) } });
@@ -1727,6 +1960,10 @@ test('Pulse dense horizontal bars preserve every category and provide vertical z
     const categories = Array.from({ length: 20 }, (_, index) => 'Component ' + index);
     context.renderCmfPulseInlineChart('chart', { ChartType: 'horizontal-bar', Categories: categories, Series: [{ Name: 'Open', Data: categories.map(() => 1) }] });
     assert.equal(option.yAxis.data.length, 20);
+    assert.equal(option.yAxis.axisLabel.align, 'right', 'Fixed-width category text must align to the axis rather than extend outside the canvas.');
+    assert.equal(option.grid.containLabel, false);
+    assert.equal(option.grid.left, option.yAxis.axisLabel.width + 18);
+    assert.equal(option.yAxis.axisLabel.interval, 0);
     assert.equal(option.dataZoom[1].yAxisIndex, 0);
     assert.equal(option.dataZoom[1].endValue, 14);
 });
