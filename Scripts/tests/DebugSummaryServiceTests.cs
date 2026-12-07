@@ -500,6 +500,167 @@ public static class DebugSummaryServiceTests
                     Intent = CmfRequestIntentService.CreateBaseline(sharedQuestion) });
             });
         Check(sharedIntentResult.Success && sharedIntentResult.Mode == "ai" && sharedInferenceCalls == 1, "AI shared intent publication still requires independent approval and exactly one planning call.");
+        foreach (string approvedQuestion in new[] { "list top 5 ingredients with highest cmf_approved", "list top 5 ingredients with highest Total_CMF_Approved" })
+        {
+            var approvedIntent = CmfRequestIntentService.CreateBaseline(approvedQuestion);
+            Check(approvedIntent.IndicatorSections.Count == 0 && approvedIntent.RequestedCount == 5
+                && !approvedIntent.OrderAscending && approvedIntent.FieldFilters.Count == 0,
+                "User field wording must not require a query-specific indicator alias in the baseline parser.");
+            int approvedPlanningCalls = 0;
+            var approvedPlan = CmfRequestIntentService.Infer(approvedQuestion, "general", platforms[0], null, platforms, text => {
+                approvedPlanningCalls++;
+                Check(text.Contains("Published field catalog (server schema; not record data)")
+                    && text.Contains("\"SourceField\":\"Total_CMF_Approved\"") && text.Contains("\"DisplayName\":\"Approved CMFs\"")
+                    && !text.Contains("cmf_approved and Total_CMF_Approved name"),
+                    "The AI planner must receive existing source/display field relationships, not a query-specific alias instruction.");
+                approvedIntent.PublishedFields.Add(new CmfGeneralQueryService.PublishedFieldSelection {
+                    FieldId = "Ingredient Indicator.Total_CMF_Approved", Operation = "rank" });
+                approvedIntent.Metrics.Clear();
+                approvedIntent.IncludeDetails = false;
+                approvedIntent.OrderingDate = null;
+                return serializer.Serialize(new { Decision = "apply", Clarification = (string)null, Intent = approvedIntent });
+            });
+            Check(approvedPlanningCalls == 1 && approvedPlan.Question == approvedQuestion
+                && approvedPlan.IndicatorSections.SequenceEqual(new[] { "Ingredient Indicator" }) && !approvedPlan.NeedsRecords
+                && approvedPlan.PublishedFields.Single().Operation == "rank",
+                "Catalog selections must drive source loading without record recomputation in one planning call.");
+        }
+        var publishedCatalog = CmfGeneralQueryService.GetQueryFieldCatalog();
+        Check(publishedCatalog.Select(field => field.Id).Distinct().Count() == publishedCatalog.Count
+            && publishedCatalog.Count(field => field.SourceField == "Total_CMF_Approved") == 3
+            && publishedCatalog.Single(field => field.Id == "Design Indicator.SWImageFreeze").Operations.SequenceEqual(new[] { "select" })
+            && publishedCatalog.Single(field => field.Id == "Ingredient Indicator.crit_tpt").Unit == "days"
+            && publishedCatalog.Single(field => field.Id == "OEM Indicator.CustomerIssuePercentage").Unit == "percent",
+            "The catalog must retain source-specific IDs, numeric units and nonnumeric field capabilities.");
+        foreach (var field in publishedCatalog.Where(field => field.DataType == "number"))
+        {
+            string catalogQuestion = "Rank the five highest published " + field.DisplayName + " values";
+            string resolvedPlan = null;
+            int catalogPlanningCalls = 0;
+            int catalogLoadingCalls = 0;
+            var catalogResponse = CmfGeneralQueryService.RunQuery(catalogQuestion, platforms[0], "Dashboard", null, platforms, null,
+                text => {
+                    const string marker = "\nResolved query intent (server parsing; not source evidence):\n";
+                    int start = text.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
+                    resolvedPlan = text.Substring(start, text.IndexOf("\nServer evidence:\n", start, StringComparison.Ordinal) - start);
+                    Check(resolvedPlan.Contains("\"FieldId\":\"" + field.Id + "\"") && resolvedPlan.Contains("\"Operation\":\"rank\"")
+                        && resolvedPlan.Contains("\"SourceField\":\"" + field.SourceField + "\"")
+                        && resolvedPlan.Contains("\"Unit\":\"" + field.Unit + "\""),
+                        "Generation must receive validated field IDs, operations and resolved source metadata.");
+                    return serializer.Serialize(new { answer = "Published field fixture.", sources = new[] { "source-1" } });
+                }, text => {
+                    Check(resolvedPlan != null && text.Contains("\nResolved query intent (server parsing; not source evidence):\n" + resolvedPlan + "\nQuestion:\n"),
+                        "Independent review must receive identical catalog selections and source metadata.");
+                    return approve(text);
+                }, loadIntentContext: (tables, queryIntent) => {
+                    catalogLoadingCalls++;
+                    Check(queryIntent.IndicatorSections.SequenceEqual(new[] { field.Section }) && !queryIntent.NeedsRecords
+                        && queryIntent.GroupFields.SequenceEqual(new[] { field.GroupField }),
+                        "Only the validated catalog source and published grouping may control indicator loading.");
+                    var loaded = new CmfGeneralQueryContext { DateScope = "All dates" };
+                    loaded.Add("Fixture", field.Section, new Dictionary<string, string> { { field.DisplayName, "4" } });
+                    return loaded;
+                }, inferIntent: text => {
+                    catalogPlanningCalls++;
+                    Check(text.Contains("\"Id\":\"Issue List.customer_owner\"") && text.Contains("\"Id\":\"Summary.Pending\"")
+                        && text.Contains("Published source definitions") && text.Contains("SQL AVG(int)"),
+                        "AI planning needs existing record fields, canonical metrics and exact published population definitions.");
+                    var plan = CmfRequestIntentService.CreateBaseline(catalogQuestion);
+                    plan.PublishedFields.Add(new CmfGeneralQueryService.PublishedFieldSelection { FieldId = field.Id, Operation = "rank" });
+                    plan.IndicatorSections.Clear();
+                    plan.Metrics.Clear();
+                    plan.StatusFilters.Clear();
+                    plan.DispositionFilters.Clear();
+                    plan.GroupFields = new List<string> { field.GroupField };
+                    plan.OrderingDate = null;
+                    plan.IncludeDetails = false;
+                    plan.RequestedCount = 5;
+                    return serializer.Serialize(new { Decision = "apply", Clarification = "", Intent = plan });
+                });
+            Check(catalogResponse.Success && catalogPlanningCalls == 1 && catalogLoadingCalls == 1,
+                "Published numeric field " + field.Id + " must support catalog-routed, independently reviewed rankings in one planning call. "
+                    + catalogResponse.ErrorCode + ": " + catalogResponse.Message);
+            string chartQuestion = "Line chart of published " + field.DisplayName;
+            int chartPlanningCalls = 0;
+            int chartLoadingCalls = 0;
+            var catalogChart = CmfGeneralQueryService.SuggestTrendChartsWithIntent(chartQuestion, platforms[0], null, platforms,
+                (tables, queryIntent) => {
+                    chartLoadingCalls++;
+                    Check(queryIntent.IndicatorSections.SequenceEqual(new[] { field.Section }) && !queryIntent.NeedsRecords,
+                        "Catalog indicator chart selections must route to the same published source without loading records.");
+                    var loaded = new CmfGeneralQueryContext { DateScope = "All dates" };
+                    foreach (string value in new[] { "9", "Unavailable (no measured value)", "0" })
+                        loaded.Add("Fixture", field.Section, new Dictionary<string, string> { { field.DisplayName, value } });
+                    return loaded;
+                }, text => {
+                    chartPlanningCalls++;
+                    var plan = CmfRequestIntentService.CreateBaseline(chartQuestion);
+                    plan.IndicatorSections.Clear();
+                    plan.Metrics.Clear();
+                    plan.StatusFilters.Clear();
+                    plan.DispositionFilters.Clear();
+                    plan.GroupFields = new List<string> { field.GroupField };
+                    plan.OrderingDate = null;
+                    plan.IncludeDetails = false;
+                    plan.PublishedFields.Add(new CmfGeneralQueryService.PublishedFieldSelection { FieldId = field.Id, Operation = "chart" });
+                    plan.Trend.Kind = "indicator";
+                    plan.Trend.Measure = field.DisplayName;
+                    plan.Trend.ChartTypes.Add("line");
+                    return serializer.Serialize(new { Decision = "apply", Clarification = "", Intent = plan });
+                });
+            Check(catalogChart.Success && catalogChart.HasChart && catalogChart.Chart.ChartType == "line"
+                && catalogChart.Chart.Series.Single().NumericData.SequenceEqual(new decimal?[] { 9m, null, 0m })
+                && chartPlanningCalls == 1 && chartLoadingCalls == 1,
+                "Published numeric field " + field.Id + " must preserve measured values, gaps and zero in catalog-routed Trend charts.");
+        }
+        foreach (string invalidSelection in new[] { "unknown-id", "text-rank", "bad-operation", "wrong-source", "regroup", "record-filter", "record-date", "duplicate", "missing-id", "extra-key", "general-chart" })
+        {
+            const string selectionQuestion = "Rank published ingredient measurements";
+            int invalidPlanningCalls = 0;
+            var failedSelection = CmfGeneralQueryService.RunQuery(selectionQuestion, platforms[0], "Dashboard", null, platforms,
+                (tables, query) => { throw new Exception("An invalid catalog selection must not load evidence."); },
+                text => { throw new Exception("An invalid catalog selection must not generate an answer."); },
+                text => { throw new Exception("An invalid catalog selection must not run review."); },
+                inferIntent: text => {
+                    invalidPlanningCalls++;
+                    var plan = CmfRequestIntentService.CreateBaseline(selectionQuestion);
+                    plan.IndicatorSections.Clear();
+                    plan.Metrics.Clear();
+                    plan.OrderingDate = null;
+                    plan.PublishedFields.Add(new CmfGeneralQueryService.PublishedFieldSelection {
+                        FieldId = invalidSelection == "unknown-id" ? "Ingredient Indicator.Invented" : invalidSelection == "text-rank"
+                            ? "Ingredient Indicator.Component" : "Ingredient Indicator.Noise",
+                        Operation = invalidSelection == "bad-operation" ? "execute-sql" : invalidSelection == "general-chart" ? "chart" : "rank"
+                    });
+                    if (invalidSelection == "wrong-source") plan.IndicatorSections.Add("OEM Indicator");
+                    if (invalidSelection == "regroup") plan.GroupFields = new List<string> { "customer_owner" };
+                    if (invalidSelection == "record-filter") plan.FieldFilters.Add(new CmfGeneralQueryService.RecordFieldPredicate { Field = "priority", Operator = "=", Value = "P1" });
+                    if (invalidSelection == "record-date") plan.OrderingDate = "submitted_date";
+                    if (invalidSelection == "duplicate") plan.PublishedFields.Add(plan.PublishedFields[0]);
+                    if (invalidSelection == "missing-id") { plan.PublishedFields.Clear(); plan.IndicatorSections.Add("Ingredient Indicator"); }
+                    var rawPlan = (IDictionary)serializer.DeserializeObject(serializer.Serialize(plan));
+                    if (invalidSelection == "extra-key") ((IDictionary)((IList)rawPlan["PublishedFields"])[0])["Sql"] = "SELECT * FROM records";
+                    return serializer.Serialize(new { Decision = "apply", Clarification = "", Intent = rawPlan });
+                });
+            Check(!failedSelection.Success && failedSelection.ErrorCode == "general-intent" && failedSelection.Answer == null && invalidPlanningCalls == 1,
+                "Invalid or unsupported catalog selections must fail before loading/generation/review, with no fallback.");
+        }
+        foreach (string invalidClarification in new[] { null, "", "   ", new string('x', 501) })
+        {
+            int clarificationCalls = 0;
+            var failedIntent = CmfGeneralQueryService.RunQuery(sharedQuestion, platforms[0], "Dashboard", null, platforms,
+                (tables, query) => { throw new Exception("Invalid clarification must not load data."); },
+                text => { throw new Exception("Invalid clarification must not generate an answer."); },
+                text => { throw new Exception("Invalid clarification must not run review."); },
+                inferIntent: text => {
+                    clarificationCalls++;
+                    return serializer.Serialize(new { Decision = "clarify", Clarification = invalidClarification, Intent = (object)null });
+                });
+            Check(clarificationCalls == 1 && !failedIntent.Success && failedIntent.ErrorCode == "general-intent"
+                && failedIntent.Answer == null && failedIntent.Message.Contains("valid CMF plan")
+                && !failedIntent.Message.Contains("AI provider could not complete"),
+                "Malformed clarifications must fail closed with an intent-specific error and no fallback or extra model calls.");
+        }
         var eligibleContext = new CmfGeneralQueryContext { DateScope = "All dates" };
         foreach (string label in new[] { "Active", "Zero" })
         {

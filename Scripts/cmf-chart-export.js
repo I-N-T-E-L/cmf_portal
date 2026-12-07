@@ -39,9 +39,9 @@
         return libraryReady;
     }
 
-    function chartData(payload) {
+    function chartData(payload, labels) {
         return payload.Series.map(function (row) {
-            return { name: row.Name, labels: payload.Categories.slice(),
+            return { name: row.Name, labels: labels.slice(),
                 values: (Array.isArray(row.NumericData) ? row.NumericData : row.Data).slice() };
         });
     }
@@ -68,26 +68,38 @@
         if (title.show !== false && title.subtext) slide.addText(String(title.subtext), {
             x: 0.45, y: 0.75, w: 12.4, h: 0.4, fontFace: 'Intel Clear', fontSize: 11, color: '526980', margin: 0 });
         var colors = root.getCmfPulseChartColors().map(function (color) { return color.replace('#', ''); });
-        var data = chartData(payload);
+        var categoryAxis = (rendered.xAxis || []).concat(rendered.yAxis || []).filter(function (axis) { return axis.type === 'category'; })[0];
+        var labelFormatter = categoryAxis ? categoryAxis.axisLabel.formatter : (rendered.legend || [])[0] && rendered.legend[0].formatter;
+        var labels = payload.Categories.map(function (name, index) {
+            if (payload.ChartType === 'scatter' && typeof rendered.series[0].label.formatter === 'function')
+                return rendered.series[0].label.formatter({ name: name, dataIndex: index });
+            return typeof labelFormatter === 'function' ? labelFormatter(name, index) : name;
+        });
+        var data = chartData(payload, labels);
+        var valueUnit = payload.Series.every(function (row) { return /%|\bpercent(?:age)?\b/i.test(row.Name); }) ? '"%"'
+            : payload.Series.every(function (row) { return /\(days?\)/i.test(row.Name); }) ? '" days"' : '';
+        var valueFormat = payload.Series.some(function (row) { return Array.isArray(row.NumericData); }) ? 'General' : '0';
         var options = { x: 0.45, y: 1.25, w: 12.4, h: 5.8,
             showTitle: false, showLegend: data.length > 1, legendPos: 'b', legendFontFace: 'Intel Clear', legendFontSize: 10,
             chartColors: colors, chartArea: { fill: { color: 'FFFFFF', transparency: payload.ShowBackground === false ? 100 : 0 } },
             catAxisLabelFontFace: 'Intel Clear', catAxisLabelFontSize: 10, catAxisLabelColor: '24354E',
             catAxisLabelFrequency: 1, catAxisLabelRotate: payload.Categories.length > 6 ? 45 : 0,
             valAxisLabelFontFace: 'Intel Clear', valAxisLabelFontSize: 10, valAxisLabelColor: '526980',
-            valAxisMinVal: 0, valAxisLabelFormatCode: payload.Series.some(function (row) { return Array.isArray(row.NumericData); }) ? '0.##' : '0',
-            valGridLine: { color: 'E6EDF3', size: 0.5 }, showValue: false,
+            valAxisMinVal: 0, valAxisLabelFormatCode: valueFormat,
+            valGridLine: { color: 'E6EDF3', size: 0.5 }, showValue: true,
             displayBlanksAs: 'gap', lineSmooth: false, lineSize: 2, lineDataSymbol: 'circle', lineDataSymbolSize: 4,
-            showCatName: false, showPercent: false, showLabel: false };
+            showCatName: false, showPercent: false, showLabel: true,
+            dataLabelColor: '24354E', dataLabelFontFace: 'Intel Clear', dataLabelFontSize: 10,
+            dataLabelFormatCode: valueFormat + valueUnit };
         var type = payload.ChartType;
         if (type === 'scatter') {
             data = [{ name: payload.Series[0].Name, values: payload.Series[0].Data.slice() },
-                { name: payload.Series[1].Name, labels: payload.Categories.slice(), values: payload.Series[1].Data.slice() }];
+                { name: payload.Series[1].Name, labels: labels.slice(), values: payload.Series[1].Data.slice() }];
             options.showLegend = false;
             options.showCatAxisTitle = true; options.catAxisTitle = payload.Series[0].Name;
             options.showValAxisTitle = true; options.valAxisTitle = payload.Series[1].Name;
-            options.showLabel = payload.Categories.length <= 6;
-            options.dataLabelFormatScatter = 'custom'; options.dataLabelFontSize = 10;
+            options.showLabel = true;
+            options.dataLabelFormatScatter = 'customXY'; options.dataLabelFontSize = 10;
             options.lineSize = 0; options.lineDataSymbolSize = 8;
             slide.addChart(deck.ChartType.scatter, data, options);
         } else if (type === 'combo') {
@@ -109,7 +121,7 @@
             if (type === 'area') { options.catAxisLabelRotate = 0; options.barGrouping = 'stacked'; }
             if (type === 'stacked-percent') options.valAxisLabelFormatCode = '0%';
             if (type === 'pie' || type === 'donut') {
-                options.showLegend = true; options.showLabel = true; options.showPercent = true;
+                options.showLegend = true; options.showLabel = false; options.showPercent = true;
                 options.dataLabelPosition = 'bestFit'; options.dataLabelFontSize = 10; options.holeSize = 60;
             }
             slide.addChart(nativeType, data, options);
