@@ -229,6 +229,14 @@ coverage must supply `coverageReason`; that reason drives fresh generation and
 independent review instead of being treated as a transport failure. Within a server job,
 provider failures do not trigger another generation correction. No unapproved
 or canned prose is shown.
+If a job ends with a known draft-validation, verification or transient-provider
+failure, the browser keeps the panel loading and requests at most one replacement
+job for that same panel and snapshot. Malformed draft JSON is an invalid schema;
+known TPT, population, source-selection and wording rejections retain their checks
+and use the existing recoverable failure categories. Unknown errors, authorization,
+exhausted rate limits, cancellation and expired snapshots do not force automatic
+regeneration. Transport retries poll existing work rather than restart generation;
+stale replies cannot publish into another dashboard or replace the other panel.
 Dashboard AI permits at most three concurrent requests across all panels. Starts
 remain globally paced at least three seconds apart, including retries. Provider
 `Retry-After` cooldowns are shared and cannot be shortened by another response;
@@ -278,7 +286,12 @@ Overall TPT, aged assessments, material Open ingredient concentration, the exact
 design with the largest Open backlog, and material pending ingredient backlog.
 Only material source-backed items are included; no fixed finding quota is imposed.
 Shares round to the nearest whole number, halfway away from zero, and Source
-discloses the derived share. Category-style design labels are allowed, but exact
+discloses the derived share. Generation and review packets include server-calculated
+`VerifiedShares` keyed by evidence ID and aligned with each row's measurements to
+avoid repeated arithmetic and rounding. Null shares remain unavailable, not zero;
+the independent reviewer still checks the selected field, values and population.
+Fresh generation still requires model generation and independent approval.
+Category-style design labels are allowed, but exact
 design identifiers remain in the sentence. Lowlights are labeled
 `Lowlights`. Customer Issues retains its counts-only policy. Overall uses its
 own complete dashboard tables and preserves OEM-column, dated-age-chart and
@@ -1246,6 +1259,20 @@ node --test .\Scripts\tests\portal-integration.test.js
 
 These tests cover drawer-mode visibility, Pending Insights success/error responses,
 and impact details without contacting the AI service.
+
+Run all four automated regression files with:
+
+```powershell
+node --test .\Scripts\tests\issue-list-features.test.js .\Scripts\tests\issue-list-presentation.test.js .\Scripts\tests\portal-integration.test.js .\Scripts\tests\debug-summary.test.js
+```
+
+The compiled debug test explicitly runs
+`DebugSummaryServiceTests.CheckDebugSummaryEvidenceAndFormatting`, including
+comment chronology, source isolation, staleness, output validation and explicit
+merge-reference checks. It does not invoke the manual legacy `Main` integration
+harness, which can write feedback, generate reports and contact configured
+services. The optional live snapshot comparison remains skipped unless
+`CMF_PORTAL_TEST_URL` is set.
 
 When merging dashboard changes, also preserve the recommendation service's
 `MatchConfidence` and `BorderlineNote` response fields, guideline-gap review

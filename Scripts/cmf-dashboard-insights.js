@@ -258,7 +258,11 @@
         if (preserve) content.querySelectorAll('[data-finding-id]').forEach(function (item) {
             expanded[item.dataset.findingId] = Array.from(item.querySelectorAll('details')).map(function (detail) { return detail.open; });
         });
-        if (state.scope) state.scope.textContent = data.Scope;
+        if (state.scope) {
+            var scopeLabel = state.overall ? data.Scope || 'Overall'
+                : (data.Scope || '').replace(/\s+Dashboard\s*$/i, '').trim();
+            state.scope.textContent = state.overall || !scopeLabel ? scopeLabel : '(' + scopeLabel + ')';
+        }
         var rendered = data.Pipeline === 'rendered-dashboard-v4';
         state.host.querySelector('.ci-metadata').textContent = rendered
             ? data.HighlightCount + ' highlights | ' + data.TrendCount + ' trends'
