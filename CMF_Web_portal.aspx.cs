@@ -11470,14 +11470,14 @@ AND " + GetDashboardDateFilter().BuildPendingPredicate("pending_age_src");
                         DataTable details = portal.GetSummaryMetricIssueDetailsData(ids, true, false, table, cmfStatusOnly: true);
                         section.Headers = content.Lines("headers.portal_issues");
                         section.RowsPerSlide = 50;
-                        section.MaxColumnsPerSlide = 12;
+                        section.MaxColumnsPerSlide = 13;
                         section.RepeatedColumnCount = 2;
                         section.IssueColors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                        string[] fields = { "SightingID", "PromotedID", "DaysOpen", "CustomerDetail", "ImageFreeze", "DuplicateDetails", "Title", "Component", "Processor", "RvpRepro", "Status" };
+                        string[] fields = { "MustFixFor", "SightingID", "PromotedID", "DaysOpen", "CustomerDetail", "ImageFreeze", "DuplicateDetails", "Title", "Component", "Processor", "RvpRepro", "Status" };
                         foreach (DataRow row in details.Rows)
                         {
                             string[] values = fields.Select(field => Convert.ToString(row[field], CultureInfo.InvariantCulture)).ToArray();
-                            values[5] = HttpUtility.HtmlDecode(values[5]);
+                            values[6] = HttpUtility.HtmlDecode(values[6]);
                             section.Rows.Add(new[] { string.Empty }.Concat(values).ToArray());
                             string sightingId = Convert.ToString(row["SightingID"], CultureInfo.InvariantCulture);
                             bool hasLos = string.Equals(Convert.ToString(row["Los"], CultureInfo.InvariantCulture).Trim(), "yes", StringComparison.OrdinalIgnoreCase);
@@ -15488,6 +15488,7 @@ ORDER BY Total_CMF_Approved DESC";
             string sql = @"
 SELECT
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.drivers)), ''), 'Unassigned') AS Milestone,
+    issue_src.must_fix_for AS MustFixFor,
     ISNULL(NULLIF(LTRIM(RTRIM(issue_src.progress)), ''), 'NA') AS Progress,
     CAST(issue_src.cp_id AS VARCHAR(64)) AS SightingID,
     ISNULL(CASE

@@ -2054,10 +2054,13 @@ test('Pulse PPT content sample-table choices use authoritative portal sources an
     assert.match(provider, /issueIds\.Distinct\(StringComparer\.OrdinalIgnoreCase\)/);
     assert.match(provider, /implementedIds\.Contains\(sightingId\) \? "FFFF00" : hasLos \? "FFC000" : "FF0000"/);
     assert.match(provider, /row\["Los"\][^;]+"yes", StringComparison\.OrdinalIgnoreCase/);
-    assert.match(provider, /section\.MaxColumnsPerSlide = 12/);
+    assert.match(provider, /section\.MaxColumnsPerSlide = 13/);
     assert.deepEqual(provider.match(/string\[\] fields = \{ ([^}]+) \}/)[1].match(/"[^"]+"/g).map(field => JSON.parse(field)),
-        ['SightingID', 'PromotedID', 'DaysOpen', 'CustomerDetail', 'ImageFreeze', 'DuplicateDetails', 'Title', 'Component', 'Processor', 'RvpRepro', 'Status']);
-    assert.match(provider, /values\[5\] = HttpUtility\.HtmlDecode\(values\[5\]\)/);
+        ['MustFixFor', 'SightingID', 'PromotedID', 'DaysOpen', 'CustomerDetail', 'ImageFreeze', 'DuplicateDetails', 'Title', 'Component', 'Processor', 'RvpRepro', 'Status']);
+    assert.match(provider, /values\[6\] = HttpUtility\.HtmlDecode\(values\[6\]\)/);
+    const detailStart = pageBackend.indexOf('private DataTable GetSummaryMetricIssueDetailsData(');
+    assert.ok(detailStart > 0);
+    assert.match(pageBackend.slice(detailStart, pageBackend.indexOf('private void BindSummaryMetricIssues(', detailStart)), /issue_src\.must_fix_for AS MustFixFor/);
     assert.match(provider, /section\.Rows\.Add\(new\[\] \{ string\.Empty \}\.Concat\(values\)\.ToArray\(\)\)/);
     assert.match(provider, /GetSummaryMetricIssueDetailsData\(ids, true, false, table, cmfStatusOnly: true\)/);
     assert.match(provider, /GetDashboardDateFilter\(\)\.BuildPendingPredicate\("d"\)/);

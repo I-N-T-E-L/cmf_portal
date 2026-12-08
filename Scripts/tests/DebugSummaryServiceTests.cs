@@ -1785,16 +1785,17 @@ public static class DebugSummaryServiceTests
         };
         string[] daysOpen = { "0", "37", null };
         string[] processors = { "novalake_h", "novalake_h,novalake_hx", null };
+        string[] mustFixFor = { "PV", "Pre-PV, PV", null };
         var section = new CmfExecutiveDataSection {
-            ContentKey = "open_cmf_issues", Title = "NVL-H", RowsPerSlide = 1, MaxColumnsPerSlide = 12, RepeatedColumnCount = 2,
-            Headers = new List<string> { "Sl. No.", "Sighting ID", "Promoted ID", "Days Open", "Customer Detail", "Image Freeze", "Duplicate ID | Customer Detail | ImageFreezeDate", "Title", "Component", "Processor", "RVP Repro", "Status" },
-            Rows = Enumerable.Range(1, 3).Select(index => new[] { "99", "1400000000" + index, "1600000000" + index,
+            ContentKey = "open_cmf_issues", Title = "NVL-H", RowsPerSlide = 1, MaxColumnsPerSlide = 13, RepeatedColumnCount = 2,
+            Headers = new List<string> { "Sl. No.", "must_fix_for", "Sighting ID", "Promoted ID", "Days Open", "Customer Detail", "Image Freeze", "Duplicate ID | Customer Detail | ImageFreezeDate", "Title", "Component", "Processor", "RVP Repro", "Status" },
+            Rows = Enumerable.Range(1, 3).Select(index => new[] { "99", mustFixFor[index - 1], "1400000000" + index, "1600000000" + index,
                 daysOpen[index - 1], "customer_design_" + index, "05.1 '27", duplicateDetails[index - 1], "Full issue title " + index,
                 "platform.Common.sw.firmware.Pcode", processors[index - 1], "yes", "Engineering update https://example.com/status/" + index + ". Review continues." }).ToList(),
             IssueColors = new Dictionary<string, string> { { "14000000001", "FF0000" }, { "14000000002", "FFC000" }, { "14000000003", "FFFF00" } }
         };
         var spec = new CmfExecutiveDeckSpec { SelectedContent = new List<string> { section.ContentKey }, DataSections = new List<CmfExecutiveDataSection> { section } };
-        Check(CmfExecutivePptxService.ReadTemplateContent(template).Lines("headers.portal_issues").SequenceEqual(section.Headers), "The installed template does not have the requested twelve issue headings.");
+        Check(CmfExecutivePptxService.ReadTemplateContent(template).Lines("headers.portal_issues").SequenceEqual(section.Headers), "The installed template does not have the requested thirteen issue headings.");
         try {
             Directory.CreateDirectory(directory);
             string linkedTemplate = Path.Combine(directory, "linked-template.pptx");
@@ -1817,34 +1818,35 @@ public static class DebugSummaryServiceTests
                     SlidePart part = (SlidePart)deck.PresentationPart.GetPartById(slideId.RelationshipId);
                     Check(part.Slide.Descendants<A.HyperlinkOnClick>().Any(link => part.HyperlinkRelationships.Any(relationship => relationship.Id == link.Id.Value && relationship.Uri.AbsoluteUri == "https://example.com/footer")), "An existing template web link was removed or broken on a continuation slide.");
                     foreach (A.Table table in part.Slide.Descendants<A.Table>()) {
-                        Check(table.GetFirstChild<A.TableGrid>().Elements<A.GridColumn>().Count() == 12, "Issue fields were split into different column-group tables.");
+                        Check(table.GetFirstChild<A.TableGrid>().Elements<A.GridColumn>().Count() == 13, "Issue fields were split into different column-group tables.");
                         Check(table.Elements<A.TableRow>().First().Elements<A.TableCell>().Select(cell => cell.InnerText).SequenceEqual(section.Headers), "A continuation page lost or reordered the duplicate-detail heading.");
                         foreach (A.TableRow row in table.Elements<A.TableRow>().Skip(1)) {
                             var cells = row.Elements<A.TableCell>().ToList();
-                            string sightingId = cells[1].InnerText;
+                            string sightingId = cells[2].InnerText;
                             Check(cells[0].InnerText == (issueCount + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)
                                 && !cells[0].Descendants<A.HyperlinkOnClick>().Any(), "Serial numbers restarted on a continuation slide or acquired issue hyperlinks.");
-                            Check(cells[1].GetFirstChild<A.TableCellProperties>().GetFirstChild<A.SolidFill>().RgbColorModelHex.Val.Value == section.IssueColors[sightingId], "The sighting ID did not retain its LOS/implemented color.");
-                            for (int column = 1; column < 3; column++) {
+                            Check(cells[2].GetFirstChild<A.TableCellProperties>().GetFirstChild<A.SolidFill>().RgbColorModelHex.Val.Value == section.IssueColors[sightingId], "The sighting ID did not retain its LOS/implemented color.");
+                            for (int column = 2; column < 4; column++) {
                                 var link = cells[column].Descendants<A.HyperlinkOnClick>().Single();
                                 var relationship = part.HyperlinkRelationships.Single(item => item.Id == link.Id.Value);
                                 Check(relationship.Uri.AbsoluteUri == "https://hsdes.intel.com/appstore/article/#/" + cells[column].InnerText, "An issue ID does not have its HSD web link.");
                             }
-                            Check(cells.All(cell => cell.Descendants<A.RunProperties>().All(properties => properties.FontSize.Value == 800)), "The twelve-column issue layout did not use its compact font.");
-                            string[] sourceRow = section.Rows.Single(source => source[1] == sightingId);
-                            Check(cells[3].InnerText == (sourceRow[3] ?? string.Empty), "Days Open lost a zero, changed a source value or failed to preserve a blank.");
-                            Check(!cells[3].Descendants<A.HyperlinkOnClick>().Any(), "Days Open received an issue-ID hyperlink.");
-                            Check(cells[9].InnerText == (sourceRow[9] ?? string.Empty), "Processor changed a multi-value source, inferred a value or lost a blank.");
-                            string expectedDuplicateText = string.IsNullOrWhiteSpace(sourceRow[6]) ? "NA" : sourceRow[6];
-                            Check(Enumerable.Range(1, 11).All(column => cells[column].InnerText == (column == 6 ? expectedDuplicateText : sourceRow[column] ?? string.Empty)), "An issue field moved under the wrong header or lost content.");
-                            Check(cells[6].InnerText == expectedDuplicateText, "A duplicate ID, customer detail or image-freeze value was changed or lost, or an empty cell did not display NA.");
-                            var expectedDuplicateLinks = System.Text.RegularExpressions.Regex.Matches(sourceRow[6], @"\b\d{11}\b").Cast<System.Text.RegularExpressions.Match>()
+                            Check(cells.All(cell => cell.Descendants<A.RunProperties>().All(properties => properties.FontSize.Value == 800)), "The thirteen-column issue layout did not use its compact font.");
+                            string[] sourceRow = section.Rows.Single(source => source[2] == sightingId);
+                            Check(cells[1].InnerText == (sourceRow[1] ?? string.Empty) && !cells[1].Descendants<A.HyperlinkOnClick>().Any(), "must_fix_for changed a source value, lost a blank or received an issue-ID link.");
+                            Check(cells[4].InnerText == (sourceRow[4] ?? string.Empty), "Days Open lost a zero, changed a source value or failed to preserve a blank.");
+                            Check(!cells[4].Descendants<A.HyperlinkOnClick>().Any(), "Days Open received an issue-ID hyperlink.");
+                            Check(cells[10].InnerText == (sourceRow[10] ?? string.Empty), "Processor changed a multi-value source, inferred a value or lost a blank.");
+                            string expectedDuplicateText = string.IsNullOrWhiteSpace(sourceRow[7]) ? "NA" : sourceRow[7];
+                            Check(Enumerable.Range(1, 12).All(column => cells[column].InnerText == (column == 7 ? expectedDuplicateText : sourceRow[column] ?? string.Empty)), "An issue field moved under the wrong header or lost content.");
+                            Check(cells[7].InnerText == expectedDuplicateText, "A duplicate ID, customer detail or image-freeze value was changed or lost, or an empty cell did not display NA.");
+                            var expectedDuplicateLinks = System.Text.RegularExpressions.Regex.Matches(sourceRow[7], @"\b\d{11}\b").Cast<System.Text.RegularExpressions.Match>()
                                 .Select(match => "https://hsdes.intel.com/appstore/article/#/" + match.Value).ToList();
-                            var actualDuplicateLinks = cells[6].Descendants<A.HyperlinkOnClick>()
+                            var actualDuplicateLinks = cells[7].Descendants<A.HyperlinkOnClick>()
                                 .Select(link => part.HyperlinkRelationships.Single(item => item.Id == link.Id.Value).Uri.AbsoluteUri).ToList();
                             Check(actualDuplicateLinks.SequenceEqual(expectedDuplicateLinks), "Duplicate IDs lost their individual HSD links or an empty cell acquired a fabricated link.");
-                            Check(cells[11].InnerText == sourceRow[11], "Status text was changed while preserving its link.");
-                            var statusLink = cells[11].Descendants<A.HyperlinkOnClick>().Single();
+                            Check(cells[12].InnerText == sourceRow[12], "Status text was changed while preserving its link.");
+                            var statusLink = cells[12].Descendants<A.HyperlinkOnClick>().Single();
                             Check(part.HyperlinkRelationships.Single(item => item.Id == statusLink.Id.Value).Uri.AbsoluteUri == "https://example.com/status/" + sightingId.Last(), "A link in status text was lost or included trailing punctuation.");
                             issueCount++;
                         }
@@ -1863,9 +1865,9 @@ public static class DebugSummaryServiceTests
         string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
         var colors = new[] { "FFC000", "FF0000", "FFFF00", "FFC000", "FF0000", "FFFF00" };
         var section = new CmfExecutiveDataSection {
-            ContentKey = "open_cmf_issues", Title = "Grouped issues", RowsPerSlide = 50, MaxColumnsPerSlide = 12,
+            ContentKey = "open_cmf_issues", Title = "Grouped issues", RowsPerSlide = 50, MaxColumnsPerSlide = 13,
             Headers = CmfExecutivePptxService.ReadTemplateContent(template).Lines("headers.portal_issues"),
-            Rows = Enumerable.Range(1, 6).Select(index => new[] { string.Empty, "1400000000" + index, "1600000000" + index,
+            Rows = Enumerable.Range(1, 6).Select(index => new[] { string.Empty, "PV", "1400000000" + index, "1600000000" + index,
                 "12", "Customer design", "05.1 '27", string.Empty, "Full issue title " + index,
                 index == 2 || index == 4 || index == 6 ? "component.Alpha" : "component.Zulu", "novalake_h", "yes",
                 index == 2 || index == 5 || index == 6 ? string.Join("\n", Enumerable.Repeat("Engineering update remains complete.", 16)) : "Short update" }).ToList(),
@@ -1881,7 +1883,7 @@ public static class DebugSummaryServiceTests
                     var tables = part.Slide.Descendants<A.Table>().ToList();
                     if (tables.Count == 0) continue;
                     Check(tables.Count == 1, "Ordered issue continuation pages must contain a single table.");
-                    ids.AddRange(tables[0].Elements<A.TableRow>().Skip(1).Select(row => row.Elements<A.TableCell>().ElementAt(1).InnerText));
+                    ids.AddRange(tables[0].Elements<A.TableRow>().Skip(1).Select(row => row.Elements<A.TableCell>().ElementAt(2).InnerText));
                     serials.AddRange(tables[0].Elements<A.TableRow>().Skip(1).Select(row => row.Elements<A.TableCell>().First().InnerText));
                 }
                 Check(ids.SequenceEqual(new[] { "14000000002", "14000000005", "14000000004", "14000000001", "14000000006", "14000000003" }), "Color/component grouping was lost through sorting or row backfilling.");
