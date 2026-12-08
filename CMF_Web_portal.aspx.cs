@@ -11400,7 +11400,7 @@ AND " + GetDashboardDateFilter().BuildPendingPredicate("pending_age_src");
                     }
                     else if (key == "pending_cmf_review")
                     {
-                        section.Headers = content.Lines("headers.portal_pending").Take(14).ToList();
+                        section.Headers = content.Lines("headers.portal_pending").Take(15).ToList();
                         section.RowsPerSlide = 50;
                         string pendingTable = table.Replace("_ALL_COMPONENTS_TABLE", "_CMF_ASK");
                         using (var connection = new SqlConnection(CmfAssistantConfigService.ResolveDatabaseConnectionString()))
@@ -11420,7 +11420,7 @@ AND " + GetDashboardDateFilter().BuildPendingPredicate("pending_age_src");
                                     + GetDashboardDateFilter().BuildPendingPredicate("d") + " ORDER BY d.date_cmf_ask, d.cp_id";
                                 using (SqlCommand command = CmfPlatformCatalog.CreateReadCommand(sql, connection))
                                 using (SqlDataReader reader = command.ExecuteReader())
-                                    while (reader.Read()) section.Rows.Add(Enumerable.Range(0, 14).Select(index => ReadString(reader, index)).ToArray());
+                                    while (reader.Read()) section.Rows.Add(new[] { string.Empty }.Concat(Enumerable.Range(0, 14).Select(index => ReadString(reader, index))).ToArray());
                             }
                         }
                     }
@@ -11440,15 +11440,15 @@ AND " + GetDashboardDateFilter().BuildPendingPredicate("pending_age_src");
                         DataTable details = portal.GetSummaryMetricIssueDetailsData(ids, true, false, table, cmfStatusOnly: true);
                         section.Headers = content.Lines("headers.portal_issues");
                         section.RowsPerSlide = 50;
-                        section.MaxColumnsPerSlide = 10;
-                        section.RepeatedColumnCount = 1;
+                        section.MaxColumnsPerSlide = 12;
+                        section.RepeatedColumnCount = 2;
                         section.IssueColors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                        string[] fields = { "SightingID", "PromotedID", "DaysOpen", "CustomerDetail", "ImageFreeze", "DuplicateDetails", "Title", "Component", "RvpRepro", "Status" };
+                        string[] fields = { "SightingID", "PromotedID", "DaysOpen", "CustomerDetail", "ImageFreeze", "DuplicateDetails", "Title", "Component", "Processor", "RvpRepro", "Status" };
                         foreach (DataRow row in details.Rows)
                         {
                             string[] values = fields.Select(field => Convert.ToString(row[field], CultureInfo.InvariantCulture)).ToArray();
                             values[5] = HttpUtility.HtmlDecode(values[5]);
-                            section.Rows.Add(values);
+                            section.Rows.Add(new[] { string.Empty }.Concat(values).ToArray());
                             string sightingId = Convert.ToString(row["SightingID"], CultureInfo.InvariantCulture);
                             bool hasLos = string.Equals(Convert.ToString(row["Los"], CultureInfo.InvariantCulture).Trim(), "yes", StringComparison.OrdinalIgnoreCase);
                             section.IssueColors[sightingId] = implementedIds.Contains(sightingId) ? "FFFF00" : hasLos ? "FFC000" : "FF0000";

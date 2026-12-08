@@ -2054,14 +2054,15 @@ test('Pulse PPT content sample-table choices use authoritative portal sources an
     assert.match(provider, /issueIds\.Distinct\(StringComparer\.OrdinalIgnoreCase\)/);
     assert.match(provider, /implementedIds\.Contains\(sightingId\) \? "FFFF00" : hasLos \? "FFC000" : "FF0000"/);
     assert.match(provider, /row\["Los"\][^;]+"yes", StringComparison\.OrdinalIgnoreCase/);
-    assert.match(provider, /section\.MaxColumnsPerSlide = 10/);
+    assert.match(provider, /section\.MaxColumnsPerSlide = 12/);
     assert.deepEqual(provider.match(/string\[\] fields = \{ ([^}]+) \}/)[1].match(/"[^"]+"/g).map(field => JSON.parse(field)),
-        ['SightingID', 'PromotedID', 'DaysOpen', 'CustomerDetail', 'ImageFreeze', 'DuplicateDetails', 'Title', 'Component', 'RvpRepro', 'Status']);
+        ['SightingID', 'PromotedID', 'DaysOpen', 'CustomerDetail', 'ImageFreeze', 'DuplicateDetails', 'Title', 'Component', 'Processor', 'RvpRepro', 'Status']);
     assert.match(provider, /values\[5\] = HttpUtility\.HtmlDecode\(values\[5\]\)/);
+    assert.match(provider, /section\.Rows\.Add\(new\[\] \{ string\.Empty \}\.Concat\(values\)\.ToArray\(\)\)/);
     assert.match(provider, /GetSummaryMetricIssueDetailsData\(ids, true, false, table, cmfStatusOnly: true\)/);
     assert.match(provider, /GetDashboardDateFilter\(\)\.BuildPendingPredicate\("d"\)/);
     assert.match(provider, /PlatformKey = table, ContentKey = key/);
-    assert.match(provider, /section\.Headers = content\.Lines\("headers\.portal_pending"\)\.Take\(14\)\.ToList\(\)/);
+    assert.match(provider, /section\.Headers = content\.Lines\("headers\.portal_pending"\)\.Take\(15\)\.ToList\(\)/);
     assert.match(provider, /SELECT CAST\(d\.cp_id AS VARCHAR\(64\)\), d\.title, d\.customer_detail, d\.component, d\.component_group, /);
     assert.match(provider, /a\.idst, d\.customer_owner, a\.repro_on_rvp, d\.reproducibility, d\.date_cmf_ask, /);
     assert.match(provider, /d\.cmf_request, d\.why_cmf_change, /);
@@ -2077,6 +2078,7 @@ test('Pulse PPT content sample-table choices use authoritative portal sources an
     assert.match(provider, /" LEFT JOIN " \+ table \+ " AS a ON a\.cp_id = d\.cp_id"/);
     assert.match(provider, /ISNULL\(d\.status, ''\)\)\)\) NOT IN \('complete', 'rejected'\)/);
     assert.match(provider, /Enumerable\.Range\(0, 14\)\.Select\(index => ReadString\(reader, index\)\)/);
+    assert.match(provider, /new\[\] \{ string\.Empty \}\.Concat\(Enumerable\.Range\(0, 14\)/);
     assert.doesNotMatch(provider, /\bTOP\s+\d+|section\.Rows[^;]*\.Take\(/);
     assert.match(backend, /slideCount = CmfExecutivePptxService\.GetSlideCount\(deckSpec\)/);
 });
@@ -2962,13 +2964,15 @@ function createCmfAnalysis() {
             return elements.get(id);
         } },
         stopCmfSightingChat() {}, closeAiSummaryDrawer() {}, setCmfDrawerMode() {},
-        resetCmfSightingChat() {}, updateCmfAssistantPromotedId() {}, updatePendingRecommendationBadge() {},
+        resetCmfSightingChat() {}, setCmfAssistantPromotedIdLoading() {}, updateCmfAssistantPromotedId() {},
+        updateCmfAssistantMergeId() {}, updatePendingRecommendationBadge() {},
+        escapeHtml: value => String(value),
         getIssuePendingPlatformValue: () => 'CMF_EVAL_ALL_COMPONENTS_TABLE',
         getPlatformDisplayLabel: value => value,
         updateCmfAssistantTag: tag => tags.push(tag),
         fetch: (url, options) => {
             requests.push({ endpoint: url.split('/').pop(), payload: JSON.parse(options.body) });
-            return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+            return new Promise((resolve, reject) => pending.push({ endpoint: url.split('/').pop(), resolve, reject }));
         }
     });
     for (const name of ['renderIssueDescriptionSkeleton', 'renderImpactSummarySkeleton', 'renderCmfRecommendationSkeleton',
@@ -2982,8 +2986,10 @@ function createCmfAnalysis() {
     assert.ok(definition);
     vm.runInContext(definition[0], context);
     const run = context.openCmfPendingRecommendationModal('123', 'Display issue', 'graphics', '', 'cmf_ask');
-    async function complete(result = { Success: true, Summary: 'Test summary' }, reject = false) {
-        const request = pending.shift();
+    async function complete(result = { Success: true, ProblemDescription: 'Test description', CurrentStatus: 'Test status', ImpactSummary: 'Test impact' }, reject = false, endpoint) {
+        const index = endpoint ? pending.findIndex(request => request.endpoint === endpoint) : 0;
+        assert.ok(index >= 0, 'the requested endpoint must be pending');
+        const request = pending.splice(index, 1)[0];
         assert.ok(request, 'a request must be pending');
         if (reject) request.reject(new Error('Service unavailable'));
         else request.resolve({ json: async () => ({ d: result }) });
@@ -2992,27 +2998,30 @@ function createCmfAnalysis() {
     return { context, elements, requests, pending, tags, run, complete };
 }
 
-const cmfAnalysisOrder = ['GetSightingDescription', 'GetSightingFixStatus', 'GetSightingImpactSummary',
-    'GetSightingQualityAssessment', 'GetCmfPendingRecommendation'];
+const cmfAnalysisOrder = ['GetSightingStoryBrief', 'GetSightingQualityAssessment', 'GetCmfPendingRecommendation'];
 
-test('CMF Analysis awaits each endpoint in order and preserves the existing recommendation path', async () => {
+test('CMF Analysis loads story and SQA in parallel and gates recommendation on SQA', async () => {
     const drawer = createCmfAnalysis();
     assert.equal(drawer.elements.get('cmfRecCpId').textContent, '123');
     assert.equal(drawer.elements.get('cmfRecTitle').textContent, 'Display issue');
-    for (let index = 0; index < cmfAnalysisOrder.length; index++) {
-        assert.deepEqual(drawer.requests.map(request => request.endpoint), cmfAnalysisOrder.slice(0, index + 1));
-        assert.equal(drawer.pending.length, 1, 'no endpoints may overlap');
-        await drawer.complete(index === 4 ? { Success: true, Recommendation: 'CMF_REVIEW', Evidence: 'Existing scoring' }
-            : { Success: true, Summary: 'Test summary', CompletenessRecommendation: null });
-    }
-    await drawer.run;
+    assert.deepEqual(drawer.requests.map(request => request.endpoint), cmfAnalysisOrder.slice(0, 2));
+    assert.equal(drawer.pending.length, 2);
+    await drawer.complete({ Success: true }, false, 'GetSightingQualityAssessment');
+    assert.deepEqual(drawer.requests.map(request => request.endpoint), cmfAnalysisOrder);
+    assert.deepEqual(drawer.pending.map(request => request.endpoint), ['GetSightingStoryBrief', 'GetCmfPendingRecommendation']);
+    await drawer.complete({ Success: true, Recommendation: 'CMF_REVIEW', Evidence: 'Existing scoring' }, false, 'GetCmfPendingRecommendation');
     assert.deepEqual(drawer.tags, ['CMF_REVIEW']);
     assert.match(drawer.elements.get('cmfAssistantRecommendationBody').innerHTML, /Existing scoring/);
+    await drawer.complete();
+    await drawer.run;
+    assert.match(drawer.elements.get('cmfAssistantSightingDescription').innerHTML, /Test description/);
+    assert.match(drawer.elements.get('cmfAssistantFixStatus').innerHTML, /Test status/);
+    assert.match(drawer.elements.get('cmfAssistantImpactSummary').innerHTML, /Test impact/);
 });
 
 test('CMF Analysis carries out recommendation scoring and tags CMF_INCOMPLETE when SQA has missing fields', async () => {
     const drawer = createCmfAnalysis();
-    for (let index = 0; index < 4; index++) await drawer.complete();
+    for (let index = 0; index < 2; index++) await drawer.complete();
     assert.deepEqual(drawer.requests.map(request => request.endpoint), cmfAnalysisOrder);
     await drawer.complete({
         Success: true,
@@ -3034,24 +3043,22 @@ test('CMF Analysis carries out recommendation scoring and tags CMF_INCOMPLETE wh
 for (const transportFailure of [false, true]) {
     test('CMF Analysis does not recommend after SQA ' + (transportFailure ? 'transport failure' : 'service failure'), async () => {
         const drawer = createCmfAnalysis();
-        for (let index = 0; index < 3; index++) await drawer.complete();
+        await drawer.complete();
         await drawer.complete({ Success: false }, transportFailure);
         await drawer.run;
-        assert.equal(drawer.requests.length, 4);
+        assert.deepEqual(drawer.requests.map(request => request.endpoint), cmfAnalysisOrder.slice(0, 2));
         assert.deepEqual(drawer.tags, ['Unavailable']);
-        assert.match(drawer.elements.get('cmfAssistantRecommendationBody').innerHTML, /could not be completed/);
+        assert.match(drawer.elements.get('cmfAssistantRecommendationBody').innerHTML, /Sighting quality assessment unavailable|HSD Live API response has failed/);
     });
 }
 
 test('CMF Analysis still assesses HSD quality when an earlier narrative request fails', async () => {
     const drawer = createCmfAnalysis();
     await drawer.complete(null, true);
-    await drawer.complete();
-    await drawer.complete();
     await drawer.complete({ Success: false });
     await drawer.run;
-    assert.deepEqual(drawer.requests.map(request => request.endpoint), cmfAnalysisOrder.slice(0, 4));
-    assert.match(drawer.elements.get('cmfAssistantSightingDescription').innerHTML, /Description unavailable/);
+    assert.deepEqual(drawer.requests.map(request => request.endpoint), cmfAnalysisOrder.slice(0, 2));
+    assert.match(drawer.elements.get('cmfAssistantSightingDescription').innerHTML, /AI analysis failed.*Retry/);
 });
 
 test('CMF Analysis ignores stale results and stops after the drawer is closed or replaced', async () => {
@@ -3059,8 +3066,9 @@ test('CMF Analysis ignores stale results and stops after the drawer is closed or
     const description = drawer.elements.get('cmfAssistantSightingDescription').innerHTML;
     drawer.context.window._cmfSightingChatPayload = null;
     await drawer.complete();
+    await drawer.complete();
     await drawer.run;
-    assert.equal(drawer.requests.length, 1);
+    assert.deepEqual(drawer.requests.map(request => request.endpoint), cmfAnalysisOrder.slice(0, 2));
     assert.equal(drawer.elements.get('cmfAssistantSightingDescription').innerHTML, description);
     assert.deepEqual(drawer.tags, []);
 });
@@ -3295,7 +3303,7 @@ test('trend snapshots expose separate duplicate flow and week-end counts without
 test('one shared Updated timestamp follows Mode outside tab-specific panels', () => {
     const header = source.match(/<header class="portal-app-header">([\s\S]*?)<\/header>/);
     assert.ok(header);
-    assert.match(header[1], /<div class="header-user-mode">[\s\S]*?ID="ddlUserMode"[\s\S]*?<\/asp:DropDownList>\s*<div class="portal-header-updated">Updated <asp:Label ID="lblHomeDashboardGeneratedAt"/);
+    assert.match(header[1], /<div class="header-user-mode">[\s\S]*?ID="ddlUserMode"[\s\S]*?<\/asp:DropDownList>\s*<div class="portal-header-metadata">\s*<div class="portal-header-updated">Updated <asp:Label ID="lblHomeDashboardGeneratedAt"/);
     assert.ok(header[1].indexOf('lblHomeDashboardGeneratedAt') < header[1].indexOf('ID="dashboardHeaderTools"'));
     assert.equal((source.match(/ID="lblHomeDashboardGeneratedAt"/g) || []).length, 1);
     assert.doesNotMatch(source, /lblCmfSummaryGeneratedAt|dashboard-platform-updated/);
@@ -3409,7 +3417,7 @@ test('shared tables and Issue List include future in implementation buckets and 
     assert.match(server, /modalQuery.Append\("AND status IN \('implemented', 'verified', 'future'\)"\)/);
     assert.match(issueGrid[0], /status == "implemented" \|\| status == "verified" \|\| status == "future"/);
     assert.match(server, /\? "\(status IN \('open', 'implemented', 'future'\) OR/);
-    assert.match(server, /: "status IN \('open', 'implemented', 'future'\)";/);
+    assert.match(server, /: "status NOT IN \('rejected'\)";/);
     assert.match(server, /" AND status in \('open','implemented','future'\) "/);
 });
 
@@ -3790,7 +3798,7 @@ test('Pending impact details display their response in the visible detail area',
     assert.equal(requests[0].body.cpId, '123');
 });
 
-test('AI CMF Assistant formats scores in threshold-safe 0.5 steps, humanizes occurrence, and deduplicates metric cards', () => {
+test('AI CMF Assistant formats threshold-safe quarter-step scores and preserves grounded metric factors', () => {
     const helperContext = vm.createContext({
         escapeHtml: text => String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     });
@@ -3814,24 +3822,25 @@ test('AI CMF Assistant formats scores in threshold-safe 0.5 steps, humanizes occ
     assert.equal(helperContext.formatWeightedCmfScore(2.70), '2.5');
     assert.equal(helperContext.formatWeightedCmfScore(1.0), '1');
 
-    // Raw database occurrence category is humanized
     assert.equal(
         helperContext.extractBriefCmfContributingFactor({
             RuleId: 'O',
             Score: '2',
             Evaluation: 'Contributing factor: very_sporadic_<10%. Evidence: very_sporadic_<10%'
         }),
-        'Rare (<10% of tries)'
+        'very_sporadic_<10%'
     );
 
-    // Duplicate phrases across S, D, and CX are automatically differentiated
     const chipsHtml = helperContext.renderCmfMetricChips([
         { RuleId: 'S', RuleName: 'Severity', Score: '4', Evaluation: 'Contributing factor: System hang on TBT plug. Evidence: hang' },
         { RuleId: 'D', RuleName: 'Detection', Score: '5', Evaluation: 'Contributing factor: System hang on TBT plug. Evidence: TBT plug' },
         { RuleId: 'CX', RuleName: 'Customer Experience', Score: '5', Evaluation: 'Contributing factor: System hang on TBT attach. Evidence: hang' }
     ]);
-    assert.match(chipsHtml, /Normal USB-C \/ TBT plug-in/);
-    assert.match(chipsHtml, /Laptop becomes unusable/);
+    assert.match(chipsHtml, /System hang on TBT plug/);
+    assert.match(chipsHtml, /Trigger scenario in sighting/);
+    assert.match(chipsHtml, /Customer experience in sighting/);
+    assert.equal((chipsHtml.match(/class="cmf-assistant-metric-chip /g) || []).length, 3);
+    assert.doesNotMatch(chipsHtml, /Normal USB-C \/ TBT plug-in|Laptop becomes unusable/);
 
     // Stray single asterisk on CMF_REVIEW is repaired cleanly
     assert.equal(

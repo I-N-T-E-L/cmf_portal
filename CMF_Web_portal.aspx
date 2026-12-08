@@ -30357,7 +30357,7 @@ td:nth-child(odd), th:nth-child(odd) {
         }
 </script>
     <script src="Scripts/cmf-portal-main.js?v=20261208-filter-sync-v1"></script>
-    <script src="Scripts/cmf-dashboard-insights.js?v=49"></script>
+    <script src="Scripts/cmf-dashboard-insights.js?v=50"></script>
 
     <link rel="stylesheet" href="Content/cmf-portal-theme.css?v=20261208-filter-sync-v1" />
     <link rel="stylesheet" href="Content/cmf-dashboard-insights.css?v=47" />
