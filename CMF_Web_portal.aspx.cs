@@ -3175,6 +3175,8 @@ ORDER BY group_name, CAST(src.cp_id AS VARCHAR(64))";
         Session["detailFilter"] = "All";
         Session["componentFilter"] = "All";
         Session["issueStatusFilter"] = "All";
+        Session[IssueGlobalSearchSessionKey] = null;
+        if (hfIssueGlobalSearch != null) hfIssueGlobalSearch.Value = string.Empty;
     }
 
     private void SetIssuePagerVisible(bool isVisible)
@@ -6817,6 +6819,8 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         Session["detailFilter"] = null;
         Session["componentFilter"] = null;
         Session["issueStatusFilter"] = null;
+        Session[IssueGlobalSearchSessionKey] = null;
+        if (hfIssueGlobalSearch != null) hfIssueGlobalSearch.Value = string.Empty;
 
         // Reset dropdown selections to "All"
         if (ddlOwnerTop != null) ddlOwnerTop.SelectedValue = "All";
@@ -7232,7 +7236,11 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         string filterValue = Session["filterValue"] as string;
 
         // Add the same WHERE conditions as the main GridView query
-        if (!string.IsNullOrEmpty(filterValue) && filterValue != "AllDrivers")
+        bool isAllDrivers = string.Equals(filterValue, "AllDrivers", StringComparison.OrdinalIgnoreCase);
+        string milestoneFilter = activeFilters != null && activeFilters.ContainsKey("milestone") ? activeFilters["milestone"] : null;
+        bool hasCustomMilestone = !string.IsNullOrWhiteSpace(milestoneFilter) && !milestoneFilter.Equals("All", StringComparison.OrdinalIgnoreCase);
+
+        if (!hasCustomMilestone && !isAllDrivers && !string.IsNullOrEmpty(filterValue))
         {
             if (filterValue.Contains(","))
             {
@@ -7264,7 +7272,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         using (var cmd = CmfPlatformCatalog.CreateReadCommand(query, con))
         {
             // Add parameter if filterValue exists and is not AllDrivers
-            if (!string.IsNullOrEmpty(filterValue) && filterValue != "AllDrivers")
+            if (!hasCustomMilestone && !isAllDrivers && !string.IsNullOrEmpty(filterValue))
             {
                 cmd.Parameters.AddWithValue("@FilterValue", filterValue);
             }
@@ -7320,7 +7328,11 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
                        "WHERE customer_owner IS NOT NULL AND LTRIM(RTRIM(customer_owner)) <> '' ";
 
         // Add the same WHERE conditions as the main GridView query
-        if (!string.IsNullOrEmpty(filterValue) && filterValue != "AllDrivers")
+        bool isAllDrivers = string.Equals(filterValue, "AllDrivers", StringComparison.OrdinalIgnoreCase);
+        string milestoneFilter = activeFilters != null && activeFilters.ContainsKey("milestone") ? activeFilters["milestone"] : null;
+        bool hasCustomMilestone = !string.IsNullOrWhiteSpace(milestoneFilter) && !milestoneFilter.Equals("All", StringComparison.OrdinalIgnoreCase);
+
+        if (!hasCustomMilestone && !isAllDrivers && !string.IsNullOrEmpty(filterValue))
         {
             if (filterValue.Contains(","))
             {
@@ -7352,7 +7364,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         using (var cmd = CmfPlatformCatalog.CreateReadCommand(query, con))
         {
             // Add parameter if filterValue exists and is not AllDrivers
-            if (!string.IsNullOrEmpty(filterValue) && filterValue != "AllDrivers")
+            if (!hasCustomMilestone && !isAllDrivers && !string.IsNullOrEmpty(filterValue))
             {
                 cmd.Parameters.AddWithValue("@FilterValue", filterValue);
             }
@@ -8786,14 +8798,13 @@ LEFT JOIN " + designTable + @" AS d
             string whereClause = "";
             string issueStatusClause = isOverallSelection
                 ? "(status IN ('open', 'implemented', 'future') OR (main.source_platform IN ('CMF_NVL_H_ALL_COMPONENTS_TABLE', 'CMF_NVL_S_ALL_COMPONENTS_TABLE') AND status NOT IN ('rejected')))"
-                : UsesPublicIssueStatusScope(platformTable)
-                    ? "status NOT IN ('rejected')"
-                    : "status IN ('open', 'implemented', 'future')";
+                : "status NOT IN ('rejected')";
 
             string milestoneFilter = columnFilters != null && columnFilters.ContainsKey("milestone") ? columnFilters["milestone"] : null;
             bool hasCustomMilestone = !string.IsNullOrWhiteSpace(milestoneFilter) && !milestoneFilter.Equals("All", StringComparison.OrdinalIgnoreCase);
+            bool isAllDrivers = string.Equals(filterValue, "AllDrivers", StringComparison.OrdinalIgnoreCase);
 
-            if (!hasCustomMilestone && !string.IsNullOrEmpty(filterValue) && filterValue != "AllDrivers")
+            if (!hasCustomMilestone && !isAllDrivers && !string.IsNullOrEmpty(filterValue))
             {
                 if (filterValue.Contains(","))
                 {
@@ -8815,27 +8826,7 @@ LEFT JOIN " + designTable + @" AS d
             }
             else
             {
-                if (!hasCustomMilestone && !string.IsNullOrEmpty(filterValue) && filterValue.Contains(","))
-                {
-                    whereClause = " WHERE \r\n" +
-                    "((@FilterValue = 'Pre-PV' AND drivers LIKE '%WW%' \r\n" +
-                    "     AND FLOOR(CAST(SUBSTRING(drivers, CHARINDEX('WW', must_fix_for) + 2, 2) AS FLOAT)) BETWEEN 1 AND 31) \r\n" +
-                    "    OR ( " +
-                    "       @FilterValue LIKE '%,' + drivers + ',%' " +
-                    "       OR @FilterValue LIKE drivers + ',%' " +
-                    "       OR @FilterValue LIKE '%,' + drivers) ) " +
-                    "AND sysdebug Like ('%customer_must_fix%') AND status NOT IN ('rejected') AND cmf_request in ('cmf_ok') ";
-                }
-                else if (hasCustomMilestone || string.IsNullOrEmpty(filterValue))
-                {
-                    whereClause = " WHERE status NOT IN ('rejected') AND sysdebug Like ('%customer_must_fix%') AND cmf_request in ('cmf_ok') ";
-                }
-                else
-                {
-                    whereClause = " WHERE \r\n ((@FilterValue = 'Pre-PV' AND drivers LIKE '%WW%' \r\n" +
-                    "     AND FLOOR(CAST(SUBSTRING(drivers, CHARINDEX('WW', must_fix_for) + 2, 2) AS FLOAT)) BETWEEN 1 AND 31) \r\n" +
-                    "    OR drivers = @FilterValue ) AND sysdebug Like ('%customer_must_fix%') AND status not in ( 'rejected') AND cmf_request in ('cmf_ok') ";
-                }
+                whereClause = " WHERE " + issueStatusClause + " AND sysdebug Like ('%customer_must_fix%') AND cmf_request in ('cmf_ok') ";
             }
             // Add column filters
             whereClause += BuildFilterClauses(columnFilters, "main");
@@ -8847,7 +8838,7 @@ LEFT JOIN " + designTable + @" AS d
             {
                 using (SqlDataAdapter sda = new SqlDataAdapter(cmd))
                 {
-                    if (!hasCustomMilestone && !string.IsNullOrEmpty(filterValue) && filterValue != "AllDrivers")
+                    if (!hasCustomMilestone && !isAllDrivers && !string.IsNullOrEmpty(filterValue))
                         sda.SelectCommand.Parameters.AddWithValue("@FilterValue", filterValue);
 
                     // Add column filter parameters

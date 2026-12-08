@@ -98,7 +98,7 @@ function toggleSidebar() {
     sidebar.style.right = (sidebar.style.right === '0px' || sidebar.style.right === '0') ? '-250px' : '0px';
 }
 (function () {
-    var selector = '#overall_request_details th select.header-dropdown, #GridView_cmf_pending th select.cmf-pending-filter-select, #pendingTabShell select.cmf-pending-filter-select, select.header-dropdown, #ddlSharedPlatform';
+    var selector = '#overall_request_details th select.header-dropdown, #GridView_cmf_pending th select.cmf-pending-filter-select, #pendingTabShell select.cmf-pending-filter-select, #ddlSharedPlatform';
     var controls = new Map();
     var active = null;
     var refreshQueued = false;
@@ -331,6 +331,9 @@ function toggleSidebar() {
                 if (previousIndex >= 0 && select.options[previousIndex]) select.options[previousIndex].selected = true;
             }
             if (controls.has(select)) {
+                if (active && active.control && active.control.select === select) {
+                    active.renderOptions();
+                }
                 sync(controls.get(select));
                 return;
             }

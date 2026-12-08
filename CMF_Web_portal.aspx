@@ -30356,10 +30356,10 @@ td:nth-child(odd), th:nth-child(odd) {
             }
         }
 </script>
-    <script src="Scripts/cmf-portal-main.js?v=20261203-debug-modal-v1"></script>
+    <script src="Scripts/cmf-portal-main.js?v=20261208-filter-sync-v1"></script>
     <script src="Scripts/cmf-dashboard-insights.js?v=49"></script>
 
-    <link rel="stylesheet" href="Content/cmf-portal-theme.css?v=20261204-sidebar-scroll-layer-v10" />
+    <link rel="stylesheet" href="Content/cmf-portal-theme.css?v=20261208-filter-sync-v1" />
     <link rel="stylesheet" href="Content/cmf-dashboard-insights.css?v=47" />
 
 </head>
@@ -31843,7 +31843,7 @@ Submit
                     </asp:Panel>
 
                     <!-- TOP FILTER PANEL - FOR ISSUE LIST (Hidden to save a line; filters moved to column headers) -->
-                    <asp:Panel ID="fieldSelectorPanel" runat="server" Visible="true" style="display:none;">
+                    <asp:Panel ID="fieldSelectorPanel" runat="server" Visible="false" style="display:none;">
                         <div class="field-selector-panel issue-top-filter-panel">
                             <div id="issueTopFilterBody" class="collapsible-body">
                                 <div class="issue-top-filter-grid">
