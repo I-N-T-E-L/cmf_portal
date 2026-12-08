@@ -32066,7 +32066,7 @@ Submit
                     </div>
                 </div>
             </HeaderTemplate>
-            <ItemTemplate><span class="idst-column"><%# Eval("idst") %></span></ItemTemplate>
+            <ItemTemplate><span class="idst-column"><%# FormatIdstDisplay(Eval("idst")) %></span></ItemTemplate>
             <EditItemTemplate>
                 <asp:TextBox ID="txtidst" runat="server" TextMode="MultiLine" Text='<%# Bind("idst") %>'
                     CssClass="form-control"></asp:TextBox>
@@ -32281,7 +32281,7 @@ Submit
                                                     </div>
                                                 </div>
                                             </HeaderTemplate>
-                                            <ItemTemplate><%# Eval("idst_display_name") %></ItemTemplate>
+                                            <ItemTemplate><%# FormatIdstDisplay(Eval("idst_display_name")) %></ItemTemplate>
                                         </asp:TemplateField>
                                         <asp:TemplateField HeaderText="Owner" ItemStyle-CssClass="pending-field-owner" HeaderStyle-CssClass="pending-field-owner">
                                             <HeaderTemplate>

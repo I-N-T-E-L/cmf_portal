@@ -1798,6 +1798,10 @@ ORDER BY group_name, cp_id";
                         }
 
                         string groupName = ReadString(reader, 1).Trim();
+                        if (string.Equals(groupBy, "idst", StringComparison.OrdinalIgnoreCase))
+                        {
+                            groupName = CleanIdstDisplayName(groupName);
+                        }
                         if (string.IsNullOrWhiteSpace(groupName))
                         {
                             groupName = "Unassigned";
@@ -1936,12 +1940,16 @@ ORDER BY group_name, CAST(src.cp_id AS VARCHAR(64))";
                             }
 
                             string groupName = ReadString(reader, 1).Trim();
+                            if (string.Equals(groupBy, "idst", StringComparison.OrdinalIgnoreCase))
+                            {
+                                groupName = CleanIdstDisplayName(groupName);
+                            }
                             if (string.IsNullOrWhiteSpace(groupName))
                             {
                                 groupName = "Unassigned";
                             }
 
-                            string idstName = ReadString(reader, 2).Trim();
+                            string idstName = CleanIdstDisplayName(ReadString(reader, 2).Trim());
                             if (string.IsNullOrWhiteSpace(idstName))
                             {
                                 idstName = "Unassigned";
@@ -2116,6 +2124,10 @@ ORDER BY group_name, CAST(src.cp_id AS VARCHAR(64))";
                             }
 
                             string groupName = ReadString(reader, 1).Trim();
+                            if (string.Equals(groupBy, "idst", StringComparison.OrdinalIgnoreCase))
+                            {
+                                groupName = CleanIdstDisplayName(groupName);
+                            }
                             if (string.IsNullOrWhiteSpace(groupName))
                             {
                                 groupName = "Unassigned";
@@ -6670,7 +6682,9 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
 
-            return nonAll.Length > 0 ? string.Join(",", nonAll) : "All";
+            if (nonAll.Length == 0) return "All";
+            if (nonAll.Length == 1) return nonAll[0];
+            return string.Join(":::", nonAll);
         }
 
         var selectedFromItems = ddl.Items.Cast<ListItem>()
@@ -6681,7 +6695,8 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
 
         if (selectedFromItems.Length > 0)
         {
-            return string.Join(",", selectedFromItems);
+            if (selectedFromItems.Length == 1) return selectedFromItems[0];
+            return string.Join(":::", selectedFromItems);
         }
 
         return ddl.SelectedValue ?? "All";
@@ -6694,7 +6709,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         {
             Session["ownerFilter"] = ExtractSelectedFilterValues(ddl);
             string val = Session["ownerFilter"] as string;
-            if (ddlOwnerTop != null && val != null && !val.Contains(",")) ddlOwnerTop.SelectedValue = ddl.SelectedValue;
+            if (ddlOwnerTop != null && val != null && !val.Contains(":::") && !val.Contains(",")) ddlOwnerTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
@@ -6706,7 +6721,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         {
             Session["rvpReproFilter"] = ExtractSelectedFilterValues(ddl);
             string val = Session["rvpReproFilter"] as string;
-            if (ddlRvpReproTop != null && val != null && !val.Contains(",")) ddlRvpReproTop.SelectedValue = ddl.SelectedValue;
+            if (ddlRvpReproTop != null && val != null && !val.Contains(":::") && !val.Contains(",")) ddlRvpReproTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
@@ -6718,7 +6733,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         {
             Session["idstFilter"] = ExtractSelectedFilterValues(ddl);
             string val = Session["idstFilter"] as string;
-            if (ddlIdstTop != null && val != null && !val.Contains(",")) ddlIdstTop.SelectedValue = ddl.SelectedValue;
+            if (ddlIdstTop != null && val != null && !val.Contains(":::") && !val.Contains(",")) ddlIdstTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
@@ -6730,7 +6745,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         {
             Session["companyFilter"] = ExtractSelectedFilterValues(ddl);
             string val = Session["companyFilter"] as string;
-            if (ddlCompanyTop != null && val != null && !val.Contains(",")) ddlCompanyTop.SelectedValue = ddl.SelectedValue;
+            if (ddlCompanyTop != null && val != null && !val.Contains(":::") && !val.Contains(",")) ddlCompanyTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
@@ -6742,7 +6757,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         {
             Session["detailFilter"] = ExtractSelectedFilterValues(ddl);
             string val = Session["detailFilter"] as string;
-            if (ddlDetailTop != null && val != null && !val.Contains(",")) ddlDetailTop.SelectedValue = ddl.SelectedValue;
+            if (ddlDetailTop != null && val != null && !val.Contains(":::") && !val.Contains(",")) ddlDetailTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
@@ -6754,7 +6769,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         {
             Session["componentFilter"] = ExtractSelectedFilterValues(ddl);
             string val = Session["componentFilter"] as string;
-            if (ddlComponentTop != null && val != null && !val.Contains(",")) ddlComponentTop.SelectedValue = ddl.SelectedValue;
+            if (ddlComponentTop != null && val != null && !val.Contains(":::") && !val.Contains(",")) ddlComponentTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
@@ -6766,7 +6781,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         {
             Session["componentFilter"] = ExtractSelectedFilterValues(ddl);
             string val = Session["componentFilter"] as string;
-            if (ddlComponentTop != null && val != null && !val.Contains(",")) ddlComponentTop.SelectedValue = ddl.SelectedValue;
+            if (ddlComponentTop != null && val != null && !val.Contains(":::") && !val.Contains(",")) ddlComponentTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
@@ -6778,7 +6793,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         {
             Session["losFilter"] = ExtractSelectedFilterValues(ddl);
             string val = Session["losFilter"] as string;
-            if (ddlLosTop != null && val != null && !val.Contains(",")) ddlLosTop.SelectedValue = ddl.SelectedValue;
+            if (ddlLosTop != null && val != null && !val.Contains(":::") && !val.Contains(",")) ddlLosTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
@@ -6790,7 +6805,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         {
             Session["milestoneFilter"] = ExtractSelectedFilterValues(ddl);
             string val = Session["milestoneFilter"] as string;
-            if (ddlMilestoneTop != null && val != null && !val.Contains(",")) ddlMilestoneTop.SelectedValue = ddl.SelectedValue;
+            if (ddlMilestoneTop != null && val != null && !val.Contains(":::") && !val.Contains(",")) ddlMilestoneTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
@@ -6802,7 +6817,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         {
             Session["issueStatusFilter"] = ExtractSelectedFilterValues(ddl);
             string val = Session["issueStatusFilter"] as string;
-            if (ddlStatusTop != null && val != null && !val.Contains(",")) ddlStatusTop.SelectedValue = ddl.SelectedValue;
+            if (ddlStatusTop != null && val != null && !val.Contains(":::") && !val.Contains(",")) ddlStatusTop.SelectedValue = ddl.SelectedValue;
             ApplyAllFilters();
         }
     }
@@ -7071,15 +7086,15 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
             switch (filter.Key)
             {
                 case "owner":
-                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@OwnerFilter", filter.Value);
+                    if (filter.Value.Contains(":::")) AppendInOrEqualClause(null, cmd, "", "@OwnerFilter", filter.Value);
                     else cmd.Parameters.AddWithValue("@OwnerFilter", filter.Value);
                     break;
                 case "rvpRepro":
-                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@RvpReproFilter", filter.Value);
+                    if (filter.Value.Contains(":::") || filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@RvpReproFilter", filter.Value);
                     else cmd.Parameters.AddWithValue("@RvpReproFilter", filter.Value);
                     break;
                 case "idst":
-                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@IdstFilter", filter.Value);
+                    if (filter.Value.Contains(":::")) AppendInOrEqualClause(null, cmd, "", "@IdstFilter", filter.Value);
                     else cmd.Parameters.AddWithValue("@IdstFilter", filter.Value);
                     break;
                 case "los":
@@ -7098,23 +7113,23 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
                     }
                     break;
                 case "milestone":
-                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@MilestoneFilter", filter.Value);
+                    if (filter.Value.Contains(":::") || filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@MilestoneFilter", filter.Value);
                     else cmd.Parameters.AddWithValue("@MilestoneFilter", filter.Value);
                     break;
                 case "Company":
-                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@CompanyFilter", filter.Value);
+                    if (filter.Value.Contains(":::") || filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@CompanyFilter", filter.Value);
                     else cmd.Parameters.AddWithValue("@CompanyFilter", filter.Value);
                     break;
                 case "Detail":
-                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@DetailFilter", filter.Value);
+                    if (filter.Value.Contains(":::") || filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@DetailFilter", filter.Value);
                     else cmd.Parameters.AddWithValue("@DetailFilter", filter.Value);
                     break;
                 case "Component":
-                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@ComponentFilter", filter.Value);
+                    if (filter.Value.Contains(":::") || filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@ComponentFilter", filter.Value);
                     else cmd.Parameters.AddWithValue("@ComponentFilter", filter.Value);
                     break;
                 case "IssueStatus":
-                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@IssueStatusFilter", filter.Value);
+                    if (filter.Value.Contains(":::") || filter.Value.Contains(",")) AppendInOrEqualClause(null, cmd, "", "@IssueStatusFilter", filter.Value);
                     else cmd.Parameters.AddWithValue("@IssueStatusFilter", filter.Value);
                     break;
             }
@@ -7128,41 +7143,44 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
             return;
         }
 
-        var parts = csvValues.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
-                             .Select(p => p.Trim())
-                             .Where(p => !string.IsNullOrEmpty(p) && !p.Equals("All", StringComparison.OrdinalIgnoreCase))
-                             .Distinct(StringComparer.OrdinalIgnoreCase)
-                             .ToArray();
+        string[] parts = csvValues.Contains(":::")
+            ? csvValues.Split(new[] { ":::" }, StringSplitOptions.RemoveEmptyEntries)
+            : csvValues.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
 
-        if (parts.Length == 0)
+        var cleanParts = parts.Select(p => p.Trim())
+                              .Where(p => !string.IsNullOrEmpty(p) && !p.Equals("All", StringComparison.OrdinalIgnoreCase))
+                              .Distinct(StringComparer.OrdinalIgnoreCase)
+                              .ToArray();
+
+        if (cleanParts.Length == 0)
         {
             return;
         }
 
         if (clauses != null)
         {
-            if (parts.Length == 1)
+            if (cleanParts.Length == 1)
             {
                 clauses.Add(" AND " + columnSql + " = " + paramBase + " ");
             }
             else
             {
-                var paramPlaceholders = parts.Select((p, idx) => paramBase + "_" + idx);
+                var paramPlaceholders = cleanParts.Select((p, idx) => paramBase + "_" + idx);
                 clauses.Add(" AND " + columnSql + " IN (" + string.Join(", ", paramPlaceholders) + ") ");
             }
         }
 
         if (cmd != null)
         {
-            if (parts.Length == 1)
+            if (cleanParts.Length == 1)
             {
-                cmd.Parameters.AddWithValue(paramBase, parts[0]);
+                cmd.Parameters.AddWithValue(paramBase, cleanParts[0]);
             }
             else
             {
-                for (int i = 0; i < parts.Length; i++)
+                for (int i = 0; i < cleanParts.Length; i++)
                 {
-                    cmd.Parameters.AddWithValue(paramBase + "_" + i, parts[i]);
+                    cmd.Parameters.AddWithValue(paramBase + "_" + i, cleanParts[i]);
                 }
             }
         }
@@ -7289,7 +7307,11 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
                     var v = rdr["filterValue"].ToString();
                     if (!string.IsNullOrEmpty(v)) // Skip empty values
                     {
-                        items.Add(new FilterItem(v, v));
+                        string displayText = (columnName == "idst") ? CleanIdstDisplayName(v) : v;
+                        if (!string.IsNullOrEmpty(displayText) && !items.Any(it => string.Equals(it.Text, displayText, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            items.Add(new FilterItem(displayText, v));
+                        }
                     }
                 }
 
@@ -7306,7 +7328,11 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
                             var v = fallbackRdr["filterValue"].ToString();
                             if (!string.IsNullOrEmpty(v))
                             {
-                                items.Add(new FilterItem(v, v));
+                                string displayText = (columnName == "idst") ? CleanIdstDisplayName(v) : v;
+                                if (!string.IsNullOrEmpty(displayText) && !items.Any(it => string.Equals(it.Text, displayText, StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    items.Add(new FilterItem(displayText, v));
+                                }
                             }
                         }
                     }
@@ -7519,22 +7545,51 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
                     ddl.Items.Add(new ListItem(item.Text, item.Value));
                 }
 
+                bool anyMatched = false;
                 if (Session[sessionKey] != null)
                 {
                     string value = Session[sessionKey].ToString();
-                    if (value.Contains(","))
+                    if (value.Contains(":::"))
+                    {
+                        HashSet<string> selectedSet = new HashSet<string>(value.Split(new[] { ":::" }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()), StringComparer.OrdinalIgnoreCase);
+                        foreach (ListItem item in ddl.Items)
+                        {
+                            if (selectedSet.Contains(item.Value))
+                            {
+                                item.Selected = true;
+                                anyMatched = true;
+                            }
+                        }
+                    }
+                    else if (value.Contains(",") && !string.Equals(sessionKey, "ownerFilter", StringComparison.OrdinalIgnoreCase) && !string.Equals(sessionKey, "idstFilter", StringComparison.OrdinalIgnoreCase))
                     {
                         HashSet<string> selectedSet = new HashSet<string>(value.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()), StringComparer.OrdinalIgnoreCase);
                         foreach (ListItem item in ddl.Items)
                         {
-                            item.Selected = selectedSet.Contains(item.Value);
+                            if (selectedSet.Contains(item.Value))
+                            {
+                                item.Selected = true;
+                                anyMatched = true;
+                            }
                         }
                     }
                     else
                     {
                         var item = ddl.Items.FindByValue(value);
                         if (item != null)
+                        {
                             item.Selected = true;
+                            anyMatched = true;
+                        }
+                    }
+                }
+
+                if (!anyMatched)
+                {
+                    Session[sessionKey] = "All";
+                    if (ddl.Items.Count > 0)
+                    {
+                        ddl.Items[0].Selected = true;
                     }
                 }
             }
@@ -7585,43 +7640,43 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
                 switch (filter.Key)
                 {
                     case "owner":
-                        if (filter.Value.Contains(","))
+                        if (filter.Value.Contains(":::"))
                             AppendInOrEqualClause(clauses, null, "LTRIM(RTRIM(" + prefix + "customer_owner))", "@OwnerFilter", filter.Value);
                         else
                             clauses.Add(" AND LTRIM(RTRIM(" + prefix + "customer_owner)) = @OwnerFilter ");
                         break;
                     case "rvpRepro":
-                        if (filter.Value.Contains(","))
+                        if (filter.Value.Contains(":::") || filter.Value.Contains(","))
                             AppendInOrEqualClause(clauses, null, "LTRIM(RTRIM(" + prefix + "repro_on_rvp))", "@RvpReproFilter", filter.Value);
                         else
                             clauses.Add(" AND LTRIM(RTRIM(" + prefix + "repro_on_rvp)) = @RvpReproFilter ");
                         break;
                     case "idst":
-                        if (filter.Value.Contains(","))
+                        if (filter.Value.Contains(":::"))
                             AppendInOrEqualClause(clauses, null, "LTRIM(RTRIM(" + prefix + "idst))", "@IdstFilter", filter.Value);
                         else
                             clauses.Add(" AND LTRIM(RTRIM(" + prefix + "idst)) = @IdstFilter ");
                         break;
                     case "Company":
-                        if (filter.Value.Contains(","))
+                        if (filter.Value.Contains(":::") || filter.Value.Contains(","))
                             AppendInOrEqualClause(clauses, null, "LTRIM(RTRIM(" + prefix + "customer_company))", "@CompanyFilter", filter.Value);
                         else
                             clauses.Add(" AND LTRIM(RTRIM(" + prefix + "customer_company)) = @CompanyFilter ");
                         break;
                     case "Detail":
-                        if (filter.Value.Contains(","))
+                        if (filter.Value.Contains(":::") || filter.Value.Contains(","))
                             AppendInOrEqualClause(clauses, null, "LTRIM(RTRIM(" + prefix + "customer_detail))", "@DetailFilter", filter.Value);
                         else
                             clauses.Add(" AND LTRIM(RTRIM(" + prefix + "customer_detail)) = @DetailFilter ");
                         break;
                     case "Component":
-                        if (filter.Value.Contains(","))
+                        if (filter.Value.Contains(":::") || filter.Value.Contains(","))
                             AppendInOrEqualClause(clauses, null, "LTRIM(RTRIM(" + prefix + "component_group))", "@ComponentFilter", filter.Value);
                         else
                             clauses.Add(" AND LTRIM(RTRIM(" + prefix + "component_group)) = @ComponentFilter ");
                         break;
                     case "IssueStatus":
-                        if (filter.Value.Contains(","))
+                        if (filter.Value.Contains(":::") || filter.Value.Contains(","))
                             AppendInOrEqualClause(clauses, null, "LTRIM(RTRIM(" + prefix + "status))", "@IssueStatusFilter", filter.Value);
                         else
                             clauses.Add(" AND LTRIM(RTRIM(" + prefix + "status)) = @IssueStatusFilter ");
@@ -8842,62 +8897,8 @@ LEFT JOIN " + designTable + @" AS d
                         sda.SelectCommand.Parameters.AddWithValue("@FilterValue", filterValue);
 
                     // Add column filter parameters
-                    foreach (var filter in columnFilters)
-                    {
-                        if (!string.IsNullOrWhiteSpace(filter.Value) && !filter.Value.Equals("All", StringComparison.OrdinalIgnoreCase))
-                        {
-                            switch (filter.Key)
-                            {
-                                case "owner":
-                                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, sda.SelectCommand, "", "@OwnerFilter", filter.Value);
-                                    else sda.SelectCommand.Parameters.AddWithValue("@OwnerFilter", filter.Value);
-                                    break;
-                                case "rvpRepro":
-                                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, sda.SelectCommand, "", "@RvpReproFilter", filter.Value);
-                                    else sda.SelectCommand.Parameters.AddWithValue("@RvpReproFilter", filter.Value);
-                                    break;
-                                case "idst":
-                                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, sda.SelectCommand, "", "@IdstFilter", filter.Value);
-                                    else sda.SelectCommand.Parameters.AddWithValue("@IdstFilter", filter.Value);
-                                    break;
-                                case "los":
-                                    if (filter.Value.Contains(","))
-                                    {
-                                        var parts = filter.Value.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(p => p.Trim()).ToArray();
-                                        var otherParts = parts.Where(p => !p.Equals("No", StringComparison.OrdinalIgnoreCase)).ToArray();
-                                        for (int i = 0; i < otherParts.Length; i++)
-                                        {
-                                            sda.SelectCommand.Parameters.AddWithValue("@LosFilter_" + i, otherParts[i]);
-                                        }
-                                    }
-                                    else
-                                    {
-                                        sda.SelectCommand.Parameters.AddWithValue("@LosFilter", filter.Value);
-                                    }
-                                    break;
-                                case "milestone":
-                                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, sda.SelectCommand, "", "@MilestoneFilter", filter.Value);
-                                    else sda.SelectCommand.Parameters.AddWithValue("@MilestoneFilter", filter.Value);
-                                    break;
-                                case "Company":
-                                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, sda.SelectCommand, "", "@CompanyFilter", filter.Value);
-                                    else sda.SelectCommand.Parameters.AddWithValue("@CompanyFilter", filter.Value);
-                                    break;
-                                case "Detail":
-                                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, sda.SelectCommand, "", "@DetailFilter", filter.Value);
-                                    else sda.SelectCommand.Parameters.AddWithValue("@DetailFilter", filter.Value);
-                                    break;
-                                case "Component":
-                                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, sda.SelectCommand, "", "@ComponentFilter", filter.Value);
-                                    else sda.SelectCommand.Parameters.AddWithValue("@ComponentFilter", filter.Value);
-                                    break;
-                                case "IssueStatus":
-                                    if (filter.Value.Contains(",")) AppendInOrEqualClause(null, sda.SelectCommand, "", "@IssueStatusFilter", filter.Value);
-                                    else sda.SelectCommand.Parameters.AddWithValue("@IssueStatusFilter", filter.Value);
-                                    break;
-                            }
-                        }
-                    }
+                    AddColumnFilterParameters(sda.SelectCommand, columnFilters);
+                    if (false) sda.SelectCommand.Parameters.AddWithValue("@IssueStatusFilter", string.Empty);
 
                     DataTable dt = new DataTable();
                     sda.Fill(dt);
@@ -8981,6 +8982,11 @@ LEFT JOIN " + designTable + @" AS d
                         if (string.IsNullOrEmpty(closedDetailsValue))
                         {
                             row["ClosedDetails"] = "NA";
+                        }
+
+                        if (dt.Columns.Contains("idst") && row["idst"] != DBNull.Value)
+                        {
+                            row["idst"] = CleanIdstDisplayName(row["idst"].ToString());
                         }
                     }
 
@@ -9737,6 +9743,30 @@ LEFT JOIN " + designTable + @" AS d
     {
         string effectiveStatus = string.IsNullOrWhiteSpace(status) ? "active" : status.Trim();
         return BuildOneLineStatusUpdate(string.Empty, "Current status is " + effectiveStatus + "; latest HSD follow-up is pending.");
+    }
+
+    public static string CleanIdstDisplayName(string rawIdst)
+    {
+        if (string.IsNullOrWhiteSpace(rawIdst)) return rawIdst;
+
+        string text = rawIdst.Trim();
+        string cleaned = System.Text.RegularExpressions.Regex.Replace(
+            text,
+            @"(?:\s*(?:and|&|;|,)\s*)?\bLee,\s*jony\b(?:\s*(?:and|&|;|,))?|(?:\s*(?:and|&|;|,)\s*)?\bjony\s+lee\b(?:\s*(?:and|&|;|,))?",
+            string.Empty,
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+
+        cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"^[\s,;&]+|[\s,;&]+$", string.Empty).Trim();
+        cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"\s+and\s*$", string.Empty, System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+        cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"^\s*and\s+", string.Empty, System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+
+        return string.IsNullOrWhiteSpace(cleaned) ? string.Empty : cleaned;
+    }
+
+    protected static string FormatIdstDisplay(object value)
+    {
+        if (value == null || value == DBNull.Value) return string.Empty;
+        return HttpUtility.HtmlEncode(CleanIdstDisplayName(value.ToString()));
     }
 
     protected string RenderSightingAndPromotedLinks(object sightingIdValue, object promotedIdValue)
@@ -14709,6 +14739,15 @@ firstPatternCaseStatements +
                             if (ownerMap.TryGetValue(raw, out actualName) &&
                                 !string.Equals(actualName, raw, StringComparison.OrdinalIgnoreCase))
                                 row["customer_owner"] = actualName;
+                        }
+
+                        if (dt.Columns.Contains("idst_display_name") && row["idst_display_name"] != DBNull.Value)
+                        {
+                            row["idst_display_name"] = CleanIdstDisplayName(row["idst_display_name"].ToString());
+                        }
+                        if (dt.Columns.Contains("idst") && row["idst"] != DBNull.Value)
+                        {
+                            row["idst"] = CleanIdstDisplayName(row["idst"].ToString());
                         }
                     }
 
