@@ -665,7 +665,7 @@ public static class CmfExecutivePptxService
     private static SelectedTableLayout MeasureSelectedTable(List<string> headers, List<string[]> rows, long width, CmfExecutiveDeckSpec sizing, CmfExecutiveDataSection section = null)
     {
         int columnCount = Math.Max(1, headers.Count);
-        bool issueTable = section != null && section.IssueColors != null && (columnCount == 9 || columnCount == 10 || columnCount == 12);
+        bool issueTable = section != null && section.IssueColors != null && (columnCount == 9 || columnCount == 10 || columnCount == 12 || columnCount == 13);
         int sightingIdColumn = Math.Max(0, headers.FindIndex(header => string.Equals(header, "Sighting ID", StringComparison.OrdinalIgnoreCase)));
         bool pendingTable = section != null && section.ContentKey == "pending_cmf_review";
         int pendingIdColumn = Math.Max(0, headers.FindIndex(header => string.Equals(header, "ID", StringComparison.OrdinalIgnoreCase)));
@@ -678,7 +678,9 @@ public static class CmfExecutivePptxService
                 rows.Select(row => row != null && column < row.Length && row[column] != null ? row[column].Length : 0).DefaultIfEmpty(0).Max());
             return Math.Min(3.0, Math.Max(1.0, Math.Sqrt(longest / 14.0)));
         }).ToArray();
-        if (issueTable) weights = columnCount == 12
+        if (issueTable) weights = columnCount == 13
+            ? new double[] { 4, 10, 11, 11, 6, 10, 7, 18, 18, 11, 10, 6, 23 }
+            : columnCount == 12
             ? new double[] { 4, 10, 10, 6, 10, 6, 18, 18, 11, 10, 6, 23 }
             : columnCount == 10
             ? new double[] { 10, 10, 7, 11, 6, 20, 18, 12, 5, 25 }
@@ -1199,7 +1201,7 @@ public static class CmfExecutivePptxService
         CmfExecutiveDataSection section = null)
     {
         int colCount = Math.Max(1, headers.Count);
-        bool issueTable = section != null && section.IssueColors != null && (colCount == 9 || colCount == 10 || colCount == 12);
+        bool issueTable = section != null && section.IssueColors != null && (colCount == 9 || colCount == 10 || colCount == 12 || colCount == 13);
         int sightingIdColumn = Math.Max(0, headers.FindIndex(header => string.Equals(header, "Sighting ID", StringComparison.OrdinalIgnoreCase)));
         bool pendingTable = section != null && section.ContentKey == "pending_cmf_review";
         int pendingIdColumn = Math.Max(0, headers.FindIndex(header => string.Equals(header, "ID", StringComparison.OrdinalIgnoreCase)));
@@ -1277,7 +1279,7 @@ public static class CmfExecutivePptxService
                     tr.AppendChild(CreateStyledCell(cellText, string.IsNullOrEmpty(fill) ? bg : fill,
                         fill == "FF0000" ? "FFFFFF" : total ? "000000" : "262626", c == 0 || issueTable && c == sightingIdColumn || pendingTable && c == pendingIdColumn || total, bodyFontSize, preserveCellText, slidePart, hyperlink,
                         summaryTable && c > 0 ? A.TextAlignmentTypeValues.Center : A.TextAlignmentTypeValues.Left, summaryTable,
-                        issueTable && (colCount == 10 && c == 5 || colCount == 12 && c == 6)));
+                        issueTable && (colCount == 10 && c == 5 || colCount == 12 && c == 6 || colCount == 13 && c == 7)));
                 }
                 table.AppendChild(tr);
             }
