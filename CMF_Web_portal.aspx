@@ -30253,6 +30253,18 @@ td:nth-child(odd), th:nth-child(odd) {
             var table = document.getElementById('GridView_cmf_pending');
             if (!table) return;
 
+            var currentPlatform = getCurrentPlatformValue();
+            var platformChanged = window.CMF_PORTAL && window.CMF_PORTAL._lastPendingPlatform && window.CMF_PORTAL._lastPendingPlatform !== currentPlatform;
+            if (window.CMF_PORTAL) window.CMF_PORTAL._lastPendingPlatform = currentPlatform;
+            if (platformChanged) {
+                var dateFrom = document.getElementById('cmfPendingDateFrom');
+                var dateTo = document.getElementById('cmfPendingDateTo');
+                var rvp = document.getElementById('cmfPendingRvpFilter');
+                if (dateFrom) dateFrom.value = '';
+                if (dateTo) dateTo.value = '';
+                if (rvp) rvp.value = '';
+            }
+
             var filters = [
                 { id: 'cmfPendingComponentFilter', label: 'Components', field: 'component' },
                 { id: 'cmfPendingOwnerFilter', label: 'Owners', field: 'owner' },
@@ -30265,7 +30277,7 @@ td:nth-child(odd), th:nth-child(odd) {
                 var select = document.getElementById(filter.id);
                 if (!select) continue;
 
-                var currentValues = Array.from(select.selectedOptions).map(function (option) { return option.value; });
+                var currentValues = platformChanged ? [] : Array.from(select.selectedOptions).map(function (option) { return option.value; });
                 var values = [];
                 var rows = table.querySelectorAll('tbody tr');
                 for (var rowIndex = 0; rowIndex < rows.length; rowIndex++) {
@@ -30286,7 +30298,8 @@ td:nth-child(odd), th:nth-child(odd) {
                     option.title = values[valueIndex];
                     select.appendChild(option);
                 }
-                Array.from(select.options).forEach(function (option) { option.selected = currentValues.indexOf(option.value) >= 0; });
+                var validSelections = currentValues.filter(function (val) { return values.indexOf(val) >= 0; });
+                Array.from(select.options).forEach(function (option) { option.selected = validSelections.indexOf(option.value) >= 0; });
                 if (!select.selectedOptions.length) select.options[0].selected = true;
                 if (filter.field === 'component') {
                     select.title = select.value || 'All Components';

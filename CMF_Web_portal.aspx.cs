@@ -5962,6 +5962,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         GridView_notes.Visible = false;
         GridView_comp.Visible = false;
         tptdefdiv.Visible = false;
+        InitializeFilterValue();
         BindAllFilters();
         BindGridView(null, null, bindRelatedGrids: false);
         if (lnkPlatformDashboardPending != null)
@@ -7284,6 +7285,25 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
                     }
                 }
 
+                if (items.Count <= 1 && dependentFilters.Count > 0)
+                {
+                    rdr.Close();
+                    string fallbackQuery = selectClause + "FROM " + sourceSql + " " + initialWhereClause +
+                        " AND status NOT IN ('rejected') AND sysdebug Like ('%customer_must_fix%') AND cmf_request in ('cmf_ok') ORDER BY filterValue;";
+                    using (var fallbackCmd = CmfPlatformCatalog.CreateReadCommand(fallbackQuery, con))
+                    using (var fallbackRdr = fallbackCmd.ExecuteReader())
+                    {
+                        while (fallbackRdr.Read())
+                        {
+                            var v = fallbackRdr["filterValue"].ToString();
+                            if (!string.IsNullOrEmpty(v))
+                            {
+                                items.Add(new FilterItem(v, v));
+                            }
+                        }
+                    }
+                }
+
                 ViewState[viewStateKey] = items;
             }
         }
@@ -7345,6 +7365,21 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
                 while (rdr.Read())
                 {
                     ownerAliases.Add(rdr["owner"].ToString());
+                }
+
+                if (ownerAliases.Count == 0 && dependentFilters.Count > 0)
+                {
+                    rdr.Close();
+                    string fallbackQuery = "SELECT DISTINCT LTRIM(RTRIM(customer_owner)) AS owner FROM " + sourceSql +
+                        " WHERE customer_owner IS NOT NULL AND LTRIM(RTRIM(customer_owner)) <> '' AND status NOT IN ('rejected') AND sysdebug Like ('%customer_must_fix%') AND cmf_request in ('cmf_ok') ORDER BY owner;";
+                    using (var fallbackCmd = CmfPlatformCatalog.CreateReadCommand(fallbackQuery, con))
+                    using (var fallbackRdr = fallbackCmd.ExecuteReader())
+                    {
+                        while (fallbackRdr.Read())
+                        {
+                            ownerAliases.Add(fallbackRdr["owner"].ToString());
+                        }
+                    }
                 }
 
                 List<FilterItem> items = new List<FilterItem>();
@@ -7644,7 +7679,13 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
     private void EnsurePublicIssueDriverFilter(SqlConnection con, string platform, bool forceRefresh = false)
     {
         string currentFilterValue = Session["filterValue"] as string;
-        if (!forceRefresh && !string.IsNullOrWhiteSpace(currentFilterValue) && !currentFilterValue.Equals("AllDrivers", StringComparison.OrdinalIgnoreCase))
+        string cachedPlatform = Session["filterValuePlatform"] as string;
+        bool platformMismatch = !string.Equals(cachedPlatform, platform, StringComparison.OrdinalIgnoreCase);
+        bool containsDashboardText = !string.IsNullOrWhiteSpace(currentFilterValue) &&
+            (currentFilterValue.IndexOf("Live Dashboard", StringComparison.OrdinalIgnoreCase) >= 0 ||
+             currentFilterValue.IndexOf("|", StringComparison.OrdinalIgnoreCase) >= 0);
+
+        if (!forceRefresh && !platformMismatch && !containsDashboardText && !string.IsNullOrWhiteSpace(currentFilterValue) && !currentFilterValue.Equals("AllDrivers", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -7670,6 +7711,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
             }
 
             Session["filterValue"] = driversList.Count > 0 ? string.Join(",", driversList) : null;
+            Session["filterValuePlatform"] = platform;
         }
     }
 
@@ -8662,7 +8704,7 @@ FROM issue_source AS main";
             }
             else
             {
-                string deduplicatedDesignTableSql = BuildDeduplicatedDesignTableSql(designTable);
+                designTable = BuildDeduplicatedDesignTableSql(designTable);
                 base_master_query = @"
 SELECT 
     main.progress, 
@@ -8701,14 +8743,14 @@ SELECT
              + '|' + ISNULL(dup.customer_detail, 'Unknown')
              + '|' + ISNULL(CONVERT(VARCHAR(10), d2.sw_image_freeze, 120), 'Unknown')
         FROM " + platformTable + @" dup
-        LEFT JOIN " + deduplicatedDesignTableSql + @" AS d2
+        LEFT JOIN " + designTable + @" AS d2
                ON d2.customer_detail = LTRIM(RTRIM(dup.customer_detail))
         WHERE dup.cmf_request = 'cmf_duplicate'
           AND dup.merge_id = main.cp_id
         FOR XML PATH('')
     ), 1, 2, '') AS DuplicateDetails
 FROM " + platformTable + @" AS main
-LEFT JOIN " + deduplicatedDesignTableSql + @" AS d
+LEFT JOIN " + designTable + @" AS d
     ON d.customer_detail = LTRIM(RTRIM(main.customer_detail))";
             }
 
@@ -8748,7 +8790,10 @@ LEFT JOIN " + deduplicatedDesignTableSql + @" AS d
                     ? "status NOT IN ('rejected')"
                     : "status IN ('open', 'implemented', 'future')";
 
-            if (!string.IsNullOrEmpty(filterValue) && filterValue != "AllDrivers")
+            string milestoneFilter = columnFilters != null && columnFilters.ContainsKey("milestone") ? columnFilters["milestone"] : null;
+            bool hasCustomMilestone = !string.IsNullOrWhiteSpace(milestoneFilter) && !milestoneFilter.Equals("All", StringComparison.OrdinalIgnoreCase);
+
+            if (!hasCustomMilestone && !string.IsNullOrEmpty(filterValue) && filterValue != "AllDrivers")
             {
                 if (filterValue.Contains(","))
                 {
@@ -8770,7 +8815,7 @@ LEFT JOIN " + deduplicatedDesignTableSql + @" AS d
             }
             else
             {
-                if (!string.IsNullOrEmpty(filterValue) && filterValue.Contains(","))
+                if (!hasCustomMilestone && !string.IsNullOrEmpty(filterValue) && filterValue.Contains(","))
                 {
                     whereClause = " WHERE \r\n" +
                     "((@FilterValue = 'Pre-PV' AND drivers LIKE '%WW%' \r\n" +
@@ -8781,7 +8826,7 @@ LEFT JOIN " + deduplicatedDesignTableSql + @" AS d
                     "       OR @FilterValue LIKE '%,' + drivers) ) " +
                     "AND sysdebug Like ('%customer_must_fix%') AND status NOT IN ('rejected') AND cmf_request in ('cmf_ok') ";
                 }
-                else if (string.IsNullOrEmpty(filterValue))
+                else if (hasCustomMilestone || string.IsNullOrEmpty(filterValue))
                 {
                     whereClause = " WHERE status NOT IN ('rejected') AND sysdebug Like ('%customer_must_fix%') AND cmf_request in ('cmf_ok') ";
                 }
@@ -8802,7 +8847,7 @@ LEFT JOIN " + deduplicatedDesignTableSql + @" AS d
             {
                 using (SqlDataAdapter sda = new SqlDataAdapter(cmd))
                 {
-                    if (!string.IsNullOrEmpty(filterValue) && filterValue != "AllDrivers")
+                    if (!hasCustomMilestone && !string.IsNullOrEmpty(filterValue) && filterValue != "AllDrivers")
                         sda.SelectCommand.Parameters.AddWithValue("@FilterValue", filterValue);
 
                     // Add column filter parameters
