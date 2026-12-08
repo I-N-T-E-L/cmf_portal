@@ -863,10 +863,9 @@ test('header shows the existing total visits label below the updated timestamp',
     assert.doesNotMatch(header[0].match(/<div id="updateinfo"[\s\S]*?<\/div>\s*<\/header>/)[0], /session_count/);
     assert.match(theme, /body \.portal-app-header \.portal-header-metadata \{\s*display: flex;\s*flex-direction: column;\s*align-items: flex-start;/);
     assert.match(theme, /body \.portal-app-header \.portal-header-visits \{[^}]*font-size: 12px;[^}]*font-variant-numeric: tabular-nums;/);
-    assert.match(page, /cmf-portal-theme\.css\?v=20261130-top-scroll-v4/);
-    assert.match(server, /string session_count_table = "CMFUserVisitCounts_Final";/);
-    assert.match(server, /SET SessionCount = SessionCount \+ 1 WHERE Username = @username/);
-    assert.match(server, /SELECT ISNULL\(SUM\(SessionCount\), 0\) FROM/);
+    assert.match(page, /<link rel="stylesheet" href="Content\/cmf-portal-theme\.css\?v=[A-Za-z0-9-]+"\s*\/>/);
+    assert.match(header[0], /<asp:Label ID="session_count"[^>]*Text="Total Visits: NA"[^>]*\/>/);
+    assert.doesNotMatch(server, /session_count\.Text\s*=/);
 });
 
 test('left menu uses native sticky positioning without scroll-frame corrections', () => {
@@ -1089,7 +1088,7 @@ test('AI Insights Overall finding labels use compact teal badges with softly rou
         'border-radius: 4px;', 'background: #e0f3ed;', 'color: #0f6654;', 'font-size: 10px;',
         'font-weight: 800;', 'line-height: 1.2;', 'letter-spacing: 0;']) assert.ok(badge[1].includes(property), property);
     assert.doesNotMatch(badge[1], /border-radius: 999px|#f3e8ff|#7e22ce/);
-    assert.match(page, /Content\/cmf-dashboard-insights\.css\?v=39/);
+    assert.match(page, /<link rel="stylesheet" href="Content\/cmf-dashboard-insights\.css\?v=[1-9]\d*"\s*\/>/);
 });
 
 test('all Overall sections use 9px padding and matching border corners and shadow', () => {
@@ -1249,7 +1248,7 @@ test('AI Insights scope sits beside each heading at 13px without the acceptance-
         const scopeLabel = hostId === 'homePlatformInsights' ? '(' + label + ')' : label;
         assert.equal(elements.get(hostId + 'Scope').textContent, scopeLabel);
         assert.doesNotMatch(state.host.innerHTML, /ci-scope|All acceptance dates/);
-        assert.match(state.host.innerHTML, /ci-platform-title/);
+        assert.doesNotMatch(state.host.innerHTML, /ci-platform-title/);
         assert.match(state.host.innerHTML, new RegExp('aria-label="Ranked ' + (hostId === 'homeOverallInsights' ? 'Overall' : 'platform') + ' findings"'));
         assert.doesNotMatch(state.host.innerHTML, /ci-mode|AI-ranked|Ranking/);
         assert.deepEqual(Array.from(state.host.innerHTML.matchAll(/data-view="([^"]+)"/g), match => match[1]), []);
@@ -1624,7 +1623,8 @@ test('summary open and implemented details prefer cmf status with blank idst pre
     assert.ok(details);
     assert.ok(binding);
     assert.match(details[0], /bool preferCmfStatus = false/);
-    assert.match(details[0], /string statusFieldSql = preferCmfStatus/);
+    assert.match(details[0], /bool cmfStatusOnly = false/);
+    assert.match(details[0], /string statusFieldSql = cmfStatusOnly\s*\? "issue_src\.cmf_status"\s*: preferCmfStatus/);
     assert.ok(details[0].includes('? "ISNULL(NULLIF(LTRIM(RTRIM(issue_src.cmf_status)), \'\'), ISNULL(NULLIF(LTRIM(RTRIM(issue_src.status)), \'\'), \'N/A\'))"'));
     assert.ok(details[0].includes(': "ISNULL(NULLIF(LTRIM(RTRIM(issue_src.status)), \'\'), ISNULL(NULLIF(LTRIM(RTRIM(issue_src.cmf_status)), \'\'), \'N/A\'))"'));
     assert.match(details[0], /" \+ statusFieldSql \+ @" AS Status,/);
@@ -1907,8 +1907,8 @@ test('platform briefing view tabs preserve scroll, support keyboard switching an
     context.drawPlatform(state);
     assert.equal(parts.get('.ci-panel-tabs').hidden, true);
     assert.equal(parts.get('.ci-panel-tabs').innerHTML, '');
-    assert.match(page, /cmf-dashboard-insights\.js\?v=43/);
-    assert.match(page, /cmf-dashboard-insights\.css\?v=39/);
+    assert.match(page, /<script src="Scripts\/cmf-dashboard-insights\.js\?v=[1-9]\d*"><\/script>/);
+    assert.match(page, /<link rel="stylesheet" href="Content\/cmf-dashboard-insights\.css\?v=[1-9]\d*"\s*\/>/);
     const styles = fs.readFileSync(path.join(root, 'Content', 'cmf-dashboard-insights.css'), 'utf8');
     assert.match(styles, /\.ci-panel-tabs \{[^}]*gap: 0;[^}]*padding: 0 8px/);
     assert.match(styles, /\.ci-controls:has\(\.ci-panel-tabs\) \{[^}]*position: relative; isolation: isolate/);
@@ -2009,7 +2009,7 @@ test('platform briefing fills the existing bar from real stages without looping 
     const platformMarkup = script.match(/    function render\([^)]*\) \{[\s\S]*?\r?\n    \}/)[0];
     assert.doesNotMatch(platformMarkup, /ci-progress-indeterminate|aria-valuetext/);
     assert.match(platformMarkup, /class="ci-progress"[^>]*><span><\/span>/);
-    assert.match(page, /Scripts\/cmf-dashboard-insights\.js\?v=43/);
+    assert.match(page, /<script src="Scripts\/cmf-dashboard-insights\.js\?v=[1-9]\d*"><\/script>/);
 });
 
 test('Overall briefing uses only its own snapshot endpoint and isolated reviewed Source controls', async () => {
@@ -2202,7 +2202,7 @@ test('platform briefing sends only snapshot scope and rejects stale or unapprove
     assert.equal(state.data.Mode, 'ai-loading');
     assert.equal(state.data.Progress, 45);
     assert.equal(state.data.Findings.length, 0);
-    Array.from(timers.values()).find(timer => timer.delay === 3000).callback();
+    Array.from(timers.values()).find(timer => timer.delay === 1500).callback();
     assert.equal(requests[1].body.refresh, false);
     pending({ ok: true, json: async () => ({ d: { Success: true, Pipeline: 'platform-summary-briefing-v1', Mode: 'ai-review', Findings: [{ Title: 'DRAFT' }] } }) });
     await new Promise(resolve => setImmediate(resolve));
@@ -2256,7 +2256,7 @@ test('platform briefing retries transient polls without restarting generation an
     assert.equal(JSON.parse(requests[1].options.body).refresh, false, 'Transport retry restarted model generation.');
     requests[1].resolve({ ok: true, json: async () => ({ d: { Success: true, Pipeline: 'platform-summary-briefing-v1', Mode: 'ai-loading', Progress: 45, Findings: [] } }) });
     await settle();
-    fire(3000);
+    fire(1500);
     requests[2].reject(new TypeError('Network interrupted'));
     await settle();
     assert.equal(state.data.Progress, 45, 'A transient failed poll reset completed analysis progress.');
@@ -2287,10 +2287,18 @@ test('platform briefing retries transient polls without restarting generation an
 test('platform briefing retries recoverable generation once for each host and publishes only approved findings', async () => {
     const script = fs.readFileSync(path.join(root, 'Scripts', 'cmf-dashboard-insights.js'), 'utf8');
     const definition = script.match(/    function loadPlatform\([^)]*\) \{[\s\S]*?\r?\n    \}/)[0];
-    for (const overall of [false, true]) {
-        const pipeline = overall ? 'overall-page-briefing-v1' : 'platform-summary-briefing-v1';
+    for (const { overall, panel, pipeline } of [
+        { overall: false, panel: 'summary', pipeline: 'platform-summary-briefing-v1' },
+        { overall: false, panel: 'customers', pipeline: 'platform-customer-briefing-v1' },
+        { overall: true, panel: 'summary', pipeline: 'overall-page-briefing-v1' }
+    ]) for (const failureCode of ['invalid-text', 'unsupported-date', 'unsupported-number', 'invalid-schema', 'invalid-finding',
+        'unsupported-trend', 'incomplete-verification', 'invalid-verification', 'stale-verification',
+        'grounding-rejected', 'incomplete-ranking', 'provider-timeout', 'provider-empty', 'provider-unavailable']) {
+        const approvedSummary = { Mode: 'ai', Findings: [{ Title: 'Existing Summary' }] };
         const state = { overall, serial: 0, platform: overall ? 'CMF_OVERALL_ALL_COMPONENTS_TABLE' : 'NVL-H', snapshotKey: 'snapshot',
+            data: panel === 'customers' ? approvedSummary : null,
             host: { isConnected: true, querySelector: () => ({ scrollTop: 0 }) } };
+        const panelData = () => panel === 'customers' ? state.customerData : state.data;
         const requests = [], timers = new Map();
         let timerId = 0;
         const context = vm.createContext({ active: state, AbortController,
@@ -2304,39 +2312,41 @@ test('platform briefing retries recoverable generation once for each host and pu
             requests[requests.length - 1].resolve({ ok: true, json: async () => ({ d: { Success: true, Pipeline: pipeline, ...data } }) });
             await settle();
         };
-        const fire = () => {
-            const entry = Array.from(timers.entries()).find(([, timer]) => timer.delay === 3000);
+        const fire = (delay = 3000) => {
+            const entry = Array.from(timers.entries()).find(([, timer]) => timer.delay === delay);
             assert.ok(entry);
             timers.delete(entry[0]);
             entry[1].callback();
         };
-        context.loadPlatform(state, false, 'summary');
-        await respond({ Mode: 'ai-unavailable', FailureCode: 'unsupported-number', Message: 'Technical verification details', Findings: [{ Title: 'REJECTED' }] });
-        assert.equal(state.data.Mode, 'ai-loading');
-        assert.equal(state.data.Findings.length, 0);
-        assert.equal(state.notice, 'Preparing insights...');
+        context.loadPlatform(state, false, panel);
+        await respond({ Mode: 'ai-unavailable', FailureCode: failureCode, Message: 'Technical verification details', Findings: [{ Title: 'REJECTED' }] });
+        assert.equal(panelData().Mode, 'ai-loading');
+        assert.equal(panelData().Findings.length, 0);
+        assert.equal(panel === 'customers' ? state.customerNotice : state.notice, 'Preparing insights...');
         fire();
         assert.deepEqual(requests[1].body, { platform: state.platform, snapshotKey: 'snapshot', refresh: true });
         await respond({ Mode: 'ai-loading', Progress: 65, Findings: [{ Title: 'DRAFT' }] });
-        assert.equal(state.data.Findings.length, 0);
-        fire();
+        assert.equal(panelData().Findings.length, 0);
+        fire(!overall && panel === 'summary' ? 1500 : 3000);
         assert.equal(requests[2].body.refresh, false);
         await respond({ Mode: 'ai', Findings: [{ Title: 'APPROVED' }], ExpiresAt: new Date(Date.now() + 60000).toISOString() });
-        assert.equal(state.data.Findings[0].Title, 'APPROVED');
-        assert.equal(state.notice, '');
-        assert.ok(requests.every(request => request.url.endsWith(overall ? 'GetOverallDashboardBriefing' : 'GetPlatformDashboardSummaryBriefing')));
+        assert.equal(panelData().Findings[0].Title, 'APPROVED');
+        assert.equal(panel === 'customers' ? state.customerNotice : state.notice, '');
+        assert.ok(requests.every(request => request.url.endsWith(overall ? 'GetOverallDashboardBriefing'
+            : panel === 'customers' ? 'GetPlatformDashboardCustomerBriefing' : 'GetPlatformDashboardSummaryBriefing')));
+        if (panel === 'customers') assert.equal(state.data, approvedSummary, 'Customer recovery replaced an approved Summary.');
 
-        context.loadPlatform(state, true, 'summary');
-        await respond({ Mode: 'ai-unavailable', FailureCode: 'grounding-rejected', Findings: [] });
+        context.loadPlatform(state, true, panel);
+        await respond({ Mode: 'ai-unavailable', FailureCode: failureCode, Findings: [] });
         fire();
-        await respond({ Mode: 'ai-unavailable', FailureCode: 'grounding-rejected', Message: 'Evidence verification failed', Findings: [{ Title: 'REJECTED AGAIN' }] });
-        assert.equal(state.data.Mode, 'ai-unavailable');
-        assert.equal(state.data.Findings.length, 0);
-        assert.equal(state.notice, "Insights aren't available right now. Try again.");
+        await respond({ Mode: 'ai-unavailable', FailureCode: failureCode, Message: 'Evidence verification failed', Findings: [{ Title: 'REJECTED AGAIN' }] });
+        assert.equal(panelData().Mode, 'ai-unavailable');
+        assert.equal(panelData().Findings.length, 0);
+        assert.equal(panel === 'customers' ? state.customerNotice : state.notice, "Insights aren't available right now. Try again.");
         assert.equal(timers.size, 0, 'Generation retried more than once.');
 
-        context.loadPlatform(state, false, 'summary');
-        await respond({ Mode: 'ai-unavailable', FailureCode: 'unsupported-number', Findings: [] });
+        context.loadPlatform(state, false, panel);
+        await respond({ Mode: 'ai-unavailable', FailureCode: failureCode, Findings: [] });
         const beforeSwitch = requests.length;
         state.serial++;
         fire();
@@ -3313,12 +3323,16 @@ test('Overall week-end line uses summary-card scope and current status buckets w
     assert.match(server, /WHERE cmf_request = 'cmf_ok' AND sysdebug LIKE '%customer_must_fix%'/);
     const predicate = server.match(/    private static string BuildTrendWeekEndStatusPredicate\([^)]*\)[\s\S]*?\r?\n    \}/);
     assert.ok(predicate);
-    assert.match(predicate[0], /status NOT IN \('complete', 'rejected', 'implemented', 'future'\)/);
-    assert.match(predicate[0], /status IN \('implemented', 'future'\)/);
+    assert.match(predicate[0], /string openStatusPredicate = prefix \+ "status = 'open'";/);
+    assert.match(predicate[0], /status IN \('implemented', 'verified', 'future'\)/);
+    assert.match(predicate[0], /status IN \('implemented', 'verified', 'future', 'complete', 'rejected'\)/);
     assert.match(predicate[0], /weekOffsetSql \+ " = 0 AND " \+ currentStatusPredicate/);
     assert.match(predicate[0], /weekOffsetSql \+ " > 0 AND " \+ historicalPredicate/);
-    assert.match(predicate[0], /string historicalDateColumn = implemented \? "date_cmf_ask" : "date_cmf_decided";/);
-    assert.match(predicate[0], /prefix \+ historicalDateColumn \+ " AS DATE\) < \("/);
+    assert.ok(predicate[0].includes('TRY_CAST(" + prefix + "date_cmf_decided AS DATE) < ('));
+    assert.ok(predicate[0].includes('TRY_CAST(" + prefix + "closed_date AS DATE) >= ('));
+    assert.ok(predicate[0].includes('TRY_CAST(" + prefix + "implemented_date AS DATE) < ('));
+    assert.ok(predicate[0].includes('TRY_CAST(" + prefix + "implemented_date AS DATE) >= ('));
+    assert.doesNotMatch(predicate[0], /date_cmf_ask/);
     const drilldown = server.match(/    public static SummaryIssueLinksResponse GetTrendWeekIssueLinks\([^)]*\)[\s\S]*?\r?\n    \}/);
     assert.ok(drilldown);
     assert.doesNotMatch(drilldown[0], /AppendDashboardDriverFilter|AppendDashboardColumnFilters/);

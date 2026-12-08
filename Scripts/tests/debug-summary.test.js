@@ -181,10 +181,9 @@ test(generalOnly ? 'General Query compiled evidence, comparison, scope and expli
             fs.copyFileSync(path.join(root, 'bin', assembly), path.join(directory, assembly));
         }
         const entry = path.join(directory, 'SightingQualityTests.cs');
-        if (qualityOnly || generalOnly) {
-            const method = generalOnly ? 'CheckGeneralQueryEvidenceAndFailures' : 'CheckSightingQualityClassification';
-            fs.writeFileSync(entry, 'public static class SightingQualityTests { public static void Main() { DebugSummaryServiceTests.' + method + '(); System.Console.WriteLine("Focused assistant checks passed."); } }');
-        }
+        const method = generalOnly ? 'CheckGeneralQueryEvidenceAndFailures'
+            : qualityOnly ? 'CheckSightingQualityClassification' : 'CheckDebugSummaryEvidenceAndFormatting';
+        fs.writeFileSync(entry, 'public static class SightingQualityTests { public static void Main() { DebugSummaryServiceTests.' + method + '(); System.Console.WriteLine("Focused assistant checks passed."); } }');
         const build = spawnSync(compiler, [
             '/nologo', '/target:exe', '/out:' + output, '/r:System.Web.dll',
             '/r:System.Web.Extensions.dll', '/r:System.Configuration.dll', '/r:System.Data.dll',
@@ -195,7 +194,7 @@ test(generalOnly ? 'General Query compiled evidence, comparison, scope and expli
             ...fs.readdirSync(path.join(root, 'App_Code')).filter(file => file.endsWith('.cs'))
                 .map(file => path.join(root, 'App_Code', file)),
             path.join(__dirname, 'DebugSummaryServiceTests.cs'),
-            ...(qualityOnly || generalOnly ? ['/main:SightingQualityTests', entry] : [])
+            '/main:SightingQualityTests', entry
         ], { encoding: 'utf8', timeout: 120000 });
         assert.equal(build.status, 0, build.stdout + build.stderr);
         const run = spawnSync(output, [], { encoding: 'utf8', timeout: 30000,

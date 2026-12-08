@@ -794,7 +794,7 @@ public static class CmfPlatformBriefingService
             + "LOWLIGHT SENTENCES: state the exact TPT excess in days; a short implication such as a need to improve end-to-end turnaround is a review direction, not proof of a cause or missed delivery. Aging uses 'N of D pending CMF assessments (P%) have exceeded the T-day threshold.' Ingredient concentration uses '[leader] accounts for N of D (unique) open records (P%) across milestones, followed by [material runner-up] with M (Q%).' Design maximum uses '[exact identifier] has N of D (unique+duplicates) open design-table records (P%), the highest among all designs' only with complete-table ranking evidence. Pending uses '[ingredient] accounts for N of D pending CMF assessments (P%).' These are sentence patterns, not fixed facts; valid concise paraphrases preserve meaning. "
             + "PAIRED ACTIONS: recommendations intentionally refer back to factual Lowlights, not replace them. A factual observation and its concise action are complementary, not redundant. Retain the TPT, aging, open-ingredient and maximum-design facts in focus; their corresponding actions belong in recommendations. One open-backlog action can reference the material ingredients and exact design priorities together. Never duplicate the full statistical sentence or repeat recommendations for the same priority. The exact TPT gap and aged count/threshold may repeat briefly as in the client example; do not repeat all percentages, ratios or explanations. "
             + "RECOMMENDED FOCUS AREAS: use action titles Improve Overall TPT, Reduce Open Backlog and Clear Aged Assessments when those priorities are material. TPT action proposes identifying/addressing contributors to the exact day deviation; it does not claim a cause is already identified. Backlog action prioritizes outstanding named ingredients/designs without repeating their counts or adding populations. Aging action proposes resolving the supported aged count beyond the threshold. Other distinct evidence-backed actions may be included, without a quota or filler. No specific technical fix, invented owner/deadline, guaranteed improvement or completed-work claim. Source explains why each selected field establishes the proposed priority. "
-            + "VERIFIED PERCENTAGES: observations present N of D with the whole share P%; P = 100 * Current / explicit Denominator, nearest whole number, halfway away from zero. Only records/designs with positive denominators and 0 <= Current <= Denominator qualify. Use ASCII %. Missing denominators mean no ratio/share, not an invented total. Recommendations may omit ratios/percentages. Review every claimed share against its own selected field/population, never another field. No percentage points or relative daily-change percentages. "
+            + "VERIFIED PERCENTAGES: observations present N of D with the whole share P%; P = 100 * Current / explicit Denominator, nearest whole number, halfway away from zero. VerifiedShares supplies those server-calculated whole percentages by evidence ID, in exactly the same order as that row's Measurements. Copy the corresponding non-null share rather than calculating or rounding it again. Null means no eligible share, not zero. Only records/designs with positive denominators and 0 <= Current <= Denominator qualify. Use ASCII %. Missing denominators mean no ratio/share, not an invented total. Recommendations may omit ratios/percentages. Independently cross-check every claimed share against its own selected field, Current, Denominator and population, never another field. No percentage points or relative daily-change percentages. "
             + "TPT THRESHOLD ASSESSMENT: use positive headline Disposition/Resolution/Overall TPT and its own supplied target (2/18/21 days). Equal is neutral/highlights with meeting-target wording; below is progress/highlights; materially above is attention/focus. Minimum material gap is max(1 day, 20% of target); omit slight gaps, zero/unavailable cards and OEM substitutes. Select the named TPT and TPT target; above-target observations/actions also select Difference from TPT target and state that exact positive excess once in days, never current/target as excess. TPT titles contain no digits or written-out numbers. At/below-target sentences contain no numeric recap or numeric target. Above-target observations/actions may use up to 35 words; plain above/exceeds target, never well above, far above, much beyond or inferred severity bands. No additive targets, inferred delays or unsupported stable/maintained claims. "
             + "MATERIALITY AND COVERAGE: include all distinct supported material observations and useful paired actions, not a fixed 3/5/3 count and not one per table/row. Empty sections/findings are valid. Highlights use progress/neutral, never attention; focus/recommendations require attention. A unique current leader qualifies even with small counts or a one-record lead; do not invent dominance for a near-balanced distribution. Concentrated/dominant requires meaningful volume/share and at least two records. Highest/leading require correct same-population rankings and ties, not input order. Keep leaders, tied leaders and distinctly high contributors, not minor tails. Two records alone do not make a runner-up material; minor rows stay in Source. Do not add 'every other ingredient has 1' or 'no other design' comparison tails. Preserve exact identifiers, case and separators; never decode aliases. "
             + (source.Platform == CmfPlatformCatalog.OverallPlatformTableName
@@ -815,6 +815,8 @@ public static class CmfPlatformBriefingService
             { "Scope", source.Scope }, { "DateScope", source.DateScope }, { "CapturedAt", source.CapturedAt },
             { "MeasurementColumns", MeasurementColumns }, { "SectionContexts", contexts }, { "TrendEvidenceIds", new string[0] },
             { "DayChangeEvidenceIds", source.Evidence.Where(item => SupportsDayChange(item, source)).Select(item => item.Id) },
+            { "VerifiedShares", source.Evidence.ToDictionary(item => item.Id,
+                item => item.Measurements.Select(RoundedShare).ToArray(), StringComparer.Ordinal) },
             { "Evidence", source.Evidence.Select(item => CompactEvidence(item, contexts)) }
         };
         string previousPolicy = "";
@@ -1121,7 +1123,10 @@ public static class CmfPlatformBriefingService
 
     public static List<CmfPlatformBriefingFinding> Validate(CmfPlatformBriefingSource source, string output)
     {
-        var root = Serializer().DeserializeObject(output) as Dictionary<string, object>;
+        Dictionary<string, object> root;
+        try { root = Serializer().DeserializeObject(output) as Dictionary<string, object>; }
+        catch (ArgumentException) { throw new InvalidOperationException("Invalid briefing schema."); }
+        catch (InvalidOperationException) { throw new InvalidOperationException("Invalid briefing schema."); }
         var values = root == null ? null : Field(root, "findings") as object[];
         if (root == null || root.Count != 1 || values == null) throw new InvalidOperationException("Invalid briefing schema.");
         var known = source.Evidence.ToDictionary(item => item.Id, StringComparer.Ordinal);
@@ -1789,12 +1794,32 @@ public static class CmfPlatformBriefingService
         if (exception is ApplicationException) return "provider-unavailable";
         switch (exception.Message)
         {
-            case "Invalid briefing text.": return "invalid-text";
+            case "Invalid briefing text.":
+            case "Invalid briefing percentage format.":
+            case "Invalid briefing sentence format.": return "invalid-text";
             case "Unsupported briefing date.": return "unsupported-date";
-            case "Unsupported briefing number.": return "unsupported-number";
+            case "Unsupported briefing number.":
+            case "Unsupported briefing percentage.": return "unsupported-number";
             case "Invalid briefing schema.": return "invalid-schema";
-            case "Invalid briefing finding.": return "invalid-finding";
-            case "Unsupported sustained trend.": return "unsupported-trend";
+            case "Invalid briefing finding.":
+            case "Duplicate recommended focus area.":
+            case "Incomplete briefing source selection.":
+            case "Invalid briefing source selection.":
+            case "Recommended focus requires actionable TPT or backlog evidence.":
+            case "Missing or incorrect record population label.":
+            case "Unsupported TPT threshold assessment.":
+            case "Unsupported TPT target gap.":
+            case "Numeric customer briefing is out of scope.":
+            case "Redundant customer briefing introduction.":
+            case "Invalid customer-exposure population.":
+            case "Customer briefing has no reported issue evidence.":
+            case "Oldest pending age is out of briefing scope.":
+            case "Verbose or unsupported numeric TPT recap is out of scope.":
+            case "Standalone LOS finding is out of scope.":
+            case "Milestone-share recap is out of scope.":
+            case "A Summary finding combines distinct prominent observations.": return "invalid-finding";
+            case "Unsupported sustained trend.":
+            case "Unsupported previous-day change.": return "unsupported-trend";
             case "Incomplete briefing verification.": return "incomplete-verification";
             case "Invalid briefing verification.": return "invalid-verification";
             case "Stale briefing verification.": return "stale-verification";
