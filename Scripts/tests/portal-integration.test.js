@@ -263,15 +263,29 @@ function createPulseFeatures() {
     const end = source.indexOf('        function openCmfPulseDrawer(', start);
     assert.ok(start > 0 && end > start);
     vm.runInContext(source.slice(start, end), context);
+    function resolved(value) {
+        return { then(callback) { return resolved(callback(value)); }, catch() { return this; } };
+    }
+    context.fetch = (url, options) => {
+        assert.equal(url, 'CMF_Web_portal.aspx/GetPulsePowerPointIngredients');
+        assert.ok(JSON.parse(options.body).selectedPlatforms.length > 0);
+        return resolved({ ok: true, json: () => ({ d: ['HW', 'iGFX', 'Unassigned'] }) });
+    };
     vm.runInContext(source.match(/        function addCmfPulseTableCopyButtons\([^)]*\) \{[\s\S]*?\r?\n        \}/)[0], context);
-    return { context, elements, content, platforms, element: id => context.document.getElementById(id) };
+    return { context, elements, content, platforms, element: id => context.document.getElementById(id),
+        togglePicker(id) { const picker = context.document.getElementById(id); picker.onclick({ target: picker.firstChild }); } };
 }
 
 test('Pulse selected-platform exports validate exact table IDs without history fallback or a six-platform cap', () => {
     const server = fs.readFileSync(path.join(__dirname, '..', '..', 'CMF_Web_portal.aspx.cs'), 'utf8');
     const service = fs.readFileSync(path.join(__dirname, '..', '..', 'App_Code', 'CmfGlobalAssistantService.cs'), 'utf8');
-    assert.match(server, /GeneratePulsePowerPoint\(List<string> selectedPlatforms, List<string> contentSections\)/);
-    assert.match(server, /contentSections, BuildPulsePortalTableSections, selectedPlatforms\)/);
+    assert.match(server, /GeneratePulsePowerPoint\(List<string> selectedPlatforms, List<string> contentSections, List<string> selectedIngredients\)/);
+    assert.match(server, /contentSections, \(tables, keys, content\) => BuildPulsePortalTableSections\(tables, keys, content, selectedIngredients\), selectedPlatforms\)/);
+    const ingredients = server.slice(server.indexOf('public static List<string> GetPulsePowerPointIngredients('), server.indexOf('public static CmfGlobalAssistantResponse GeneratePulsePowerPoint('));
+    assert.match(ingredients, /GetPulsePowerPointIngredients\(List<string> selectedPlatforms\)/);
+    assert.match(ingredients, /selectedPlatforms\.Any\(table => string\.IsNullOrWhiteSpace\(table\) \|\| !available\.ContainsKey\(table\)\)/);
+    assert.match(ingredients, /foreach \(string table in selectedPlatforms\.Distinct\(StringComparer\.OrdinalIgnoreCase\)\)/);
+    assert.doesNotMatch(ingredients, /HashSet<string>[^;]*\{ "Unassigned" \}/);
     assert.match(service, /explicitTables\.Any\(table => !available\.ContainsKey\(table\)\)/);
     assert.match(service, /targetTables = explicitTables \?\? ResolveTargetPlatforms\(cleanPrompt, activePlatform, history\)/);
     assert.match(service, /explicitTables != null && platformMetrics.Count != explicitTables.Count/);
@@ -429,7 +443,7 @@ test('Pulse dashboard tooltips stay hidden while the drawer is open without hidi
     assert.doesNotMatch(inlineChart, /cmf-dashboard-chart-tooltip/);
 });
 
-function createPulseConversation() {
+function createPulseConversation(deferIngredientChoices = false) {
     const view = createPulseFeatures();
     vm.runInContext(source.match(/        function isCmfPulseChartPayloadValid\([^)]*\) \{[\s\S]*?\r?\n        \}/)[0], view.context);
     view.platforms.push(...['NVL-H', 'NVL-Hx', 'PTL'].map(name => ({ getAttribute: () => name, querySelector: () => ({ textContent: name }) })));
@@ -447,7 +461,9 @@ function createPulseConversation() {
         message.node.parentNode = { removeChild() { message.removed = true; } };
         return message.node;
     };
+    const catalogFetch = view.context.fetch;
     view.context.fetch = (url, options) => {
+        if (!deferIngredientChoices && url === 'CMF_Web_portal.aspx/GetPulsePowerPointIngredients') return catalogFetch(url, options);
         requests.push({ url, payload: JSON.parse(options.body) });
         return new Promise((resolve, reject) => pending.push({ resolve, reject }));
     };
@@ -785,45 +801,50 @@ test('Pulse PPT picker groups and deduplicates all available platforms even when
     const picker = view.element('cmfPulsePlatformSelector');
     const checks = picker.querySelectorAll();
     assert.deepEqual(Array.from(view.context.getCmfPulsePptPlatforms(), item => item.label), ['NVL-H', 'NVL-Hx', 'PTL']);
-    assert.equal(checks.length, 5);
+    assert.equal(checks.length, 4);
     assert.equal(picker.children[2].children.length, 1);
     assert.ok(checks.every(check => !check.checked && !check.indeterminate));
+    const heading = picker.children[0];
+    assert.equal(heading.tagName, 'BUTTON');
+    assert.equal(heading.textContent, 'Platforms');
+    assert.equal(heading.attributes['aria-pressed'], 'false');
+    assert.ok(picker.children.every(child => child.tagName !== 'LABEL'));
     const family = picker.children[1];
     assert.equal(family.attributes['aria-label'], 'NVL platforms');
     family.children[0].children[0].click();
     assert.deepEqual(Array.from(view.context.getCmfPulseSelectedPlatforms(), item => item.label), ['NVL-H', 'NVL-Hx']);
-    assert.equal(checks[0].indeterminate, true);
+    assert.equal(heading.attributes['aria-pressed'], 'mixed');
     assert.equal(checks[0].disabled, false);
-    checks[2].click();
-    assert.equal(checks[1].indeterminate, true);
-    assert.equal(checks[1].checked, false);
-    assert.equal(checks[1].disabled, false);
     checks[1].click();
+    assert.equal(checks[0].indeterminate, true);
+    assert.equal(checks[0].checked, false);
+    assert.equal(checks[0].disabled, false);
+    checks[0].click();
     assert.deepEqual(Array.from(view.context.getCmfPulseSelectedPlatforms(), item => item.label), ['NVL-H', 'NVL-Hx']);
-    assert.equal(checks[1].checked, true);
-    checks[2].click();
+    assert.equal(checks[0].checked, true);
+    checks[1].click();
     family.onclick({ target: family });
     assert.deepEqual(Array.from(view.context.getCmfPulseSelectedPlatforms(), item => item.label), ['NVL-H', 'NVL-Hx']);
-    checks[2].click();
+    checks[1].click();
     family.onclick({ target: family.children[1] });
     assert.deepEqual(Array.from(view.context.getCmfPulseSelectedPlatforms(), item => item.label), ['NVL-H', 'NVL-Hx']);
-    checks[2].click();
+    checks[1].click();
     picker.onclick({ target: picker });
     assert.equal(view.context.getCmfPulseSelectedPlatforms().length, 3);
-    assert.equal(checks[0].checked, true);
-    checks[0].click();
-    checks[3].click();
+    assert.equal(heading.attributes['aria-pressed'], 'true');
+    picker.onclick({ target: heading });
     checks[2].click();
-    assert.equal(checks[1].checked, true);
-    assert.equal(checks[1].indeterminate, false);
-    assert.equal(checks[1].disabled, false);
+    checks[1].click();
+    assert.equal(checks[0].checked, true);
+    assert.equal(checks[0].indeterminate, false);
+    assert.equal(checks[0].disabled, false);
     family.onclick({ target: family });
     assert.equal(view.context.getCmfPulseSelectedPlatforms().length, 0);
     assert.equal(checks[0].disabled, false);
-    checks[0].click();
+    picker.onclick({ target: heading });
     assert.equal(view.context.getCmfPulseSelectedPlatforms().length, 3);
     assert.ok(checks.every(check => check.checked && !check.indeterminate && !check.disabled));
-    checks[0].click();
+    picker.onclick({ target: heading });
     assert.equal(view.context.getCmfPulseSelectedPlatforms().length, 0);
     picker.onclick({ target: picker });
     assert.equal(view.context.getCmfPulseSelectedPlatforms().length, 3);
@@ -832,22 +853,49 @@ test('Pulse PPT picker groups and deduplicates all available platforms even when
     picker.onclick({ target: picker });
     assert.equal(view.context.getCmfPulseSelectedPlatforms().length, 0);
     const state = view.context.getCmfPulseFeatureState('ppt');
-    checks[2].click();
+    checks[1].click();
     state.busy = true;
     view.context.syncCmfPulsePlatformSelection();
     assert.ok(checks.every(check => check.disabled));
+    assert.equal(heading.disabled, true);
     checks[0].click();
     checks[1].click();
     checks[2].click();
     family.onclick({ target: family });
+    picker.onclick({ target: heading });
     picker.onclick({ target: picker });
     assert.deepEqual(Array.from(view.context.getCmfPulseSelectedPlatforms(), item => item.label), ['NVL-H']);
     state.busy = false;
     view.context.syncCmfPulsePlatformSelection();
     assert.ok(checks.every(check => !check.disabled));
+    assert.equal(heading.disabled, false);
     const panel = source.slice(source.indexOf('<section id="cmfPulsePanel_ppt"'), source.indexOf('<section id="cmfPulsePanel_trend"'));
     assert.match(panel, /class="cmf-pulse-platform-area"/);
     assert.match(panel, /id="cmfPulsePlatformSelector"/);
+    assert.match(panel, /id="cmfPulsePlatformSelector"[\s\S]*id="cmfPulseIngredientSelector" class="cmf-pulse-platform-selector"[^>]*aria-label="PowerPoint ingredients"/);
+    const layout = source.match(/(?:^|\r?\n\r?\n)    \.cmf-pulse-platform-area\s*\{([^}]+)\}/)[1];
+    assert.match(layout, /display:\s*grid;/);
+    assert.match(layout, /grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\);/);
+    assert.match(layout, /align-content:\s*start;/);
+    assert.match(layout, /align-items:\s*start;/);
+    assert.match(source, /\.cmf-pulse-selector-heading:focus:not\(:focus-visible\)\s*\{\s*outline:\s*none;/);
+    assert.match(source, /\.cmf-pulse-selector-heading:focus-visible\s*\{\s*outline:\s*2px solid #1768b2;/);
+    assert.match(source, /\.cmf-pulse-platform-family > \.cmf-pulse-platform-check\s*\{\s*--cmf-pulse-choice-rgb:\s*216, 148, 26;\s*--cmf-pulse-choice-ink:\s*#704507;\s*--cmf-pulse-choice-accent:\s*#b87913;/);
+    assert.match(source, /#cmfPulseIngredientSelector \.cmf-pulse-platform-check\s*\{\s*--cmf-pulse-choice-rgb:\s*152, 87, 184;\s*--cmf-pulse-choice-ink:\s*#4e245f;\s*--cmf-pulse-choice-accent:\s*#82439e;\s*\}/);
+    assert.match(source, /(?:^|\r?\n)    \.cmf-pulse-platform-check\s*\{[^}]*color:\s*#000000;/);
+    assert.match(source, /(?:^|\r?\n)    \.cmf-pulse-selector-heading\s*\{[^}]*color:\s*#000000;/);
+    assert.match(source, /\.cmf-pulse-platform-check:has\(input:checked\)\s*\{[^}]*color:\s*#000000;/);
+    assert.match(source, /\.cmf-pulse-platform-selector \.cmf-pulse-platform-check:has\(input:indeterminate\)\s*\{[^}]*color:\s*#000000;/);
+    const pickerFinish = source.match(/\.cmf-pulse-platform-selector,\s*\.cmf-pulse-platform-family,\s*\.cmf-pulse-platform-children \.cmf-pulse-platform-check,\s*\.cmf-pulse-chart-type-list \.cmf-pulse-chart-type-button\s*\{([^}]+)\}/)[1];
+    assert.match(pickerFinish, /background:\s*linear-gradient\(110deg, rgba\(255, 255, 255, 0\.5\), rgba\(255, 255, 255, 0\.12\) 25%, transparent 48%\),/);
+    assert.match(pickerFinish, /linear-gradient\(rgba\(255, 255, 255, 0\.12\), rgba\(255, 255, 255, 0\.12\)\),\s*linear-gradient\(rgba\(var\(--cmf-pulse-glass-rgb\), var\(--cmf-pulse-glass-fill\)\), rgba\(var\(--cmf-pulse-glass-rgb\), var\(--cmf-pulse-glass-fill\)\)\),\s*rgba\(255, 255, 255, 0\.9\);/);
+    assert.doesNotMatch(pickerFinish, /linear-gradient\(180deg|(?:49|51)%/);
+    const outerPickerFinish = source.match(/\.cmf-pulse-platform-selector,\s*\.cmf-pulse-platform-family,\s*\.cmf-pulse-chart-type-list \.cmf-pulse-chart-type-button\s*\{([^}]+)\}/)[1];
+    assert.match(outerPickerFinish, /background-image:\s*radial-gradient\(ellipse 50% 50% at top left, rgba\(255, 255, 255, 0\.62\), rgba\(255, 255, 255, 0\.24\) 55%, transparent 100%\),/);
+    assert.doesNotMatch(outerPickerFinish, /linear-gradient\((?:110|180)deg/);
+    const innerPickerFinish = source.match(/(?:^|\r?\n)    \.cmf-pulse-platform-children \.cmf-pulse-platform-check\s*\{([^}]+)\}/)[1];
+    assert.match(innerPickerFinish, /background-image:\s*linear-gradient\(110deg, rgba\(255, 255, 255, 0\.5\), rgba\(255, 255, 255, 0\.12\) 25%, transparent 48%\),\s*linear-gradient\(180deg, rgba\(255, 255, 255, 0\.62\) 33\.333%, rgba\(255, 255, 255, 0\.12\) 66\.667%\),\s*linear-gradient\(rgba\(var\(--cmf-pulse-glass-rgb\), var\(--cmf-pulse-glass-fill\)\), rgba\(var\(--cmf-pulse-glass-rgb\), var\(--cmf-pulse-glass-fill\)\)\);/);
+    assert.doesNotMatch(innerPickerFinish, /(?:49|51)%/);
     assert.doesNotMatch(panel, /cmfPulseMessages_ppt|cmf-pulse-msg/);
     assert.doesNotMatch(source, /cmfPulseInputExamples|cmf-pulse-input-example/);
     assert.match(source, /\.cmf-pulse-platform-check input:indeterminate\s*\{[^}]*appearance:\s*none/);
@@ -866,7 +914,7 @@ test('Pulse PPT Generate replaces the textbox, remains gray without selections, 
     assert.equal(button.disabled, true);
     await view.context.sendCmfPulsePrompt('This must not bypass selection');
     assert.equal(view.requests.length, 0);
-    view.element('cmfPulsePlatformSelector').querySelectorAll()[2].click();
+    view.element('cmfPulsePlatformSelector').querySelectorAll()[1].click();
     assert.equal(button.disabled, false);
     assert.equal(view.requests.length, 0);
     view.context.setCmfPulseFeature('general');
@@ -889,15 +937,26 @@ test('Pulse PPT selections submit only on Generate, keep chosen tables, and lock
     view.context.getCmfPulseFeatureState('ppt').selectedPlatforms = [];
     view.context.setCmfPulseFeature('ppt');
     const checks = view.element('cmfPulsePlatformSelector').querySelectorAll();
-    checks[0].click();
+    view.togglePicker('cmfPulsePlatformSelector');
     view.content[0].checked = false;
     assert.equal(view.requests.length, 0);
     const work = view.context.sendCmfPulsePrompt();
     assert.equal(view.requests[0].url, 'CMF_Web_portal.aspx/GeneratePulsePowerPoint');
-    assert.deepEqual(view.requests[0].payload, { selectedPlatforms: ['NVL-H', 'NVL-Hx', 'PTL'], contentSections: ['design_summary', 'open_cmf_issues', 'pending_cmf_review'] });
+    assert.deepEqual(view.requests[0].payload, { selectedPlatforms: ['NVL-H', 'NVL-Hx', 'PTL'], contentSections: ['design_summary', 'open_cmf_issues', 'pending_cmf_review'], selectedIngredients: null });
+    const ingredientPicker = view.element('cmfPulseIngredientSelector');
+    const ingredientHeading = ingredientPicker.firstChild;
+    const ingredientChecks = ingredientPicker.querySelectorAll();
+    assert.equal(ingredientHeading.textContent, 'Ingredients');
+    assert.equal(ingredientHeading.tagName, 'BUTTON');
+    assert.equal(ingredientHeading.disabled, true);
+    assert.equal(ingredientChecks.length, 3);
+    assert.ok(ingredientPicker.children.every(child => child.tagName !== 'LABEL'));
+    assert.ok(ingredientChecks.every(check => check.checked && check.disabled));
     assert.ok(checks.every(check => check.disabled));
     assert.equal(view.element('cmfPulseSubmitBtn').disabled, true);
     checks[0].click();
+    view.togglePicker('cmfPulsePlatformSelector');
+    view.togglePicker('cmfPulseIngredientSelector');
     await view.context.sendCmfPulsePrompt();
     assert.equal(view.requests.length, 1);
     view.context.getCmfPulseFeatureState('general').draft = 'Check CMF counts';
@@ -908,16 +967,36 @@ test('Pulse PPT selections submit only on Generate, keep chosen tables, and lock
     view.context.setCmfPulseFeature('ppt');
     assert.equal(view.context.getCmfPulseSelectedPlatforms().length, 3);
     assert.ok(checks.every(check => !check.disabled));
+    assert.ok(ingredientChecks.every(check => !check.disabled));
     assert.equal(view.element('cmfPulseSubmitBtn').disabled, false);
+    ingredientPicker.onclick({ target: ingredientPicker });
+    assert.equal(view.element('cmfPulseSubmitBtn').disabled, true);
+    await view.context.sendCmfPulsePrompt();
+    assert.equal(view.requests.length, 1);
+    const ingredient = ingredientChecks.find(check => check._ingredients[0] === 'iGFX');
+    ingredient.click();
+    ingredientPicker.onclick({ target: ingredient });
+    ingredientPicker.onclick({ target: ingredient.parentNode });
+    assert.equal(ingredientHeading.attributes['aria-pressed'], 'mixed');
+    const filteredWork = view.context.sendCmfPulsePrompt();
+    assert.deepEqual(view.requests[1].payload.selectedIngredients, ['iGFX']);
+    view.complete(1, { Success: true, HasPptx: true, PptxUrl: 'filtered.pptx' });
+    await filteredWork;
+    view.togglePicker('cmfPulseIngredientSelector');
+    assert.ok(ingredientChecks.every(check => check.checked && !check.indeterminate));
+    assert.equal(ingredientHeading.attributes['aria-pressed'], 'true');
+    ingredientPicker.onclick({ target: ingredientPicker.children[1] });
+    assert.ok(ingredientChecks.every(check => !check.checked));
+    assert.equal(ingredientHeading.attributes['aria-pressed'], 'false');
 });
 
-test('Pulse PPT Select all sends more than six exact platforms without conversation history', async () => {
+test('Pulse PPT outer panel selects more than six exact platforms without conversation history', async () => {
     const view = createPulseConversation();
     view.context.getCmfPulseFeatureState('ppt').selectedPlatforms = [];
     for (let index = 0; index < 8; index++) view.platforms.push({ getAttribute: () => 'table' + index, querySelector: () => ({ textContent: 'ARL-' + index }) });
     view.context.getCmfPulseFeatureState('ppt').history.push({ Role: 'user', Text: 'Unrelated prior platform' });
     view.context.setCmfPulseFeature('ppt');
-    view.element('cmfPulsePlatformSelector').querySelectorAll()[0].click();
+    view.togglePicker('cmfPulsePlatformSelector');
     const work = view.context.sendCmfPulsePrompt();
     assert.equal(view.requests[0].payload.selectedPlatforms.length, 11);
     assert.equal('history' in view.requests[0].payload, false);
@@ -984,11 +1063,12 @@ test('Pulse PPT failure replies preserve platform choices and stay isolated from
     assert.match(process, /Success = false, UnsupportedRequest = true, Message = requestError/);
 });
 
-test('Pulse PPT selector handles empty, single-platform and unavailable platform catalogs', () => {
+test('Pulse PPT selector handles empty, single-platform and unavailable platform catalogs', async () => {
     const view = createPulseFeatures();
     view.context.setCmfPulseFeature('ppt');
     assert.equal(view.context.getCmfPulsePptPlatforms().length, 0);
     assert.equal(view.element('cmfPulseSubmitBtn').disabled, true);
+    assert.equal(view.element('cmfPulseIngredientSelector').hidden, true);
     view.platforms.push({ getAttribute: () => 'only', querySelector: () => ({ textContent: ' WCL ' }), getClientRects: () => [{}] });
     view.context.syncCmfPulseComposer();
     view.element('cmfPulsePlatformSelector').querySelectorAll()[0].click();
@@ -997,6 +1077,112 @@ test('Pulse PPT selector handles empty, single-platform and unavailable platform
     view.context.syncCmfPulseComposer();
     assert.equal(view.context.getCmfPulseSelectedPlatforms().length, 0);
     assert.equal(view.element('cmfPulseSubmitBtn').disabled, true);
+    const loading = createPulseConversation(true);
+    const state = loading.context.getCmfPulseFeatureState('ppt');
+    delete state.ingredients;
+    delete state.selectedIngredients;
+    loading.context.setCmfPulseFeature('ppt');
+    loading.context.syncCmfPulseComposer();
+    assert.equal(loading.requests.length, 1, 'Loading must not issue duplicate catalog requests.');
+    assert.equal(loading.requests[0].url, 'CMF_Web_portal.aspx/GetPulsePowerPointIngredients');
+    assert.deepEqual(loading.requests[0].payload, { selectedPlatforms: ['NVL-H'] });
+    assert.equal(loading.element('cmfPulseSubmitBtn').disabled, true);
+    loading.pending[0].reject(new Error('offline'));
+    await new Promise(resolve => setImmediate(resolve));
+    const ingredientPicker = loading.element('cmfPulseIngredientSelector');
+    assert.equal(ingredientPicker.getAttribute('aria-busy'), 'false');
+    assert.equal(ingredientPicker.getAttribute('aria-disabled'), 'false', 'A failed load must not disable the Retry button through its parent.');
+    assert.equal(loading.element('cmfPulseSubmitBtn').disabled, true);
+    assert.equal(ingredientPicker.children[0].tagName, 'BUTTON');
+    ingredientPicker.children[0].onclick();
+    assert.equal(ingredientPicker.getAttribute('aria-disabled'), 'true', 'Choices remain disabled while the retry is loading.');
+    loading.complete(1, ['HW', 'iGFX', 'Unassigned']);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(Array.from(state.selectedIngredients), ['HW', 'iGFX', 'Unassigned']);
+    assert.ok(ingredientPicker.querySelectorAll().every(check => check.checked && !check.disabled));
+    assert.equal(ingredientPicker.getAttribute('aria-disabled'), 'false');
+    assert.equal(loading.element('cmfPulseSubmitBtn').disabled, false);
+
+    state.selectedPlatforms = ['PTL', 'NVL-H'];
+    loading.context.syncCmfPulseComposer();
+    assert.deepEqual(loading.requests[2].payload, { selectedPlatforms: ['NVL-H', 'PTL'] });
+    assert.equal(ingredientPicker.querySelectorAll().length, 0, 'Old choices must disappear while the new scope loads.');
+    assert.equal(loading.element('cmfPulseSubmitBtn').disabled, true);
+    await loading.context.sendCmfPulsePrompt();
+    assert.equal(loading.requests.length, 3, 'Generation must not use a previous scope while loading.');
+    loading.complete(2, ['HW', 'iGFX', 'audio']);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(Array.from(state.selectedIngredients), ['HW', 'iGFX', 'audio'], 'All selected must include newly available ingredients.');
+    state.selectedPlatforms.reverse();
+    loading.context.syncCmfPulseComposer();
+    assert.equal(loading.requests.length, 3, 'Ordering alone must not reload the same platform scope.');
+    ingredientPicker.querySelectorAll().find(check => check._ingredients[0] === 'HW').click();
+    loading.context.syncCmfPulseComposer();
+    assert.deepEqual(Array.from(state.selectedIngredients), ['iGFX', 'audio'], 'Redrawing the same platform selection must preserve manual ingredient choices.');
+    assert.equal(loading.requests.length, 3);
+    state.selectedPlatforms = ['PTL'];
+    loading.context.syncCmfPulseComposer();
+    loading.complete(3, ['IGFX', 'BIOS']);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(Array.from(state.selectedIngredients), ['IGFX', 'BIOS'], 'Changing platforms must select every ingredient, regardless of the previous subset.');
+    assert.ok(ingredientPicker.querySelectorAll().every(check => check.checked));
+    assert.equal(ingredientPicker.firstChild.attributes['aria-pressed'], 'true');
+    loading.togglePicker('cmfPulseIngredientSelector');
+    assert.deepEqual(Array.from(state.selectedIngredients), []);
+
+    for (const tables of [['NVL-H'], ['PTL'], ['NVL-H']]) {
+        state.selectedPlatforms = tables;
+        loading.context.syncCmfPulseComposer();
+    }
+    loading.complete(4, ['Wrong old same-platform response']);
+    loading.pending[5].reject(new Error('stale failure'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(state.ingredients, null);
+    assert.equal(ingredientPicker.getAttribute('aria-busy'), 'true', 'Stale successes and failures must leave the latest request loading.');
+    loading.complete(6, ['HW']);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(Array.from(state.selectedIngredients), ['HW'], 'The latest platform selection must default to all ingredients even after clearing the previous list.');
+    assert.equal(ingredientPicker.querySelectorAll()[0].checked, true);
+    assert.equal(loading.element('cmfPulseSubmitBtn').disabled, false);
+    ingredientPicker.querySelectorAll()[0].click();
+    assert.deepEqual(Array.from(state.selectedIngredients), []);
+    assert.equal(loading.element('cmfPulseSubmitBtn').disabled, true);
+    ingredientPicker.querySelectorAll()[0].click();
+    assert.deepEqual(Array.from(state.selectedIngredients), ['HW']);
+    assert.equal(loading.element('cmfPulseSubmitBtn').disabled, false);
+
+    state.selectedPlatforms = ['PTL'];
+    loading.context.syncCmfPulseComposer();
+    loading.complete(7, []);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ingredientPicker.hidden, false);
+    assert.equal(ingredientPicker.getAttribute('aria-busy'), 'false');
+    assert.match(ingredientPicker.children[1].textContent, /No ingredients available/);
+    assert.equal(ingredientPicker.firstChild.disabled, true);
+    assert.equal(ingredientPicker.querySelectorAll().length, 0);
+    assert.equal(loading.element('cmfPulseSubmitBtn').disabled, true);
+    loading.context.syncCmfPulseComposer();
+    assert.equal(loading.requests.length, 8, 'An empty result must not trigger repeated requests.');
+
+    state.selectedPlatforms = ['NVL-H'];
+    loading.context.syncCmfPulseComposer();
+    state.selectedPlatforms = [];
+    loading.context.syncCmfPulseComposer();
+    assert.equal(ingredientPicker.hidden, true);
+    assert.equal(ingredientPicker.querySelectorAll().length, 0);
+    assert.equal(ingredientPicker.getAttribute('aria-busy'), 'false');
+    loading.complete(8, ['HW']);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(state.ingredients, null, 'Clearing all platforms must discard any in-flight choices.');
+    assert.equal(ingredientPicker.hidden, true);
+
+    state.selectedPlatforms = ['NVL-H'];
+    loading.context.syncCmfPulseComposer();
+    loading.complete(9, ['audio']);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ingredientPicker.hidden, false);
+    assert.deepEqual(Array.from(state.selectedIngredients), ['audio'], 'An ingredient list appearing again must start fully selected.');
+    assert.ok(ingredientPicker.querySelectorAll().every(check => check.checked));
 });
 
 test('Pulse Trend suggestions submit their prompt and collapse the suggestion menu', async () => {
@@ -2046,8 +2232,12 @@ test('Pulse PPT content sample-table choices use authoritative portal sources an
     assert.ok(start > 0);
     const pptStart = pageBackend.indexOf('public static CmfGlobalAssistantResponse GeneratePulsePowerPoint(');
     assert.ok(pptStart > 0 && pptStart < start);
-    assert.match(pageBackend.slice(pptStart, start), /contentSections, BuildPulsePortalTableSections, selectedPlatforms\)/);
+    assert.match(pageBackend.slice(pptStart, start), /contentSections, \(tables, keys, content\) => BuildPulsePortalTableSections\(tables, keys, content, selectedIngredients\), selectedPlatforms\)/);
     assert.match(provider, /portal\.BuildHomeDashboardSnapshot\(table\)/);
+    assert.match(provider, /snapshot != null && selectedIngredients != null/);
+    assert.match(provider, /portal\.PopulateHomeCmfSummaryTables\(snapshot, table, selectedIngredients\)/);
+    assert.match(provider, /BuildPowerPointIngredientPredicate\("d.component_group", selectedIngredients\)/);
+    assert.match(provider, /links\.Groups\.Where\(group => selectedIngredients == null[\s\S]*selectedIngredients\.Contains\(group\.GroupName, StringComparer\.OrdinalIgnoreCase\)\)\.SelectMany\(group => group\.HsdIds\)/);
     assert.match(provider, /snapshot\.ComponentSummary : snapshot\.DesignSummary/);
     assert.match(provider, /GetSummaryCardIssueLinks\(metric, "ingredient", table, true, false\)/);
     assert.match(provider, /foreach \(string metric in new\[\] \{ "open", "implemented" \}\)/);
@@ -2462,11 +2652,13 @@ test('Pulse PPT preparation is cancelled and never retains a blob after its chat
     assert.equal(view.downloads, 0);
 });
 
-test('Pulse PPT downloads survive unchanged selections and tabs but expire on platform, content or catalog changes', async () => {
+test('Pulse PPT downloads survive unchanged selections and tabs but expire on platform, ingredient, content or catalog changes', async () => {
     const changes = {
         leaf(view) { view.element('cmfPulsePlatformSelector').querySelectorAll().find(check => check._platformTables.length === 1 && check._platformTables[0] === 'NVL-H').click(); },
         family(view) { view.element('cmfPulsePlatformSelector').querySelectorAll().find(check => check._platformTables.length === 2).click(); },
-        all(view) { view.element('cmfPulsePlatformSelector').querySelectorAll()[0].click(); },
+        all(view) { view.togglePicker('cmfPulsePlatformSelector'); },
+        ingredient(view) { view.element('cmfPulseIngredientSelector').querySelectorAll().find(check => check._ingredients[0] === 'HW').click(); },
+        allIngredients(view) { view.togglePicker('cmfPulseIngredientSelector'); },
         content(view) { view.content[0].checked = false; view.context.updateCmfPulseContentSelection(); },
         contentSet(view) { view.content.forEach(check => { check.checked = check.value === 'design_summary'; }); view.context.updateCmfPulseContentSelection(); },
         catalog(view) { view.platforms[0].disabled = true; view.context.syncCmfPulseComposer(); }
@@ -2490,7 +2682,8 @@ test('Pulse PPT downloads survive unchanged selections and tabs but expire on pl
         view.context.setCmfPulseFeature('ppt');
         state.busy = true;
         view.context.syncCmfPulseComposer();
-        view.element('cmfPulsePlatformSelector').querySelectorAll()[0].click();
+        view.togglePicker('cmfPulsePlatformSelector');
+        view.togglePicker('cmfPulseIngredientSelector');
         await view.context.sendCmfPulsePrompt();
         state.busy = false;
         view.context.syncCmfPulseComposer();

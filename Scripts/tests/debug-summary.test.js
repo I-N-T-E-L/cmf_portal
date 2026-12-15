@@ -183,7 +183,8 @@ test(generalOnly ? 'General Query compiled evidence, comparison, scope and expli
         const entry = path.join(directory, 'SightingQualityTests.cs');
         const method = generalOnly ? 'CheckGeneralQueryEvidenceAndFailures'
             : qualityOnly ? 'CheckSightingQualityClassification' : 'CheckDebugSummaryEvidenceAndFormatting';
-        fs.writeFileSync(entry, 'public static class SightingQualityTests { public static void Main() { DebugSummaryServiceTests.' + method + '(); System.Console.WriteLine("Focused assistant checks passed."); } }');
+        fs.writeFileSync(entry, 'public static class SightingQualityTests { public static void Main() { DebugSummaryServiceTests.' + method + '(); '
+            + (generalOnly ? 'DebugSummaryServiceTests.CheckPulseContentSectionMapping(); ' : '') + 'System.Console.WriteLine("Focused assistant checks passed."); } }');
         const build = spawnSync(compiler, [
             '/nologo', '/target:exe', '/out:' + output, '/r:System.Web.dll',
             '/r:System.Web.Extensions.dll', '/r:System.Configuration.dll', '/r:System.Data.dll',

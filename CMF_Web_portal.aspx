@@ -12179,6 +12179,17 @@ td:nth-child(odd), th:nth-child(odd) {
         background: #f4f8fb;
     }
 
+    .cmf-pulse-platform-area {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-content: start;
+        align-items: start;
+    }
+
+    .cmf-pulse-platform-area:has(> #cmfPulseIngredientSelector[hidden]) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
     .cmf-pulse-msg {
         min-width: 0;
         max-width: 92%;
@@ -12661,6 +12672,7 @@ td:nth-child(odd), th:nth-child(odd) {
         border: 1px solid #cbd5e1;
         border-radius: 8px;
         background: transparent;
+        cursor: pointer;
     }
 
     .cmf-pulse-platform-family {
@@ -12688,13 +12700,21 @@ td:nth-child(odd), th:nth-child(odd) {
     .cmf-pulse-platform-children .cmf-pulse-platform-check,
     .cmf-pulse-chart-type-list .cmf-pulse-chart-type-button {
         background: linear-gradient(110deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.12) 25%, transparent 48%),
-            linear-gradient(180deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.22) 44%, rgba(255, 255, 255, 0.04) 49%, rgba(var(--cmf-pulse-glass-rgb), 0.14) 51%, rgba(255, 255, 255, 0.12)),
+            linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12)),
             linear-gradient(rgba(var(--cmf-pulse-glass-rgb), var(--cmf-pulse-glass-fill)), rgba(var(--cmf-pulse-glass-rgb), var(--cmf-pulse-glass-fill))),
             rgba(255, 255, 255, 0.9);
         box-shadow: inset var(--cmf-pulse-glass-edge) 0 0 rgba(var(--cmf-pulse-glass-rgb), 0.75),
             inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(var(--cmf-pulse-glass-rgb), 0.22),
             inset 0 0 0 1px rgba(255, 255, 255, 0.55), 0 2px 4px rgba(10, 37, 64, 0.07);
         backdrop-filter: blur(6px);
+    }
+
+    .cmf-pulse-platform-selector,
+    .cmf-pulse-platform-family,
+    .cmf-pulse-chart-type-list .cmf-pulse-chart-type-button {
+        background-image: radial-gradient(ellipse 50% 50% at top left, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.24) 55%, transparent 100%),
+            linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12)),
+            linear-gradient(rgba(var(--cmf-pulse-glass-rgb), var(--cmf-pulse-glass-fill)), rgba(var(--cmf-pulse-glass-rgb), var(--cmf-pulse-glass-fill)));
     }
 
     .cmf-pulse-platform-check {
@@ -12710,7 +12730,7 @@ td:nth-child(odd), th:nth-child(odd) {
         background: transparent;
         box-shadow: none;
         backdrop-filter: none;
-        color: var(--cmf-pulse-choice-ink);
+        color: #000000;
         font-size: 11px;
         line-height: 1.4;
         cursor: pointer;
@@ -12718,15 +12738,35 @@ td:nth-child(odd), th:nth-child(odd) {
         transition: border-color 0.16s ease, box-shadow 0.16s ease;
     }
 
-    .cmf-pulse-platform-selector > .cmf-pulse-platform-check {
-        --cmf-pulse-choice-rgb: 15, 94, 168;
-        --cmf-pulse-choice-ink: #174f82;
-        --cmf-pulse-choice-accent: #1768b2;
+    .cmf-pulse-selector-heading {
+        width: 100%;
+        min-width: 0;
         min-height: 28px;
         padding: 4px 8px;
         border: 0;
         border-radius: 0;
+        background: transparent;
+        color: #000000;
+        font-size: 11px;
         font-weight: 700;
+        line-height: 1.4;
+        text-align: left;
+        overflow-wrap: anywhere;
+        cursor: pointer;
+    }
+
+    .cmf-pulse-selector-heading:focus:not(:focus-visible) {
+        outline: none;
+    }
+
+    .cmf-pulse-selector-heading:focus-visible {
+        outline: 2px solid #1768b2;
+        outline-offset: -2px;
+    }
+
+    .cmf-pulse-platform-selector[aria-disabled="true"],
+    .cmf-pulse-selector-heading:disabled {
+        cursor: default;
     }
 
     .cmf-pulse-platform-check input {
@@ -12765,6 +12805,12 @@ td:nth-child(odd), th:nth-child(odd) {
         font-weight: 700;
     }
 
+    #cmfPulseIngredientSelector .cmf-pulse-platform-check {
+        --cmf-pulse-choice-rgb: 152, 87, 184;
+        --cmf-pulse-choice-ink: #4e245f;
+        --cmf-pulse-choice-accent: #82439e;
+    }
+
     .cmf-pulse-platform-family:has(> .cmf-pulse-platform-check:only-child) {
         padding: 0;
     }
@@ -12776,7 +12822,7 @@ td:nth-child(odd), th:nth-child(odd) {
 
     .cmf-pulse-platform-children {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
         gap: 5px;
         padding: 6px 0 0;
     }
@@ -12785,10 +12831,13 @@ td:nth-child(odd), th:nth-child(odd) {
         --cmf-pulse-glass-rgb: var(--cmf-pulse-choice-rgb);
         --cmf-pulse-glass-fill: 0.32;
         --cmf-pulse-glass-edge: 0px;
+        background-image: linear-gradient(110deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.12) 25%, transparent 48%),
+            linear-gradient(180deg, rgba(255, 255, 255, 0.62) 33.333%, rgba(255, 255, 255, 0.12) 66.667%),
+            linear-gradient(rgba(var(--cmf-pulse-glass-rgb), var(--cmf-pulse-glass-fill)), rgba(var(--cmf-pulse-glass-rgb), var(--cmf-pulse-glass-fill)));
         min-height: 32px;
     }
 
-    .cmf-pulse-platform-selector:has(> .cmf-pulse-platform-check > input:checked),
+    .cmf-pulse-platform-selector:has(> .cmf-pulse-selector-heading[aria-pressed="true"]),
     .cmf-pulse-platform-family:has(> .cmf-pulse-platform-check > input:checked),
     .cmf-pulse-platform-children .cmf-pulse-platform-check:has(input:checked) {
         --cmf-pulse-glass-fill: 0.48;
@@ -12796,7 +12845,7 @@ td:nth-child(odd), th:nth-child(odd) {
 
     .cmf-pulse-platform-check:has(input:checked) {
         border-color: rgba(var(--cmf-pulse-choice-rgb), 0.75);
-        color: var(--cmf-pulse-choice-ink);
+        color: #000000;
     }
 
     .cmf-pulse-platform-selector .cmf-pulse-platform-check:has(input:indeterminate) {
@@ -12804,7 +12853,7 @@ td:nth-child(odd), th:nth-child(odd) {
         background: transparent;
         box-shadow: none;
         backdrop-filter: none;
-        color: #738090;
+        color: #000000;
         opacity: 0.65;
     }
 
@@ -27271,9 +27320,17 @@ td:nth-child(odd), th:nth-child(odd) {
                     parent.appendChild(label);
                     return checkbox;
                 }
-                var allCheck = addChoice(root, 'Select all', platforms.map(function (platform) { return platform.table; }));
+                var heading = document.createElement('button');
+                heading.type = 'button';
+                heading.className = 'cmf-pulse-selector-heading';
+                heading.textContent = 'Platforms';
+                root.appendChild(heading);
                 root.onclick = function (event) {
-                    if (!state.busy && event.target === root) allCheck.click();
+                    if (state.busy || !platforms.length || (event.target !== root && event.target !== heading)) return;
+                    state.selectedPlatforms = state.selectedPlatforms.length === platforms.length ? []
+                        : platforms.map(function (platform) { return platform.table; });
+                    syncCmfPulsePlatformSelection();
+                    syncCmfPulseSubmitButton();
                 };
                 var families = [];
                 platforms.forEach(function (platform) { if (families.indexOf(platform.family) === -1) families.push(platform.family); });
@@ -27303,6 +27360,13 @@ td:nth-child(odd), th:nth-child(odd) {
                 checkbox.indeterminate = count > 0 && count < checkbox._platformTables.length;
                 checkbox.disabled = state.busy || checkbox._platformTables.length === 0;
             });
+            var heading = root.firstChild;
+            heading.disabled = state.busy || platforms.length === 0;
+            heading.title = state.selectedPlatforms.length === platforms.length && platforms.length ? 'Unselect all platforms' : 'Select all platforms';
+            heading.setAttribute('aria-pressed', state.selectedPlatforms.length === 0 ? 'false'
+                : state.selectedPlatforms.length === platforms.length ? 'true' : 'mixed');
+            root.setAttribute('aria-disabled', String(heading.disabled));
+            syncCmfPulseIngredientSelection();
             updateCmfPulseContentSelection();
         }
 
@@ -27323,7 +27387,9 @@ td:nth-child(odd), th:nth-child(odd) {
                 input.setAttribute('data-feature', feature);
                 input.setAttribute('aria-label', settings.label);
             }
-            if (feature === 'ppt') syncCmfPulsePlatformSelection();
+            if (feature === 'ppt') {
+                syncCmfPulsePlatformSelection();
+            }
             syncCmfPulseSubmitButton();
             if (feature === 'ppt') updateCmfPulseContentSelection();
         }
@@ -27359,7 +27425,8 @@ td:nth-child(odd), th:nth-child(odd) {
                 if (picker._cmfPulseChartSelection) picker._cmfPulseChartSelection.setBusy(state.busy);
             });
             button.disabled = state.busy || (feature === 'ppt'
-                && (!getCmfPulseSelectedPlatforms().length || !getCmfPulseSelectedContent().length))
+                && (!getCmfPulseSelectedPlatforms().length || !getCmfPulseSelectedContent().length
+                    || !state.ingredients || !state.selectedIngredients || !state.selectedIngredients.length))
                 || (feature === 'general' && !(input && String(input.value || '').trim()))
                 || (feature === 'trend' && !(input && String(input.value || '').trim()) && !hasChartSelection);
             button.textContent = feature === 'trend' ? 'Generate' : state.busy ? 'Working...' : { general: 'Send', ppt: 'Generate' }[feature];
@@ -27369,12 +27436,136 @@ td:nth-child(odd), th:nth-child(odd) {
             return Array.prototype.map.call(document.querySelectorAll('#cmfPulseContentOptions input[name="cmfPulseContent"]:checked'), function (checkbox) { return checkbox.value; });
         }
 
+        function syncCmfPulseIngredientSelection() {
+            var root = document.getElementById('cmfPulseIngredientSelector');
+            if (!root) return;
+            var state = getCmfPulseFeatureState('ppt');
+            var platforms = getCmfPulseSelectedPlatforms().map(function (platform) { return platform.table; }).sort();
+            var signature = JSON.stringify(platforms);
+            if (state.ingredientPlatformSignature !== signature) {
+                state.ingredientPlatformSignature = signature;
+                state.ingredientRequestSerial = (state.ingredientRequestSerial || 0) + 1;
+                state.ingredients = null;
+                state.ingredientsLoading = false;
+                root._ingredientSignature = null;
+                root.onclick = null;
+                root.replaceChildren();
+            }
+            root.hidden = platforms.length === 0;
+            if (!platforms.length) {
+                root.setAttribute('aria-busy', 'false');
+                return;
+            }
+            if (!state.ingredients) {
+                root.setAttribute('aria-disabled', 'true');
+                if (state.ingredientsLoading) return;
+                state.ingredientsLoading = true;
+                var requestSerial = state.ingredientRequestSerial = (state.ingredientRequestSerial || 0) + 1;
+                root.setAttribute('aria-busy', 'true');
+                root.textContent = 'Loading ingredients...';
+                syncCmfPulseSubmitButton();
+                fetch('CMF_Web_portal.aspx/GetPulsePowerPointIngredients', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' },
+                    body: JSON.stringify({ selectedPlatforms: platforms })
+                }).then(function (response) {
+                    if (!response.ok) throw new Error('Ingredient choices unavailable');
+                    return response.json();
+                }).then(function (data) {
+                    if (state.ingredientRequestSerial !== requestSerial) return;
+                    var ingredients = data && data.d ? data.d : data;
+                    if (!Array.isArray(ingredients) || ingredients.some(function (value) { return typeof value !== 'string' || !value.trim(); }))
+                        throw new Error('Ingredient choices unavailable');
+                    state.ingredients = ingredients;
+                    state.selectedIngredients = ingredients.slice();
+                    state.ingredientsLoading = false;
+                    syncCmfPulseIngredientSelection();
+                    updateCmfPulseContentSelection();
+                }).catch(function () {
+                    if (state.ingredientRequestSerial !== requestSerial) return;
+                    state.ingredientsLoading = false;
+                    root.setAttribute('aria-busy', 'false');
+                    root.setAttribute('aria-disabled', 'false');
+                    root.replaceChildren();
+                    var retry = document.createElement('button');
+                    retry.type = 'button';
+                    retry.className = 'cmf-pulse-chip';
+                    retry.textContent = 'Retry loading ingredients';
+                    retry.onclick = syncCmfPulseIngredientSelection;
+                    root.appendChild(retry);
+                    syncCmfPulseSubmitButton();
+                });
+                return;
+            }
+            root.setAttribute('aria-busy', 'false');
+            if (root._ingredientSignature !== JSON.stringify(state.ingredients)) {
+                root.replaceChildren();
+                root._ingredientSignature = JSON.stringify(state.ingredients);
+                var heading = document.createElement('button');
+                heading.type = 'button';
+                heading.className = 'cmf-pulse-selector-heading';
+                heading.textContent = 'Ingredients';
+                root.appendChild(heading);
+                if (!state.ingredients.length) {
+                    heading.disabled = true;
+                    heading.setAttribute('aria-pressed', 'false');
+                    root.setAttribute('aria-disabled', 'true');
+                    var empty = document.createElement('div');
+                    empty.textContent = 'No ingredients available for the selected platforms.';
+                    root.appendChild(empty);
+                    return;
+                }
+                function addChoice(parent, text, ingredients) {
+                    var label = document.createElement('label');
+                    label.className = 'cmf-pulse-platform-check';
+                    var checkbox = document.createElement('input');
+                    checkbox.type = 'checkbox';
+                    checkbox._ingredients = ingredients;
+                    checkbox.onchange = function () {
+                        if (state.busy) return;
+                        state.selectedIngredients = state.selectedIngredients.filter(function (value) { return ingredients.indexOf(value) === -1; });
+                        if (checkbox.checked) state.selectedIngredients = state.selectedIngredients.concat(ingredients);
+                        syncCmfPulseIngredientSelection();
+                        updateCmfPulseContentSelection();
+                    };
+                    var caption = document.createElement('span');
+                    caption.textContent = text;
+                    label.appendChild(checkbox);
+                    label.appendChild(caption);
+                    parent.appendChild(label);
+                    return checkbox;
+                }
+                var children = document.createElement('div');
+                children.className = 'cmf-pulse-platform-children';
+                state.ingredients.forEach(function (value) { addChoice(children, value, [value]); });
+                root.appendChild(children);
+                root.onclick = function (event) {
+                    if (state.busy || (event.target !== root && event.target !== heading && event.target !== children)) return;
+                    state.selectedIngredients = state.selectedIngredients.length === state.ingredients.length ? [] : state.ingredients.slice();
+                    syncCmfPulseIngredientSelection();
+                    updateCmfPulseContentSelection();
+                };
+            }
+            Array.prototype.forEach.call(root.querySelectorAll('input[type="checkbox"]'), function (checkbox) {
+                var count = checkbox._ingredients.filter(function (value) { return state.selectedIngredients.indexOf(value) !== -1; }).length;
+                checkbox.checked = count > 0 && count === checkbox._ingredients.length;
+                checkbox.indeterminate = count > 0 && count < checkbox._ingredients.length;
+                checkbox.disabled = !!state.busy;
+            });
+            var heading = root.firstChild;
+            heading.disabled = !!state.busy || !state.ingredients.length;
+            heading.title = state.selectedIngredients.length === state.ingredients.length && state.ingredients.length ? 'Unselect all ingredients' : 'Select all ingredients';
+            heading.setAttribute('aria-pressed', state.selectedIngredients.length === 0 ? 'false'
+                : state.selectedIngredients.length === state.ingredients.length ? 'true' : 'mixed');
+            root.setAttribute('aria-disabled', String(heading.disabled));
+        }
+
         function updateCmfPulseContentSelection() {
             var selected = getCmfPulseSelectedContent();
             var state = getCmfPulseFeatureState('ppt');
             var signature = JSON.stringify([
                 getCmfPulseSelectedPlatforms().map(function (platform) { return platform.table; }).sort(),
-                selected.slice().sort()
+                selected.slice().sort(),
+                (state.selectedIngredients || []).slice().sort()
             ]);
             if (state.pptSelectionSignature !== signature) {
                 state.pptSelectionSignature = signature;
@@ -28858,6 +29049,7 @@ td:nth-child(odd), th:nth-child(odd) {
             if (state.busy || (feature === 'ppt' && (state.pptDownloads || []).length)) return Promise.resolve();
             var selectedPlatforms = feature === 'ppt' ? getCmfPulseSelectedPlatforms() : null;
             if (selectedPlatforms && !selectedPlatforms.length) return Promise.resolve();
+            if (feature === 'ppt' && (!state.ingredients || !state.selectedIngredients || !state.selectedIngredients.length)) return Promise.resolve();
             var promptText = selectedPlatforms ? selectedPlatforms.map(function (platform) { return platform.label; }).join(', ')
                 : typeof promptOverride === 'string' && promptOverride.trim()
                 ? promptOverride.trim()
@@ -28915,7 +29107,8 @@ td:nth-child(odd), th:nth-child(odd) {
                 : typeof getIssuePendingPlatformValue === 'function' ? getIssuePendingPlatformValue() : '';
             var requestBody = feature === 'ppt' ? {
                 selectedPlatforms: selectedPlatforms.map(function (platform) { return platform.table; }),
-                contentSections: contentSections
+                contentSections: contentSections,
+                selectedIngredients: state.selectedIngredients.length === state.ingredients.length ? null : state.selectedIngredients.slice()
             } : {
                 prompt: promptText,
                 platform: currentPlatform || '',
@@ -31608,6 +31801,7 @@ Submit
                     </div>
                         <div class="cmf-pulse-platform-area">
                             <div id="cmfPulsePlatformSelector" class="cmf-pulse-platform-selector" role="group" aria-label="PowerPoint platforms"></div>
+                            <div id="cmfPulseIngredientSelector" class="cmf-pulse-platform-selector" role="group" aria-label="PowerPoint ingredients" aria-busy="true"></div>
                         </div>
                         <div id="cmfPulsePptStatus" class="cmf-pulse-ppt-status" role="status" aria-live="polite" aria-atomic="true" hidden="hidden"></div>
                     </section>

@@ -195,6 +195,16 @@ public static class CmfGlobalAssistantService
     private static Dictionary<string, string> CachedDynamicPlatformTables;
     private static DateTime CachedDynamicSchemaExpiresUtc = DateTime.MinValue;
 
+    public static string BuildPowerPointIngredientPredicate(string field, List<string> selectedIngredients)
+    {
+        if (selectedIngredients == null) return "1=1";
+        var ingredients = selectedIngredients.Select(value => string.IsNullOrWhiteSpace(value) ? "Unassigned" : value.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (ingredients.Count == 0) throw new ArgumentException("Select at least one component / ingredient.");
+        return "LOWER(ISNULL(NULLIF(LTRIM(RTRIM(" + field + ")), ''), N'Unassigned')) IN ("
+            + string.Join(",", ingredients.Select(value => "N'" + value.ToLowerInvariant().Replace("'", "''") + "'")) + ")";
+    }
+
     public static bool IsPptxRequested(string prompt)
     {
         if (string.IsNullOrWhiteSpace(prompt)) return false;
