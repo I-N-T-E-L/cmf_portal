@@ -1216,7 +1216,7 @@ public static class CmfExecutivePptxService
         long standardWidth = name == "TopSightingsTable" && colCount >= 5 ? (w * 66 / 100) / (colCount - 1) : w / colCount;
         int count = Math.Min(maxRows, rows != null ? rows.Count : 0);
         SelectedTableLayout layout = preserveCellText ? MeasureSelectedTable(headers, (rows ?? new List<string[]>()).Take(count).ToList(), w, sizing, section) : null;
-        if (preserveCellText && count > 0 && (summaryTable || section == null || !section.IsSinglePageTable))
+        if (preserveCellText && count > 0 && (section == null || !section.IsSinglePageTable))
         {
             long naturalBodyHeight = layout.RowHeights.Sum();
             long allocatedHeight = layout.HeaderHeight;

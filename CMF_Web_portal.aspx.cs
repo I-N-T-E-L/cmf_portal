@@ -4774,12 +4774,15 @@ GROUP BY
         return counts;
     }
 
-    private void PopulateHomeCmfSummaryTables(HomeDashboardSnapshot snapshot, string platformTable)
+    private void PopulateHomeCmfSummaryTables(HomeDashboardSnapshot snapshot, string platformTable, List<string> pptIngredients = null)
     {
         if (snapshot == null) return;
         platformTable = ResolveDashboardPlatformSelection(platformTable);
         bool isOverall = IsOverallDashboardPlatform(platformTable);
         string componentSourceSql = BuildDashboardComponentSourceSql(platformTable, true);
+        if (pptIngredients != null)
+            componentSourceSql = "(SELECT * FROM " + componentSourceSql + " WHERE "
+                + CmfGlobalAssistantService.BuildPowerPointIngredientPredicate("component_group", pptIngredients) + ") AS ppt_components";
         string basePlatform = platformTable.Replace("_ALL_COMPONENTS_TABLE", string.Empty);
         string pendingTable = basePlatform + "_CMF_ASK";
         decimal averageResolutionDays = 0m;
@@ -5347,7 +5350,7 @@ ORDER BY component_group, idst_name", con))
                 }
             }
 
-            PopulateHomeDesignSummaryTable(snapshot, platformTable, con);
+            PopulateHomeDesignSummaryTable(snapshot, platformTable, con, pptIngredients);
             PopulateHomeCustomerIssueFacts(snapshot, platformTable, pendingSourceSql, con);
 
             snapshot.SummaryFacts.Add(new HomeDashboardFact
@@ -5412,7 +5415,7 @@ ORDER BY component_group, idst_name", con))
             + ")";
     }
 
-    private void PopulateHomeDesignSummaryTable(HomeDashboardSnapshot snapshot, string platformTable, SqlConnection connection)
+    private void PopulateHomeDesignSummaryTable(HomeDashboardSnapshot snapshot, string platformTable, SqlConnection connection, List<string> pptIngredients = null)
     {
         if (snapshot == null || connection == null)
         {
@@ -5442,6 +5445,9 @@ ORDER BY component_group, idst_name", con))
         Dictionary<string, string> dynamicDriverMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         string datedPlatformSource = FilterDashboardTableSource(resolvedPlatformTable);
+        if (pptIngredients != null)
+            datedPlatformSource = "(SELECT * FROM " + datedPlatformSource + " AS ppt_design_source WHERE "
+                + CmfGlobalAssistantService.BuildPowerPointIngredientPredicate("component_group", pptIngredients) + ")";
         string dynamicDriverSql = @"
 SELECT DISTINCT LTRIM(RTRIM(ISNULL(drivers, ''))) AS driver_name
     FROM " + datedPlatformSource + @" AS design_drivers
@@ -11386,14 +11392,45 @@ AND " + GetDashboardDateFilter().BuildPendingPredicate("pending_age_src");
     }
 
     [WebMethod(EnableSession = true)]
-    public static CmfGlobalAssistantResponse GeneratePulsePowerPoint(List<string> selectedPlatforms, List<string> contentSections)
+    public static List<string> GetPulsePowerPointIngredients(List<string> selectedPlatforms)
+    {
+        if (selectedPlatforms == null || selectedPlatforms.Count == 0) return new List<string>();
+        var available = CmfGlobalAssistantService.GetAvailablePlatformTables();
+        if (selectedPlatforms.Any(table => string.IsNullOrWhiteSpace(table) || !available.ContainsKey(table)))
+            throw new ArgumentException("Unsupported report platform.");
+        var sources = new List<string>();
+        using (var connection = new SqlConnection(CmfAssistantConfigService.ResolveDatabaseConnectionString()))
+        {
+            connection.Open();
+            foreach (string table in selectedPlatforms.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                sources.Add("SELECT component_group FROM " + table);
+                string pendingTable = table.Replace("_ALL_COMPONENTS_TABLE", "_CMF_ASK");
+                if (SqlTableExists(connection, pendingTable)) sources.Add("SELECT component_group FROM " + pendingTable);
+            }
+            var ingredients = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (sources.Count > 0)
+            {
+                string sql = "SELECT DISTINCT ISNULL(NULLIF(LTRIM(RTRIM(component_group)), ''), N'Unassigned') FROM ("
+                    + string.Join(" UNION ALL ", sources) + ") AS ppt_ingredients";
+                using (SqlCommand command = CmfPlatformCatalog.CreateReadCommand(sql, connection))
+                using (SqlDataReader reader = command.ExecuteReader())
+                    while (reader.Read()) ingredients.Add(ReadString(reader, 0));
+            }
+            return ingredients.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+    }
+
+    [WebMethod(EnableSession = true)]
+    public static CmfGlobalAssistantResponse GeneratePulsePowerPoint(List<string> selectedPlatforms, List<string> contentSections, List<string> selectedIngredients)
     {
         if (selectedPlatforms == null || selectedPlatforms.Count == 0 || contentSections == null || contentSections.Count == 0)
             return new CmfGlobalAssistantResponse { Success = false, Message = "Select at least one platform and PowerPoint content section." };
         try
         {
+            CmfGlobalAssistantService.BuildPowerPointIngredientPredicate("component_group", selectedIngredients);
             return CmfGlobalAssistantService.ProcessQuery("Create a PowerPoint presentation for selected platforms", null, "Dashboard",
-                null, null, null, contentSections, BuildPulsePortalTableSections, selectedPlatforms);
+                null, null, null, contentSections, (tables, keys, content) => BuildPulsePortalTableSections(tables, keys, content, selectedIngredients), selectedPlatforms);
         }
         catch (Exception ex)
         {
@@ -11401,7 +11438,7 @@ AND " + GetDashboardDateFilter().BuildPendingPredicate("pending_age_src");
         }
     }
 
-        private static List<CmfExecutiveDataSection> BuildPulsePortalTableSections(List<string> tables, List<string> keys, CmfPptxContent content)
+        private static List<CmfExecutiveDataSection> BuildPulsePortalTableSections(List<string> tables, List<string> keys, CmfPptxContent content, List<string> selectedIngredients = null)
         {
             var sections = new List<CmfExecutiveDataSection>();
             var available = CmfGlobalAssistantService.GetAvailablePlatformTables();
@@ -11411,6 +11448,12 @@ AND " + GetDashboardDateFilter().BuildPendingPredicate("pending_age_src");
                 if (!available.ContainsKey(table)) throw new ArgumentException("Unsupported report platform.");
                 HomeDashboardSnapshot snapshot = keys.Contains("component_summary") || keys.Contains("design_summary")
                     ? portal.BuildHomeDashboardSnapshot(table) : null;
+                if (snapshot != null && selectedIngredients != null)
+                {
+                    snapshot.ComponentSummary = NewDashboardTable("Ingredient");
+                    snapshot.DesignSummary = NewDashboardTable("Design Name", "SW Image Freeze", "Support Model", "Impl/Verified");
+                    portal.PopulateHomeCmfSummaryTables(snapshot, table, selectedIngredients);
+                }
                 foreach (string key in CmfExecutivePptxService.NormalizeContentSelection(keys))
                 {
                     var section = new CmfExecutiveDataSection {
@@ -11447,7 +11490,9 @@ AND " + GetDashboardDateFilter().BuildPendingPredicate("pending_age_src");
                                     + "ELSE 'NA' END AS pending_reason, d.impact FROM " + pendingTable + " AS d"
                                     + " LEFT JOIN " + table + " AS a ON a.cp_id = d.cp_id"
                                     + " WHERE LOWER(LTRIM(RTRIM(ISNULL(d.status, '')))) NOT IN ('complete', 'rejected') AND "
-                                    + GetDashboardDateFilter().BuildPendingPredicate("d") + " ORDER BY d.date_cmf_ask, d.cp_id";
+                                    + GetDashboardDateFilter().BuildPendingPredicate("d")
+                                    + (selectedIngredients == null ? string.Empty : " AND " + CmfGlobalAssistantService.BuildPowerPointIngredientPredicate("d.component_group", selectedIngredients))
+                                    + " ORDER BY d.date_cmf_ask, d.cp_id";
                                 using (SqlCommand command = CmfPlatformCatalog.CreateReadCommand(sql, connection))
                                 using (SqlDataReader reader = command.ExecuteReader())
                                     while (reader.Read()) section.Rows.Add(new[] { string.Empty }.Concat(Enumerable.Range(0, 14).Select(index => ReadString(reader, index))).ToArray());
@@ -11462,7 +11507,8 @@ AND " + GetDashboardDateFilter().BuildPendingPredicate("pending_age_src");
                         {
                             SummaryIssueLinksResponse links = GetSummaryCardIssueLinks(metric, "ingredient", table, true, false);
                             if (!links.Success) throw new InvalidOperationException(links.Message);
-                            var metricIds = links.Groups.SelectMany(group => group.HsdIds).ToList();
+                            var metricIds = links.Groups.Where(group => selectedIngredients == null
+                                || selectedIngredients.Contains(group.GroupName, StringComparer.OrdinalIgnoreCase)).SelectMany(group => group.HsdIds).ToList();
                             issueIds.AddRange(metricIds);
                             if (metric == "implemented") implementedIds.UnionWith(metricIds);
                         }

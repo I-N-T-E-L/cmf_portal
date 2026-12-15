@@ -2011,10 +2011,18 @@ public static class DebugSummaryServiceTests
                         bool summaryTable = current.ContentKey == "component_summary" || current.ContentKey == "design_summary";
                         if (summaryTable) {
                             long availableHeight = table.Ancestors<P.GroupShape>().Single().GroupShapeProperties.GetFirstChild<A.TransformGroup>().Extents.Cy.Value;
-                            Check(Math.Abs(rows.Sum(row => row.Height.Value) - availableHeight) <= rows.Count + 1, "A summary table no longer fills the available slide height.");
                             if (current.RowsPerSlide >= current.Rows.Count) {
                                 singlePageSummaries++;
                                 Check(rows.Count == current.Rows.Count + 1, "A single-page summary was unexpectedly split.");
+                                Check(rows.Sum(row => row.Height.Value) < availableHeight, "A single-page summary still stretches to fill the slide.");
+                                object measured = typeof(CmfExecutivePptxService).GetMethod("MeasureSelectedTable", BindingFlags.NonPublic | BindingFlags.Static)
+                                    .Invoke(null, new object[] { current.Headers, current.Rows, 11092000L, spec, current });
+                                long headerHeight = (long)measured.GetType().GetProperty("HeaderHeight").GetValue(measured, null);
+                                var naturalHeights = (List<long>)measured.GetType().GetProperty("RowHeights").GetValue(measured, null);
+                                Check(rows.Select(row => row.Height.Value).SequenceEqual(new[] { headerHeight }.Concat(naturalHeights).Select(height => (long)(height * spec.TableHeightScale))), "Single-page summary rows differ from their measured content heights.");
+                                Check(Math.Abs((long)(table.Ancestors<P.GraphicFrame>().Single().Transform.Extents.Cy.Value * spec.TableHeightScale) - rows.Sum(row => row.Height.Value)) <= rows.Count, "The single-page summary frame does not match its natural row heights.");
+                            } else {
+                                Check(Math.Abs(rows.Sum(row => row.Height.Value) - availableHeight) <= rows.Count + 1, "A multi-page summary no longer fills the available slide height.");
                             }
                         }
                         foreach (var row in rows.Skip(1)) {
@@ -2040,7 +2048,7 @@ public static class DebugSummaryServiceTests
                     }
                 }
                 Check(pendingPages > 1, "Expanded pending fields were not checked across row continuations.");
-                Check(singlePageSummaries == 2, "Both single-page summary types must be checked for full-height sizing.");
+                Check(singlePageSummaries == 2, "Both single-page summary types must be checked for compact sizing.");
                 Check(titles.SequenceEqual(sections.Select(section => section.Title)), "Platforms are interleaved or their section order differs from Summary, Design, Issues, Pending.");
                 foreach (var section in sections) {
                     Check(exported[section.Title].SequenceEqual(section.Rows.Select((row, index) => string.Join("|", row.Select((value, column) =>
@@ -2646,6 +2654,14 @@ public static class DebugSummaryServiceTests
 
     public static void CheckPulseContentSectionMapping()
     {
+        Check(CmfGlobalAssistantService.BuildPowerPointIngredientPredicate("component_group", null) == "1=1", "All ingredients must leave every original source row unrestricted.");
+        string ingredientPredicate = CmfGlobalAssistantService.BuildPowerPointIngredientPredicate("d.component_group", new List<string> { " HW ", "hw", "Vendor's component", "Unassigned" });
+        Check(ingredientPredicate.Contains("d.component_group") && ingredientPredicate.Contains("N'hw',N'vendor''s component',N'unassigned'")
+            && ingredientPredicate.Contains("NULLIF(LTRIM(RTRIM("), "Ingredient filtering lost normalization, exact names, SQL quoting or unassigned rows.");
+        bool emptyIngredientsRejected = false;
+        try { CmfGlobalAssistantService.BuildPowerPointIngredientPredicate("component_group", new List<string>()); }
+        catch (ArgumentException) { emptyIngredientsRejected = true; }
+        Check(emptyIngredientsRejected, "An empty ingredient selection silently exported all records.");
         var platforms = new List<CmfPlatformMetricsSnapshot> { new CmfPlatformMetricsSnapshot { PlatformLabel = "Fixture platform", DispTptDays = 3, ResolveTptDays = 17, CritTptDays = 29 } };
         var context = new CmfPortalMultiTabContext();
         context.TopDesigns.Add(new CmfPortalDimensionItem { Name = "Fixture design", ExtraInfo = "WW09 2027", OpenCount = 4 });
