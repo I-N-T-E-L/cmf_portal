@@ -1669,18 +1669,20 @@ public static class DebugSummaryServiceTests
     {
         string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-summary-numbers-test-" + Guid.NewGuid().ToString("N"));
         string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
+        string openHeading = CmfExecutivePptxService.ReadTemplateContent(template).Format("headers.portal_component.open", "PV");
+        Check(openHeading == "PV\nOpen (LOS) + Duplicate", "The PPT Open heading must describe unique LOS and duplicate totals only.");
         string[][] examples = {
-            new[] { "0(0)+0(0)", "0" }, new[] { "0(0)+0", "0" }, new[] { "0+0", "0" },
-            new[] { "5(0)+0(0)", "5" }, new[] { "5(2)+0(0)", "5(2)" },
-            new[] { "5(0)+3(0)", "5+3" }, new[] { "5(2)+3(0)", "5(2)+3" },
-            new[] { "0(0)+3(2)", "0+3(2)" }, new[] { "0(1)+3(0)", "0(1)+3" },
-            new[] { "2(0)+3(1)", "2+3(1)" }, new[] { "0+3", "0+3" },
-            new[] { "3+0", "3" }, new[] { "1(2)+3(4)", "1(2)+3(4)" },
-            new[] { "0(0)+0(2)", "0+0(2)" }, new[] { "0", "0" }, new[] { "N/A", "" }
+            new[] { "0(0)+0", "0" }, new[] { "0+0", "0" },
+            new[] { "5(0)+0", "5" }, new[] { "5(2)+0", "5(2)" },
+            new[] { "5(0)+3", "5+3" }, new[] { "5(2)+3", "5(2)+3" },
+            new[] { "0(0)+3", "0+3" }, new[] { "0(1)+3", "0(1)+3" },
+            new[] { "2(0)+3", "2+3" }, new[] { "0+3", "0+3" },
+            new[] { "3+0", "3" }, new[] { "1(2)+3", "1(2)+3" },
+            new[] { "0(2)+0", "0(2)" }, new[] { "0", "0" }, new[] { "N/A", "" }
         };
         var summary = new CmfExecutiveDataSection {
             ContentKey = "component_summary", Title = "CMF Summary", RowsPerSlide = 50,
-            Headers = new List<string> { "Ingredient", "Count" },
+            Headers = new List<string> { "Ingredient", openHeading },
             Rows = examples.Select((example, index) => new[] { index == 0 ? "0(0)+0" : "Metric_" + index, example[0] }).ToList()
         };
         var design = new CmfExecutiveDataSection {
@@ -1691,7 +1693,10 @@ public static class DebugSummaryServiceTests
         try {
             using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "summary-numbers", template), false)) {
                 var tables = deck.PresentationPart.SlideParts.SelectMany(part => part.Slide.Descendants<A.Table>()).ToList();
-                var rows = tables.Single(table => table.Elements<A.TableRow>().First().InnerText == "IngredientCount").Elements<A.TableRow>().Skip(1).ToList();
+                var summaryTable = tables.Single(table => table.Elements<A.TableRow>().First().Elements<A.TableCell>().First().InnerText == "Ingredient");
+                Check(summaryTable.Elements<A.TableRow>().First().Elements<A.TableCell>().Last().InnerText.Replace("\r", string.Empty).Replace("\n", string.Empty)
+                    == "PVOpen (LOS) + Duplicate", "The generated table lost the requested Open heading.");
+                var rows = summaryTable.Elements<A.TableRow>().Skip(1).ToList();
                 Check(rows.Count == examples.Length, "Number display formatting lost a CMF Summary row.");
                 for (int index = 0; index < examples.Length; index++) {
                     var cells = rows[index].Elements<A.TableCell>().ToList();
@@ -1863,31 +1868,47 @@ public static class DebugSummaryServiceTests
     {
         string directory = Path.Combine(workspaceRoot, "App_Data", "pptx-issue-grouping-test-" + Guid.NewGuid().ToString("N"));
         string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
-        var colors = new[] { "FFC000", "FF0000", "FFFF00", "FFC000", "FF0000", "FFFF00" };
+        var colors = new[] { "FFC000", "FF0000", "FFFF00", "FFC000", "FF0000", "FFFF00", "FF0000", "FF0000", "FFC000" };
+        var mustFixFor = new[] { "PV", "Post-PV", "Pre-PV, PV", "Post-PV", "PV", null, " pv ", "pv", " ",
+            "vendor Alpha", "Alpha_HF", "vendor Beta", "BetaHF", "QS", "QSHF", "PV_HF", "PVHV",
+            "PR2_HF", "PR10", "PR1_HF", "PR2", "PR1", "MR2HF", "MR10", "MR1", "MR2",
+            "Hotfix", "ZZZ", "BKC", "TBD", "Beta, Alpha", "MR1, PR3", "MR1_HF", "PR2HF", "alpha", "  beta  ", "prePV",
+            "PRx", "PRx_HF", "MRx", "MRx_HF" };
+        var expectedOrder = new[] { 35, 31, 10, 11, 36, 12, 13, 14, 15, 2, 4, 3, 37, 7, 8, 5, 1,
+            17, 16, 22, 20, 21, 34, 18, 32, 19, 38, 39, 25, 33, 26, 23, 24, 40, 41, 9, 6, 29, 27, 30, 28 };
         var section = new CmfExecutiveDataSection {
             ContentKey = "open_cmf_issues", Title = "Grouped issues", RowsPerSlide = 50, MaxColumnsPerSlide = 13,
             Headers = CmfExecutivePptxService.ReadTemplateContent(template).Lines("headers.portal_issues"),
-            Rows = Enumerable.Range(1, 6).Select(index => new[] { string.Empty, "PV", "1400000000" + index, "1600000000" + index,
+            Rows = Enumerable.Range(1, mustFixFor.Length).Select(index => new[] { string.Empty, mustFixFor[index - 1],
+                (14000000000L + index).ToString(System.Globalization.CultureInfo.InvariantCulture), (16000000000L + index).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "12", "Customer design", "05.1 '27", string.Empty, "Full issue title " + index,
-                index == 2 || index == 4 || index == 6 ? "component.Alpha" : "component.Zulu", "novalake_h", "yes",
+                index == 2 || index == 4 || index == 6 || index == 7 || index == 8 ? "component.Alpha" : "component.Zulu", "novalake_h", "yes",
                 index == 2 || index == 5 || index == 6 ? string.Join("\n", Enumerable.Repeat("Engineering update remains complete.", 16)) : "Short update" }).ToList(),
-            IssueColors = Enumerable.Range(1, 6).ToDictionary(index => "1400000000" + index, index => colors[index - 1])
+            IssueColors = Enumerable.Range(1, mustFixFor.Length).ToDictionary(index => (14000000000L + index).ToString(System.Globalization.CultureInfo.InvariantCulture), index => colors[(index - 1) % colors.Length])
         };
+        var originalRows = section.Rows.Select(row => string.Join("|", row)).ToList();
         var spec = new CmfExecutiveDeckSpec { SelectedContent = new List<string> { section.ContentKey }, DataSections = new List<CmfExecutiveDataSection> { section } };
         try {
             using (PresentationDocument deck = PresentationDocument.Open(CmfExecutivePptxService.GenerateExecutiveDeck(spec, directory, "grouped", template), false)) {
                 var ids = new List<string>();
                 var serials = new List<string>();
+                var exportedMustFixFor = new List<string>();
+                int tablePages = 0;
                 foreach (P.SlideId slideId in deck.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>()) {
                     SlidePart part = (SlidePart)deck.PresentationPart.GetPartById(slideId.RelationshipId);
                     var tables = part.Slide.Descendants<A.Table>().ToList();
                     if (tables.Count == 0) continue;
+                    tablePages++;
                     Check(tables.Count == 1, "Ordered issue continuation pages must contain a single table.");
                     ids.AddRange(tables[0].Elements<A.TableRow>().Skip(1).Select(row => row.Elements<A.TableCell>().ElementAt(2).InnerText));
                     serials.AddRange(tables[0].Elements<A.TableRow>().Skip(1).Select(row => row.Elements<A.TableCell>().First().InnerText));
+                    exportedMustFixFor.AddRange(tables[0].Elements<A.TableRow>().Skip(1).Select(row => row.Elements<A.TableCell>().ElementAt(1).InnerText));
                 }
-                Check(ids.SequenceEqual(new[] { "14000000002", "14000000005", "14000000004", "14000000001", "14000000006", "14000000003" }), "Color/component grouping was lost through sorting or row backfilling.");
-                Check(serials.SequenceEqual(new[] { "1", "2", "3", "4", "5", "6" }), "Serial numbers do not follow the final color/component grouping across slides.");
+                Check(tablePages > 1, "Issue grouping must be checked across continuation pages.");
+                Check(ids.SequenceEqual(expectedOrder.Select(index => (14000000000L + index).ToString(System.Globalization.CultureInfo.InvariantCulture))), "Milestone phase, numeric release, hotfix, alphabetical or color/component/ID ordering was lost across slides.");
+                Check(serials.SequenceEqual(Enumerable.Range(1, mustFixFor.Length).Select(index => index.ToString(System.Globalization.CultureInfo.InvariantCulture))), "Serial numbers do not follow the final milestone grouping across slides.");
+                Check(exportedMustFixFor.SequenceEqual(expectedOrder.Select(index => mustFixFor[index - 1] ?? string.Empty)), "Grouping changed stored must-fix-for values or duplicated a multi-value issue.");
+                Check(section.Rows.Select(row => string.Join("|", row)).SequenceEqual(originalRows), "Issue grouping or serial numbering mutated source rows.");
                 foreach (SlidePart part in deck.PresentationPart.SlideParts.Where(part => part.Slide.Descendants<P.Shape>().Any(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "SelectedSectionTitle"))) {
                     var labels = part.Slide.Descendants<P.Shape>().Where(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name.Value.StartsWith("IssueLegendLabel_", StringComparison.Ordinal)).ToList();
                     Check(labels.Select(shape => shape.InnerText).SequenceEqual(new[] { "No LOS", "LOS", "Implemented / Future" }), "The issue section title is missing its complete color legend.");
@@ -1918,7 +1939,7 @@ public static class DebugSummaryServiceTests
         string template = CmfExecutivePptxService.ResolveTemplatePath(Path.Combine(workspaceRoot, "App_Data", "ask-cmf-pulse", "ppt-template"));
         var sections = new List<CmfExecutiveDataSection> {
             new CmfExecutiveDataSection { ContentKey = "component_summary", Title = "Empty component table", Headers = new List<string> { "Ingredient", "Count" }, Rows = null },
-            new CmfExecutiveDataSection { ContentKey = "component_summary", Title = "Zero-count summary retained", Headers = new List<string> { "Ingredient", "Count" }, Rows = new List<string[]> { new[] { "HW", "0(0)+0(0)" } } },
+            new CmfExecutiveDataSection { ContentKey = "component_summary", Title = "Zero-count summary retained", Headers = new List<string> { "Ingredient", "Count" }, Rows = new List<string[]> { new[] { "HW", "0(0)+0" } } },
             new CmfExecutiveDataSection { ContentKey = "design_summary", Title = "Empty design table", Headers = new List<string> { "Design", "Count" }, Rows = new List<string[]> { null, new string[0], new[] { " ", "\t" } } },
             new CmfExecutiveDataSection { ContentKey = "open_cmf_issues", Title = "Empty issue table", Headers = new List<string> { "Sighting ID", "Status" }, Rows = new List<string[]>(), IssueColors = new Dictionary<string, string>() },
             new CmfExecutiveDataSection { ContentKey = "pending_cmf_review", Title = "Pending review retained", Headers = new List<string> { "ID", "Status" }, Rows = new List<string[]> { null, new string[0], new[] { "14010000001", "Under review" } } }
@@ -1977,6 +1998,7 @@ public static class DebugSummaryServiceTests
                 if (key == "component_summary" || key == "design_summary") {
                     section.Headers.AddRange(Enumerable.Range(9, 4).Select(index => "Milestone " + index));
                     section.Rows = section.Rows.Select(row => row.Concat(new[] { "1", "0", "1", "0" }).ToArray()).ToList();
+                    if (key == "design_summary") section.Rows[0][0] = "Customer Design Alpha";
                     if (platform == "NVL-S") section.RowsPerSlide = 50;
                 }
                 platformProperty.SetValue(section, platform, null);
@@ -1991,6 +2013,8 @@ public static class DebugSummaryServiceTests
                 var exported = new Dictionary<string, List<string>>();
                 int pendingPages = 0;
                 int singlePageSummaries = 0;
+                int enlargedSummaries = 0;
+                var summaryFontSizes = new List<int>();
                 foreach (P.SlideId slideId in deck.PresentationPart.Presentation.SlideIdList.Elements<P.SlideId>()) {
                     SlidePart part = (SlidePart)deck.PresentationPart.GetPartById(slideId.RelationshipId);
                     var title = part.Slide.Descendants<P.Shape>().SingleOrDefault(shape => shape.NonVisualShapeProperties.NonVisualDrawingProperties.Name == "SelectedSectionTitle");
@@ -2003,14 +2027,26 @@ public static class DebugSummaryServiceTests
                             var columns = table.GetFirstChild<A.TableGrid>().Elements<A.GridColumn>().ToList();
                             Check(columns.Count == 15 && columns[1].Width.Value * 15 >= columns.Sum(column => column.Width.Value) - 15, "Pending issue IDs need at least an average column width to avoid wrapping.");
                         }
-                        if (current.Headers.Count > 9) Check(rows.Skip(1).SelectMany(row => row.Descendants<A.RunProperties>()).All(properties => properties.FontSize != null && properties.FontSize.Value < 900), "Wide tables did not use the measured adaptive font size.");
+                        bool summaryTable = current.ContentKey == "component_summary" || current.ContentKey == "design_summary";
+                        if (current.Headers.Count > 9 && !summaryTable) Check(rows.Skip(1).SelectMany(row => row.Descendants<A.RunProperties>()).All(properties => properties.FontSize != null && properties.FontSize.Value < 900), "A non-summary table's font size changed.");
                         Check(rows[0].Elements<A.TableCell>().All(cell => cell.TableCellProperties.GetFirstChild<A.SolidFill>().RgbColorModelHex.Val == "3659AE"), "Header rows do not match the sample blue.");
                         Check(rows[0].Descendants<A.RunProperties>().All(properties => properties.GetFirstChild<A.SolidFill>().RgbColorModelHex.Val == "FFFFFF"), "Header text is not white.");
                         Check(rows[0].Elements<A.TableCell>().All(cell => cell.TableCellProperties.Anchor != null && cell.TableCellProperties.Anchor.Value == A.TextAnchoringTypeValues.Center)
                             && rows[0].Descendants<A.ParagraphProperties>().All(properties => properties.Alignment != null && properties.Alignment.Value == A.TextAlignmentTypeValues.Center), "Existing centered header alignment changed.");
-                        bool summaryTable = current.ContentKey == "component_summary" || current.ContentKey == "design_summary";
                         if (summaryTable) {
-                            long availableHeight = table.Ancestors<P.GroupShape>().Single().GroupShapeProperties.GetFirstChild<A.TransformGroup>().Extents.Cy.Value;
+                            int baselineFontSize = (int)Math.Round(Math.Max(6.5f, 9.0f - Math.Max(0, current.Headers.Count - 9) * 0.35f) * 100);
+                            var bodyFontSizes = rows.Skip(1).SelectMany(row => row.Descendants<A.RunProperties>()).Select(properties => properties.FontSize.Value).Distinct().ToList();
+                            Check(bodyFontSizes.Count == 1 && bodyFontSizes[0] >= baselineFontSize && bodyFontSizes[0] <= baselineFontSize + 150, "Summary font enlargement is inconsistent or exceeds the fitting limit.");
+                            summaryFontSizes.Add(bodyFontSizes[0]);
+                            Check(bodyFontSizes[0] <= 1000, "Summary body text exceeds the preferred 10-point default.");
+                            if (bodyFontSizes[0] > baselineFontSize) enlargedSummaries++;
+                            Check(rows[0].Descendants<A.RunProperties>().All(properties => properties.FontSize.Value == bodyFontSizes[0] + 50), "Summary headers did not retain their half-point font emphasis.");
+                            var contentBounds = table.Ancestors<P.GroupShape>().Single().GroupShapeProperties.GetFirstChild<A.TransformGroup>();
+                            var tableBounds = table.Ancestors<P.GraphicFrame>().Single().Transform;
+                            long topGap = tableBounds.Offset.Y.Value - contentBounds.ChildOffset.Y.Value;
+                            long bottomGap = contentBounds.ChildOffset.Y.Value + contentBounds.ChildExtents.Cy.Value - tableBounds.Offset.Y.Value - tableBounds.Extents.Cy.Value;
+                            Check(topGap >= 0 && bottomGap >= 0 && Math.Abs(topGap - bottomGap) <= 1, "A summary table is not vertically centered in its available slide area.");
+                            long availableHeight = contentBounds.Extents.Cy.Value;
                             if (current.RowsPerSlide >= current.Rows.Count) {
                                 singlePageSummaries++;
                                 Check(rows.Count == current.Rows.Count + 1, "A single-page summary was unexpectedly split.");
@@ -2021,6 +2057,10 @@ public static class DebugSummaryServiceTests
                                 var naturalHeights = (List<long>)measured.GetType().GetProperty("RowHeights").GetValue(measured, null);
                                 Check(rows.Select(row => row.Height.Value).SequenceEqual(new[] { headerHeight }.Concat(naturalHeights).Select(height => (long)(height * spec.TableHeightScale))), "Single-page summary rows differ from their measured content heights.");
                                 Check(Math.Abs((long)(table.Ancestors<P.GraphicFrame>().Single().Transform.Extents.Cy.Value * spec.TableHeightScale) - rows.Sum(row => row.Height.Value)) <= rows.Count, "The single-page summary frame does not match its natural row heights.");
+                                measured.GetType().GetProperty("HeaderHeight").SetValue(measured, 1L, null);
+                                int tightCellFontSize = (int)typeof(CmfExecutivePptxService).GetMethod("GetFittingSummaryTableFontSize", BindingFlags.NonPublic | BindingFlags.Static)
+                                    .Invoke(null, new object[] { current.Headers, current.Rows, measured, spec, baselineFontSize });
+                                Check(tightCellFontSize == baselineFontSize, "Tight summary cells must keep their original font rather than changing the table layout.");
                             } else {
                                 Check(Math.Abs(rows.Sum(row => row.Height.Value) - availableHeight) <= rows.Count + 1, "A multi-page summary no longer fills the available slide height.");
                             }
@@ -2049,6 +2089,8 @@ public static class DebugSummaryServiceTests
                 }
                 Check(pendingPages > 1, "Expanded pending fields were not checked across row continuations.");
                 Check(singlePageSummaries == 2, "Both single-page summary types must be checked for compact sizing.");
+                Check(enlargedSummaries >= 2, "Readable summary text was not enlarged within the unchanged table layout.");
+                Check(summaryFontSizes.Count >= 4 && summaryFontSizes.Distinct().Count() == 1, "CMF and Design Summary must share one font size across all platforms and continuation pages.");
                 Check(titles.SequenceEqual(sections.Select(section => section.Title)), "Platforms are interleaved or their section order differs from Summary, Design, Issues, Pending.");
                 foreach (var section in sections) {
                     Check(exported[section.Title].SequenceEqual(section.Rows.Select((row, index) => string.Join("|", row.Select((value, column) =>

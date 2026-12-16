@@ -211,7 +211,7 @@ public static class CmfRenderedInsightsService
 
     private static decimal? CellCount(string cell)
     {
-        var match = Regex.Match(cell ?? "", @"\A(?<count>\d+)(?:\(\d+\))?(?:\+(?<extra>\d+)(?:\(\d+\))?)?\z");
+        var match = Regex.Match(cell ?? "", @"\A(?<count>\d+)(?:\(\d+\))?(?:\+(?<extra>\d+))?\z");
         decimal count, extra = 0;
         if (!match.Success || !decimal.TryParse(match.Groups["count"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out count)
             || (match.Groups["extra"].Success && !decimal.TryParse(match.Groups["extra"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out extra))) return null;

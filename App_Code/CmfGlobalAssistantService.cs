@@ -1274,8 +1274,8 @@ public static class CmfGlobalAssistantService
                 SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(regression, '')))) IN ('yes', 'true', '1') THEN 1 ELSE 0 END) AS RegCount,
                 SUM(CASE WHEN LTRIM(RTRIM(ISNULL(CAST(promoted_id AS VARCHAR(50)), ''))) NOT IN ('', '0', 'NA', 'N/A') THEN 1 ELSE 0 END) AS PromotedCount,
                 SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(priority, '')))) LIKE '%1%' OR LOWER(LTRIM(RTRIM(ISNULL(priority, '')))) LIKE '%showstopper%' OR LOWER(LTRIM(RTRIM(ISNULL(priority, '')))) LIKE '%high%' THEN 1 ELSE 0 END) AS HighPrioCount,
-                SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(status, '')))) = 'open' AND LTRIM(RTRIM(ISNULL(los, ''))) NOT IN ('', 'N/A', 'NA') THEN 1 ELSE 0 END) AS HasLosCount,
-                SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(status, '')))) = 'open' AND LTRIM(RTRIM(ISNULL(los, ''))) IN ('', 'N/A', 'NA') THEN 1 ELSE 0 END) AS MissingLosCount,
+                SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(status, '')))) = 'open' AND LOWER(LTRIM(RTRIM(ISNULL(cmf_request, '')))) <> 'cmf_duplicate' AND LTRIM(RTRIM(ISNULL(los, ''))) NOT IN ('', 'N/A', 'NA') THEN 1 ELSE 0 END) AS HasLosCount,
+                SUM(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(status, '')))) = 'open' AND LOWER(LTRIM(RTRIM(ISNULL(cmf_request, '')))) <> 'cmf_duplicate' AND LTRIM(RTRIM(ISNULL(los, ''))) IN ('', 'N/A', 'NA') THEN 1 ELSE 0 END) AS MissingLosCount,
                 ISNULL(AVG(CAST(CASE WHEN TRY_CAST(date_cmf_decided AS DATE) IS NOT NULL AND LOWER(ISNULL(sysdebug, '')) LIKE '%customer_must_fix%' THEN DATEDIFF(DAY, ISNULL(TRY_CAST(date_cmf_ask AS DATE), TRY_CAST(date_cmf_decided AS DATE)), TRY_CAST(date_cmf_decided AS DATE)) END AS INT)), 0) AS DispTpt,
                 ISNULL(AVG(CAST(CASE WHEN TRY_CAST(implemented_date AS DATE) IS NOT NULL AND LOWER(ISNULL(sysdebug, '')) LIKE '%customer_must_fix%' THEN CASE WHEN TRY_CAST(implemented_date AS DATE) < TRY_CAST(date_cmf_decided AS DATE) THEN 0 ELSE DATEDIFF(DAY, ISNULL(TRY_CAST(date_cmf_decided AS DATE), TRY_CAST(implemented_date AS DATE)), TRY_CAST(implemented_date AS DATE)) END END AS INT)), 0) AS ResolveTpt,
                 ISNULL(AVG(CAST(CASE WHEN LOWER(ISNULL(sysdebug, '')) LIKE '%customer_must_fix%' AND LOWER(ISNULL(cmf_request, '')) IN ('cmf_ok', 'cmf_duplicate') THEN TRY_CAST(days_active AS INT) END AS INT)), 0) AS CritTpt
@@ -1846,7 +1846,7 @@ public static class CmfGlobalAssistantService
         foreach (CmfPlatformMetricsSnapshot p in platformMetrics)
         {
             dataContext.AppendFormat(
-                "- {0}: Total={1}, Pending_Review(CMF_ASK)={2}, Approved_Must_Fix(CMF_OK)={3}, Needs_More_Info(CMF_INCOMPLETE)={4}, Duplicate(CMF_DUPLICATE)={5}, Rejected(CMF_REJECT)={6}, Open={7}, Closed={8}, Implemented={9}, Verified={10}, Complete={11}, Official_CMF_Approved={12}, RVP_Repro_Yes={13}, Regressions={14}, Promoted_Bugs={15}, High_Priority={16}, Open_With_LOS={17}, Open_Missing_LOS={18}, Avg_Disp_TPT_Days={19}, Avg_Resolve_TPT_Days={20}, Avg_Active_Crit_TPT_Days={21}\n",
+                "- {0}: Total={1}, Pending_Review(CMF_ASK)={2}, Approved_Must_Fix(CMF_OK)={3}, Needs_More_Info(CMF_INCOMPLETE)={4}, Duplicate(CMF_DUPLICATE)={5}, Rejected(CMF_REJECT)={6}, Open={7}, Closed={8}, Implemented={9}, Verified={10}, Complete={11}, Official_CMF_Approved={12}, RVP_Repro_Yes={13}, Regressions={14}, Promoted_Bugs={15}, High_Priority={16}, Unique_Open_With_LOS={17}, Unique_Open_Missing_LOS={18}, Avg_Disp_TPT_Days={19}, Avg_Resolve_TPT_Days={20}, Avg_Active_Crit_TPT_Days={21}\n",
                 p.PlatformLabel, p.TotalCount, p.PendingAskCount, p.ApprovedOkCount, p.IncompleteCount, p.DuplicateCount, p.RejectedCount, p.OpenCount, p.ClosedCount, p.ImplementedCount, p.VerifiedCount, p.CompleteCount, p.OfficialCmfApprovedCount, p.RvpReproYesCount, p.RegressionCount, p.PromotedCount, p.HighPriorityCount, p.HasLosCount, p.MissingLosCount, p.DispTptDays, p.ResolveTptDays, p.CritTptDays);
         }
 
@@ -2335,7 +2335,7 @@ public static class CmfGlobalAssistantService
             {
                 int hasLos = 0, missingLos = 0;
                 foreach (CmfPlatformMetricsSnapshot p in platformMetrics) { hasLos += p.HasLosCount; missingLos += p.MissingLosCount; }
-                sb.AppendFormat("- **Driver / Milestone & Line of Sight (LOS) summary ({0} -- CMF Summary & Dashboard tabs):** Among open sightings, **{1}** have an active Line of Sight (LOS) and **{2}** are missing LOS.\n",
+                sb.AppendFormat("- **Driver / Milestone & Line of Sight (LOS) summary ({0} -- CMF Summary & Dashboard tabs):** Among unique open sightings, **{1}** have an active Line of Sight (LOS) and **{2}** are missing LOS.\n",
                     scopeLabel, hasLos, missingLos);
                 for (int i = 0; i < multiTab.TopDriversMilestones.Count && i < 5; i++)
                 {

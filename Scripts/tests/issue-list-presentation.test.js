@@ -95,12 +95,12 @@ test('platform pending threshold legend sits opposite its title above the table'
 
 test('component summary zero counts retain metric styling without links or hover behavior', () => {
     const start = page.indexOf('            function hasPositiveComponentMetricValue(');
-    const end = page.indexOf('            function parseComponentOpenMetricParts(', start);
+    const end = page.indexOf('            function parseComponentImplMetricParts(', start);
     assert.ok(start >= 0 && end > start);
     const context = vm.createContext({ escapeHtml: String });
     vm.runInContext(page.slice(start, end), context);
     for (const [issueType, value] of [
-        ['OpenCombined', 0], ['OpenCombined', '0'], ['OpenCombined', '0(0)+0(0)'],
+        ['OpenCombined', 0], ['OpenCombined', '0'], ['OpenCombined', '0(0)+0'],
         ['ImplementedCombined', '0'], ['ImplementedCombined', '0+0']
     ]) {
         const html = context.buildComponentSummaryMetricLinkHtml('HW', 'PV', issueType, value);
@@ -108,7 +108,8 @@ test('component summary zero counts retain metric styling without links or hover
         assert.doesNotMatch(html, /<a\b|href=|onclick=|tabindex=|role=/);
     }
     for (const [issueType, value, display] of [
-        ['OpenCombined', '2(1)+0(0)', '2(1)'], ['ImplementedCombined', '3+0', '3']
+        ['OpenCombined', '2(1)+0', '2(1)'], ['OpenCombined', '2(1)+3', '2(1)+3'],
+        ['OpenCombined', '2(0)+3', '2+3'], ['ImplementedCombined', '3+0', '3']
     ]) {
         const html = context.buildComponentSummaryMetricLinkHtml('HW', 'PV', issueType, value);
         assert.match(html, /^<a href="javascript:void\(0\);" class="ccip-component-summary-link"/);
@@ -519,7 +520,7 @@ test('ingredient risk heatmap projects separate unique and duplicate open counts
     assert.match(source, /SUM\(CASE WHEN cmf_request = 'cmf_ok' THEN 1 ELSE 0 END\) AS open_unique_count/);
     assert.match(source, /SUM\(CASE WHEN cmf_request = 'cmf_duplicate' THEN 1 ELSE 0 END\) AS open_duplicate_count/);
     assert.match(source, /cmf_request = 'cmf_ok' AND[^\n]*AS open_unique_los_count/);
-    assert.match(source, /cmf_request = 'cmf_duplicate' AND[^\n]*AS open_duplicate_los_count/);
+    assert.doesNotMatch(server, /open_duplicate_los_count|OpenDuplicateLosCount|DuplicateLosCounts/);
     assert.match(source, /WHERE status = 'open'\s+AND cmf_request IN \('cmf_ok', 'cmf_duplicate'\)/);
     assert.match(source, /ISNULL\(LTRIM\(RTRIM\(drivers\)\), ''\) <> ''/);
     assert.match(source, /sysdebug LIKE '%customer_must_fix%'/);
@@ -527,7 +528,20 @@ test('ingredient risk heatmap projects separate unique and duplicate open counts
     assert.match(source, /CmfPlatformCatalog\.CreateReadCommand\(sql, connection\)/);
     assert.match(source, /if \(count <= 0 && duplicateCount <= 0\)/);
     assert.match(source, /row\.DuplicateValues\.Add\(duplicateValue\)/);
-    assert.match(source, /row\.DuplicateStatusBreakdowns\.Add\(BuildHeatmapOpenUniqueTooltip\(duplicateValue, duplicateLosValue, true\)\)/);
+    assert.match(source, /row\.DuplicateStatusBreakdowns\.Add\(duplicateValue <= 0 \? "No issues"\s+: "Open Duplicates: " \+ duplicateValue\.ToString/);
+    const summary = server.match(/private void PopulateHomeCmfSummaryTables\([\s\S]*?\r?\n    \}/)[0];
+    assert.match(summary, /int\[\] counts = new int\[5\]/);
+    assert.doesNotMatch(summary.slice(summary.indexOf('AS OpenUniqueCount')), /counts\[5\]|ReadInt\(reader, 7\)/);
+    assert.match(summary, /counts\[3\]\.ToString\(CultureInfo\.InvariantCulture\) \+ "\+" \+ counts\[4\]\.ToString/);
+    assert.match(server, /AND status = 'open' AND los = 'Yes' AND cmf_request NOT IN \('cmf_duplicate','cmf_reject'\)/);
+    const legacyLos = Array.from(server.matchAll(/^\s*losCaseStatements \+= [^\n]*A\.los = 'Yes'[^\n]*$/gm));
+    assert.equal(legacyLos.length, 2);
+    for (const match of legacyLos) assert.match(match[0], /A\.cmf_request NOT IN \('cmf_duplicate','cmf_reject'\)/);
+    const assistant = fs.readFileSync(path.join(root, 'App_Code', 'CmfGlobalAssistantService.cs'), 'utf8');
+    for (const field of ['HasLosCount', 'MissingLosCount']) {
+        assert.match(assistant, new RegExp("SUM\\(CASE[^\\n]+<> 'cmf_duplicate'[^\\n]+AS " + field));
+    }
+    assert.match(assistant, /Unique_Open_With_LOS=.*Unique_Open_Missing_LOS=/);
 });
 
 test('ingredient risk heatmap record types update counts, LOS, ordering and drilldowns independently', () => {
@@ -560,15 +574,15 @@ test('ingredient risk heatmap record types update counts, LOS, ordering and dril
     const snapshot = {
         HeatmapPlatforms: ['Alpha', 'Beta'],
         ComponentRiskHeatmap: [
-            { Ingredient: 'Driver', Values: [2, 4], DuplicateValues: [6, 1], StatusBreakdowns: ['Open Unique: 2\nLOS: 1', 'Open Unique: 4\nLOS: 2'], DuplicateStatusBreakdowns: ['Open Duplicates: 6\nLOS: 3', 'Open Duplicates: 1\nLOS: 1'] },
-            { Ingredient: 'Duplicate Only', Values: [0, 0], DuplicateValues: [0, 2], StatusBreakdowns: ['No issues', 'No issues'], DuplicateStatusBreakdowns: ['No issues', 'Open Duplicates: 2\nLOS: 1'] }
+            { Ingredient: 'Driver', Values: [2, 4], DuplicateValues: [6, 1], StatusBreakdowns: ['Open Unique: 2\nLOS: 1', 'Open Unique: 4\nLOS: 2'], DuplicateStatusBreakdowns: ['Open Duplicates: 6', 'Open Duplicates: 1'] },
+            { Ingredient: 'Duplicate Only', Values: [0, 0], DuplicateValues: [0, 2], StatusBreakdowns: ['No issues', 'No issues'], DuplicateStatusBreakdowns: ['No issues', 'Open Duplicates: 2'] }
         ]
     };
     const original = JSON.stringify(snapshot);
     const cases = [
         { unique: true, duplicates: false, headers: ['Beta', 'Alpha'], values: ['4 (2)', '2 (1)'], risks: [2, 1] },
-        { unique: true, duplicates: true, headers: ['Alpha', 'Beta'], values: ['8 (4)', '5 (3)', '0', '2 (1)'], risks: [4, 2, 0, 1] },
-        { unique: false, duplicates: true, headers: ['Alpha', 'Beta'], values: ['6 (3)', '1 (1)', '0', '2 (1)'], risks: [3, 0, 0, 1] },
+        { unique: true, duplicates: true, headers: ['Alpha', 'Beta'], values: ['8 (1)', '5 (2)', '0', '2'], risks: [7, 3, 0, 2] },
+        { unique: false, duplicates: true, headers: ['Alpha', 'Beta'], values: ['6', '1', '0', '2'], risks: [6, 1, 0, 2] },
         { unique: false, duplicates: false, headers: ['Alpha', 'Beta'], values: ['0', '0'], risks: [0, 0] }
     ];
     context.renderOverallHeatmap(snapshot);
@@ -593,6 +607,11 @@ test('ingredient risk heatmap record types update counts, LOS, ordering and dril
         assert.equal(popup.platformLabel, headers[0]);
         assert.equal(JSON.stringify(snapshot), original);
     }
+    snapshot.ComponentRiskHeatmap[0].DuplicateStatusBreakdowns[0] = 'Open Duplicates: 6\nLOS: 99';
+    unique.checked = false;
+    duplicates.checked = true;
+    duplicates.onchange();
+    assert.doesNotMatch(markup, /LOS:/, 'Cached duplicate LOS text must not affect counts, color or tooltips.');
     unique.checked = true;
     duplicates.checked = false;
     context.renderOverallHeatmap({ HeatmapPlatforms: ['Alpha'], ComponentRiskHeatmap: [{ Ingredient: 'Updated', Values: [9] }] });
