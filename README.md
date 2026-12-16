@@ -179,6 +179,10 @@ population remains separate from headline and OEM Open counts. Design-based
 count and coverage observations retain combined counts, labeled
 `(unique+duplicates)`. Both generation and independent review require these
 labels; local validation rejects missing or incorrect population labels.
+Milestone summary Open cells use `unique(LOS)+duplicates`; duplicate LOS counts
+are not collected, displayed or supplied as evidence. Overall heatmap duplicate
+tooltips contain counts only, and LOS-based risk coloring subtracts unique LOS
+only. Duplicate totals, issue links and unique LOS counts remain available.
 C# normalizes the
 selected dashboard's Summary/TPT metrics and all populated ingredient, pending,
 milestone and design rows into typed evidence. It removes hidden issue-ID payloads,

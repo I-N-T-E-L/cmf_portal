@@ -428,7 +428,13 @@ test('Pulse feature tabs keep busy state local to the submitting feature', () =>
     assert.equal(view.element('cmfPulseSubmitBtn').textContent, 'Send');
 });
 
-test('Pulse dashboard tooltips stay hidden while the drawer is open without hiding drawer chart tooltips', () => {
+test('Pulse locks background scrolling and tooltips while keeping drawer scrolling and chart tooltips local', () => {
+    assert.match(source, /html:has\(#cmfPulseDrawer\.show\),\s*body:has\(#cmfPulseDrawer\.show\)\s*\{\s*overflow:\s*hidden !important;\s*overscroll-behavior:\s*none;/);
+    assert.match(source, /html:has\(#cmfPulseDrawer\.show\)\s*\{\s*scrollbar-gutter:\s*stable;/);
+    assert.match(source, /#cmfPulseDrawer,\s*#cmfPulseDrawerBg\s*\{\s*overscroll-behavior:\s*none;/);
+    assert.match(source, /#cmfPulseDrawerBg\s*\{\s*touch-action:\s*none;/);
+    assert.match(source, /#cmfPulseDrawer \.cmf-pulse-messages,\s*#cmfPulseDrawer \.cmf-pulse-platform-area,\s*#cmfPulseDrawer \.cmf-pulse-template-bar,\s*#cmfPulseDrawer \.cmf-pulse-template-guide-body,\s*#cmfPulseDrawer \.cmf-pulse-input\s*\{\s*overscroll-behavior:\s*contain;/);
+    assert.match(source, /\.cmf-pulse-messages,\s*\.cmf-pulse-platform-area\s*\{[^}]*overflow-y:\s*auto;/);
     assert.match(source, /body:has\(#cmfPulseDrawer\.show\) \.cmf-dashboard-chart-tooltip\s*\{\s*display:\s*none !important;\s*pointer-events:\s*none !important;/);
     assert.equal([...source.matchAll(/className: 'cmf-dashboard-chart-tooltip'/g)].length, 3);
     assert.match(source, /tooltip: \{ className: 'cmf-dashboard-chart-tooltip', trigger: 'axis'/);

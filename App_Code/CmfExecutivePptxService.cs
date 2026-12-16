@@ -51,6 +51,7 @@ public sealed class CmfExecutiveDeckSpec
     internal double TableWidthScale { get; set; }
     internal double TableHeightScale { get; set; }
     internal string TableFontFamily { get; set; }
+    internal int SummaryTableBodyFontSize { get; set; }
     public string Title { get; set; }
     public string Subtitle { get; set; }
     public string CoverPlatform { get; set; }
@@ -114,6 +115,7 @@ public static class CmfExecutivePptxService
     public const int SlideCount = 5;
 
     private const long SlideWidth = 12192000L;
+    private const int SummaryTableDefaultBodyFontSize = 1000;
     private static readonly object TemplateInstallLock = new object();
     private const string ContentNamespace = "urn:cmf:pulse:ppt-content:v1";
 
@@ -365,6 +367,12 @@ public static class CmfExecutivePptxService
                 spec.TableFontFamily = fontScheme != null && fontScheme.MinorFont != null && fontScheme.MinorFont.LatinFont != null
                     ? (string)fontScheme.MinorFont.LatinFont.Typeface : null;
                 List<CmfExecutiveDataSection> sections = BuildContentSlidePlan(spec);
+                spec.SummaryTableBodyFontSize = sections.Where(section => !section.IsSectionTitle
+                    && (section.ContentKey == "component_summary" || section.ContentKey == "design_summary"))
+                    .Select(section => GetFittingSummaryTableFontSize(section.Headers, section.Rows,
+                        MeasureSelectedTable(section.Headers, section.Rows, SlideWidth - 1100000L, spec, section), spec,
+                        (int)Math.Round(GetSelectedTableBodyFontSize(section.Headers.Count, false) * 100)))
+                    .DefaultIfEmpty(SummaryTableDefaultBodyFontSize).Min();
                 P.Slide contentTemplate = (P.Slide)scorecard.Slide.CloneNode(true);
                 List<HyperlinkRelationship> contentTemplateLinks = scorecard.HyperlinkRelationships.ToList();
                 List<OpenXmlElement> templateElements = scorecard.Slide.CommonSlideData.ShapeTree.ChildElements.ToList();
@@ -733,6 +741,51 @@ public static class CmfExecutivePptxService
         return issueTable ? 8.0f : Math.Max(6.5f, 9.0f - Math.Max(0, columns - 9) * 0.35f);
     }
 
+    private static int GetFittingSummaryTableFontSize(List<string> headers, List<string[]> rows, SelectedTableLayout layout, CmfExecutiveDeckSpec sizing, int baselineSize)
+    {
+        double widthScale = sizing != null && sizing.TableWidthScale > 0 ? sizing.TableWidthScale : 1;
+        double heightScale = sizing != null && sizing.TableHeightScale > 0 ? sizing.TableHeightScale : 1;
+        string fontFamily = sizing != null && !string.IsNullOrWhiteSpace(sizing.TableFontFamily)
+            ? sizing.TableFontFamily : System.Drawing.FontFamily.GenericSansSerif.Name;
+        using (var bitmap = new System.Drawing.Bitmap(1, 1))
+        using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+        using (var format = new System.Drawing.StringFormat(System.Drawing.StringFormat.GenericTypographic))
+        {
+            graphics.PageUnit = System.Drawing.GraphicsUnit.Point;
+            for (int candidate = Math.Min(SummaryTableDefaultBodyFontSize, baselineSize + 150); candidate > baselineSize; candidate -= 25)
+            {
+                using (var bodyFont = new System.Drawing.Font(fontFamily, candidate / 100.0f, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point))
+                using (var boldFont = new System.Drawing.Font(fontFamily, candidate / 100.0f, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point))
+                using (var headerFont = new System.Drawing.Font(fontFamily, (candidate + 50) / 100.0f, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point))
+                {
+                    bool fits = true;
+                    for (int row = -1; row < rows.Count && fits; row++)
+                    {
+                        string[] values = row < 0 ? headers.ToArray() : rows[row] ?? new string[0];
+                        bool total = row >= 0 && IsTotalTableRow(values);
+                        long rowHeight = row < 0 ? layout.HeaderHeight : layout.RowHeights[row];
+                        double availableHeight = rowHeight * heightScale / 12700.0 - 50000.0 / 12700.0 - 1;
+                        for (int column = 0; column < headers.Count; column++)
+                        {
+                            string text = column < values.Length ? values[column] ?? string.Empty : string.Empty;
+                            if (string.IsNullOrWhiteSpace(text)) continue;
+                            float availableWidth = (float)Math.Max(1, layout.ColumnWidths[column] * widthScale / 12700.0 - 130000.0 / 12700.0 - 2);
+                            var font = row < 0 ? headerFont : column == 0 || total ? boldFont : bodyFont;
+                            var measured = graphics.MeasureString(text, font, new System.Drawing.SizeF(availableWidth, 100000), format);
+                            if (measured.Width > availableWidth || measured.Height > availableHeight)
+                            {
+                                fits = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (fits) return candidate;
+                }
+            }
+        }
+        return baselineSize;
+    }
+
     private static bool IsTotalTableRow(string[] row)
     {
         return row != null && row.Length > 0 && System.Text.RegularExpressions.Regex.IsMatch(row[0] ?? string.Empty, @"^\s*(?:grand\s+)?total(?:\b|\s*\()", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -754,20 +807,49 @@ public static class CmfExecutivePptxService
 
     private static string FormatComponentSummaryMetric(string rawValue)
     {
-        var match = System.Text.RegularExpressions.Regex.Match((rawValue ?? string.Empty).Trim(), @"^([0-9]+)(?:\(([0-9]+)\))?\+([0-9]+)(?:\(([0-9]+)\))?$");
+        var match = System.Text.RegularExpressions.Regex.Match((rawValue ?? string.Empty).Trim(), @"^([0-9]+)(?:\(([0-9]+)\))?\+([0-9]+)$");
         if (!match.Success) return rawValue;
         long unique;
         long uniqueLos;
         long duplicates;
-        long duplicateLos;
         if (!long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out unique)
             || !long.TryParse(match.Groups[2].Success ? match.Groups[2].Value : "0", NumberStyles.None, CultureInfo.InvariantCulture, out uniqueLos)
-            || !long.TryParse(match.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out duplicates)
-            || !long.TryParse(match.Groups[4].Success ? match.Groups[4].Value : "0", NumberStyles.None, CultureInfo.InvariantCulture, out duplicateLos)) return rawValue;
+            || !long.TryParse(match.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out duplicates)) return rawValue;
         string left = unique.ToString(CultureInfo.InvariantCulture) + (uniqueLos == 0 ? string.Empty : "(" + uniqueLos.ToString(CultureInfo.InvariantCulture) + ")");
-        if (duplicates == 0 && duplicateLos == 0) return left;
-        return left + "+" + duplicates.ToString(CultureInfo.InvariantCulture)
-            + (duplicateLos == 0 ? string.Empty : "(" + duplicateLos.ToString(CultureInfo.InvariantCulture) + ")");
+        return duplicates == 0 ? left : left + "+" + duplicates.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static Tuple<int, int, int, string> GetIssueMilestoneSortKey(string rawValue)
+    {
+        string value = (rawValue ?? string.Empty).Trim();
+        string[] phases = { "Alpha", "Beta", "QS", "PV" };
+        int phase = 6;
+        int release = 0;
+        for (int index = 0; index < phases.Length; index++)
+        {
+            if (value.IndexOf(phases[index], StringComparison.OrdinalIgnoreCase) < 0) continue;
+            phase = index;
+            break;
+        }
+        if (phase == 6)
+        {
+            string[] releases = { "PR", "MR" };
+            for (int index = 0; index < releases.Length; index++)
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(value,
+                    releases[index] + @"\s*(?<release>[0-9]+|X)|" + releases[index] + @"(?=$|[^A-Za-z0-9])",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (!match.Success) continue;
+                phase = index + 4;
+                if (match.Groups["release"].Success && !int.TryParse(match.Groups["release"].Value,
+                    NumberStyles.None, CultureInfo.InvariantCulture, out release)) release = int.MaxValue;
+                break;
+            }
+        }
+        bool hotfix = phase < 6 && (value.IndexOf("HF", StringComparison.OrdinalIgnoreCase) >= 0
+            || value.IndexOf("PVHV", StringComparison.OrdinalIgnoreCase) >= 0
+            || System.Text.RegularExpressions.Regex.IsMatch(value, @"hot[\s_-]*fix", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+        return Tuple.Create(phase, release, hotfix ? 1 : 0, value);
     }
 
     private static List<CmfExecutiveDataSection> BuildContentSlidePlan(CmfExecutiveDeckSpec spec)
@@ -802,13 +884,18 @@ public static class CmfExecutivePptxService
                 int sightingIdColumn = Math.Max(0, headers.FindIndex(header => string.Equals(header, "Sighting ID", StringComparison.OrdinalIgnoreCase)));
                 int componentColumn = headers.FindIndex(header => string.Equals(header, "Component", StringComparison.OrdinalIgnoreCase));
                 if (componentColumn < 0) componentColumn = headers.Count == 10 ? 7 : 6;
+                int mustFixForColumn = headers.FindIndex(header => string.Equals(header, "must_fix_for", StringComparison.OrdinalIgnoreCase));
                 if (issueTable)
-                    rows = rows.OrderBy(row => {
+                    rows = rows.Select(row => new { Row = row, Milestone = GetIssueMilestoneSortKey(
+                        mustFixForColumn >= 0 && row != null && row.Length > mustFixForColumn ? row[mustFixForColumn] : string.Empty) })
+                        .OrderBy(item => item.Milestone.Item1).ThenBy(item => item.Milestone.Item2)
+                        .ThenBy(item => item.Milestone.Item3).ThenBy(item => item.Milestone.Item4, StringComparer.OrdinalIgnoreCase).ThenBy(item => {
                         string color;
-                        return row != null && row.Length > sightingIdColumn && section.IssueColors.TryGetValue(row[sightingIdColumn] ?? string.Empty, out color)
+                        return item.Row != null && item.Row.Length > sightingIdColumn && section.IssueColors.TryGetValue(item.Row[sightingIdColumn] ?? string.Empty, out color)
                             ? color == "FF0000" ? 0 : color == "FFC000" ? 1 : color == "FFFF00" ? 2 : 3 : 3;
-                    }).ThenBy(row => row != null && row.Length > componentColumn ? (row[componentColumn] ?? string.Empty).Trim() : string.Empty, StringComparer.OrdinalIgnoreCase)
-                        .ThenBy(row => row != null && row.Length > sightingIdColumn ? row[sightingIdColumn] : string.Empty, StringComparer.OrdinalIgnoreCase).ToList();
+                    }).ThenBy(item => item.Row != null && item.Row.Length > componentColumn ? (item.Row[componentColumn] ?? string.Empty).Trim() : string.Empty, StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(item => item.Row != null && item.Row.Length > sightingIdColumn ? item.Row[sightingIdColumn] : string.Empty, StringComparer.OrdinalIgnoreCase)
+                        .Select(item => item.Row).ToList();
                 int serialColumn = headers.FindIndex(header => string.Equals(header, "Sl. No.", StringComparison.OrdinalIgnoreCase));
                 if ((issueTable || key == "pending_cmf_review") && serialColumn >= 0)
                     rows = rows.Select((row, index) => Enumerable.Range(0, headers.Count).Select(column => column == serialColumn
@@ -1230,6 +1317,9 @@ public static class CmfExecutivePptxService
                 allocatedHeight = boundary;
             }
         }
+        if (summaryTable && preserveCellText && count > 0)
+            bodyFontSize = sizing != null && sizing.SummaryTableBodyFontSize > 0 ? sizing.SummaryTableBodyFontSize
+                : GetFittingSummaryTableFontSize(headers, rows.Take(count).ToList(), layout, sizing, bodyFontSize);
         long allocatedWidth = 0;
         for (int c = 0; c < colCount; c++)
         {
@@ -1285,6 +1375,8 @@ public static class CmfExecutivePptxService
             }
         }
 
+        long tableHeight = preserveCellText ? headerRow.Height.Value + layout.RowHeights.Sum() : h;
+        if (summaryTable) y += Math.Max(0L, h - tableHeight) / 2;
         P.GraphicFrame frame = new P.GraphicFrame(
             new P.NonVisualGraphicFrameProperties(
                 new P.NonVisualDrawingProperties { Id = id++, Name = name },
@@ -1292,7 +1384,7 @@ public static class CmfExecutivePptxService
                 new P.ApplicationNonVisualDrawingProperties()),
             new P.Transform(
                 new A.Offset { X = x, Y = y },
-                new A.Extents { Cx = w, Cy = preserveCellText ? headerRow.Height.Value + layout.RowHeights.Sum() : h }),
+                new A.Extents { Cx = w, Cy = tableHeight }),
             new A.Graphic(
                 new A.GraphicData(table) { Uri = "http://schemas.openxmlformats.org/drawingml/2006/table" }));
 

@@ -332,7 +332,7 @@ public static class DashboardInsightsTests
         var snapshot = new CmfPanelSnapshotCache { Platform = "CMF_NVL_H_ALL_COMPONENTS_TABLE", CapturedAt = new DateTime(2026, 12, 1),
             DateScope = "all", Configuration = "fixture", Data = serializer.Deserialize<Dictionary<string, object>>(@"{
                 ""PlatformLabel"":""Fixture"",
-                ""ComponentSummary"":{""Columns"":[""Ingredient"",""QS:::Open""],""Rows"":[[""Graphics"",""8(3)+2(1)""],[""HW"",""3(0)+6(0)""],[""Total"",""11(3)+8(1)""]]},
+                ""ComponentSummary"":{""Columns"":[""Ingredient"",""QS:::Open""],""Rows"":[[""Graphics"",""8(3)+2""],[""HW"",""3(0)+6""],[""Total"",""11(3)+8""]]},
                 ""DesignSummary"":{""Columns"":[""Design Name"",""SW Image Freeze"",""Support Model"",""QS"",""Impl/Verified""],""Rows"":[[""Design A"","""","""",""4"",""0""],[""Design B"","""","""",""2"",""0""]]}}") };
         var source = CmfPlatformBriefingService.BuildSource(snapshot);
         var components = source.Evidence.Where(item => item.Section == "ComponentSummary").ToList();
@@ -342,7 +342,7 @@ public static class DashboardInsightsTests
         Check(components.All(item => item.Measurements.All(field => field.Name.IndexOf("duplicate", StringComparison.OrdinalIgnoreCase) < 0)),
             "Component evidence still exposes duplicate counts to AI findings.");
         Check(graphics.Measurements.Single(item => item.Name == "Open unique LOS subset across milestones").Current == 3,
-            "Unique LOS must remain a subset without duplicate LOS or additional Open records.");
+            "Unique LOS must remain a subset without adding to Open records.");
         var design = source.Evidence.Single(item => item.Section == "DesignSummary" && item.Subject == "Design A");
         Check(design.Measurements.Single(item => item.Name == "Open design-table records").Current == 4
             && design.Measurements.Single(item => item.Name == "Open design-table records").Denominator == 6,
@@ -408,7 +408,7 @@ public static class DashboardInsightsTests
             DateScope = "all", Configuration = "fixture", ShowComparisons = true,
             Data = serializer.Deserialize<Dictionary<string, object>>(@"{""PlatformLabel"":""NVL H Dashboard"",
                 ""SummaryFacts"":[{""Label"":""Open"",""Value"":""12"",""WeeklyTrend"":{""PreviousValue"":8}}],
-                ""ComponentSummary"":{""Columns"":[""Ingredient"",""QS:::Open""],""Rows"":[[""Graphics"",""4(2)+3(1)""],[""Total"",""4(2)+3(1)""]]},
+                ""ComponentSummary"":{""Columns"":[""Ingredient"",""QS:::Open""],""Rows"":[[""Graphics"",""4(2)+3""],[""Total"",""4(2)+3""]]},
                 ""PendingSummaryAgeThresholdDays"":2,""OldestPendingAgeDays"":14,
                 ""PendingSummary"":{""Columns"":[""Ingredient"",""iDST Name"",""CMF Pending""],""Rows"":[[""Graphics"",""Unassigned"",""3:::OVER_TWO_DAYS:::2:::OPEN_HSDS:::16011111111""]]},
                 ""DesignSummary"":{""Columns"":[""Design Name"",""SW Image Freeze"",""Support Model"",""QS"",""Impl/Verified""],""Rows"":[[""Design A"",""2026-11-25"",""Full"",""2"",""5""]]},
@@ -627,8 +627,8 @@ public static class DashboardInsightsTests
                     {""OemName"":""OEM B"",""TotalIssues"":10,""Closed"":5,""Implemented"":3,""OpenIssues"":2,""CmfPending"":0,""DuplicateTotalIssues"":6,""DuplicateClosed"":3,""DuplicateImplemented"":2,""DuplicateOpenIssues"":1,""AvgResolutionDays"":0}],
                 ""HeatmapPlatforms"":[""NVL H"",""PTL""],
                 ""ComponentRiskHeatmap"":[
-                    {""Ingredient"":""HW"",""Values"":[3,2],""DuplicateValues"":[1,0],""StatusBreakdowns"":[""Open Unique: 3\nLOS: 1"",""Open Unique: 2\nLOS: 0""],""DuplicateStatusBreakdowns"":[""Open Duplicates: 1\nLOS: 1"",""No issues""]},
-                    {""Ingredient"":""GFX"",""Values"":[0,1],""DuplicateValues"":[0,1],""StatusBreakdowns"":[""No issues"",""Open Unique: 1\nLOS: 1""],""DuplicateStatusBreakdowns"":[""No issues"",""Open Duplicates: 1\nLOS: 0""]}],
+                    {""Ingredient"":""HW"",""Values"":[3,2],""DuplicateValues"":[1,0],""StatusBreakdowns"":[""Open Unique: 3\nLOS: 1"",""Open Unique: 2\nLOS: 0""],""DuplicateStatusBreakdowns"":[""Open Duplicates: 1"",""No issues""]},
+                    {""Ingredient"":""GFX"",""Values"":[0,1],""DuplicateValues"":[0,1],""StatusBreakdowns"":[""No issues"",""Open Unique: 1\nLOS: 1""],""DuplicateStatusBreakdowns"":[""No issues"",""Open Duplicates: 1""]}],
                 ""Trend"":[{""NewIssues"":9999}],""PredictedBlockers"":[""SECRET_PREDICTION""]}") };
         snapshot.Data["CustomerIssueFacts"] = serializer.DeserializeObject(@"[
             {""RecordKey"":""NVL:customer-open"",""Population"":""Open"",""Customer"":""Customer A"",""Title"":""Display blanking""},
@@ -2371,7 +2371,7 @@ public static class DashboardInsightsTests
     private static void CheckRenderedPanelProjection()
     {
         var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
-        var data = serializer.Deserialize<Dictionary<string, object>>("{\"PlatformLabel\":\"NVL-H\",\"NewToday\":987654,\"Description\":\"HSD text must never be supplied\",\"SummaryFacts\":[{\"Label\":\"Open\",\"Value\":\"20\",\"Note\":\"8 duplicates\",\"WeeklyTrend\":{\"PreviousValue\":18,\"Display\":\"2\",\"Direction\":\"up\"}}],\"ComponentSummary\":{\"Columns\":[\"Ingredient\",\"QS:::Open\"],\"Rows\":[[\"HW\",\"11(2)+6(0)\"]]},\"PendingSummary\":{\"Columns\":[\"Ingredient\",\"CMF Pending\"],\"Rows\":[[\"memory\",\"2:::OPEN_HSDS:::14000000000\"]]},\"Trend\":[{\"WeekLabel\":\"WW45\",\"NewIssues\":3,\"ResolvedIssues\":2,\"WeekEndOpenIssues\":18,\"WeekEndImplementedIssues\":4},{\"WeekLabel\":\"WW46\",\"NewIssues\":5,\"ResolvedIssues\":1,\"WeekEndOpenIssues\":20,\"WeekEndImplementedIssues\":6}]} ");
+        var data = serializer.Deserialize<Dictionary<string, object>>("{\"PlatformLabel\":\"NVL-H\",\"NewToday\":987654,\"Description\":\"HSD text must never be supplied\",\"SummaryFacts\":[{\"Label\":\"Open\",\"Value\":\"20\",\"Note\":\"8 duplicates\",\"WeeklyTrend\":{\"PreviousValue\":18,\"Display\":\"2\",\"Direction\":\"up\"}}],\"ComponentSummary\":{\"Columns\":[\"Ingredient\",\"QS:::Open\"],\"Rows\":[[\"HW\",\"11(2)+6\"]]},\"PendingSummary\":{\"Columns\":[\"Ingredient\",\"CMF Pending\"],\"Rows\":[[\"memory\",\"2:::OPEN_HSDS:::14000000000\"]]},\"Trend\":[{\"WeekLabel\":\"WW45\",\"NewIssues\":3,\"ResolvedIssues\":2,\"WeekEndOpenIssues\":18,\"WeekEndImplementedIssues\":4},{\"WeekLabel\":\"WW46\",\"NewIssues\":5,\"ResolvedIssues\":1,\"WeekEndOpenIssues\":20,\"WeekEndImplementedIssues\":6}]} ");
         var snapshot = new CmfPanelSnapshotCache { Platform = "CMF_NVL_H_ALL_COMPONENTS_TABLE", DateScope = "all", Configuration = "scope-a",
             CapturedAt = new DateTime(2026, 11, 9, 12, 0, 0), Data = data, ShowComparisons = true };
         var source = CmfRenderedInsightsService.BuildSource(snapshot, 1, "line");
@@ -2386,7 +2386,7 @@ public static class DashboardInsightsTests
             "Summary population evidence lost its actual table denominator.");
         Check(!source.Facts.Any(fact => fact.Title == "Open today"), "A repeated current KPI was emitted as an insight.");
         Check(!source.Facts.Any(fact => fact.Source == "Weekly chart"), "A chart week outside the selected display range was used.");
-        Check(source.Facts.Single(fact => fact.Id == "component-concentration").Evidence.Contains("QS Open: 11(2)+6(0)"), "Component table cells were altered or recounted.");
+        Check(source.Facts.Single(fact => fact.Id == "component-concentration").Evidence.Contains("QS Open: 11(2)+6"), "Component table cells were altered or recounted.");
         data["TptFacts"] = serializer.DeserializeObject("[{\"Label\":\"Resolution TPT\",\"Value\":\"19\",\"Note\":\"days\"}]");
         Check(!CmfRenderedInsightsService.BuildSource(snapshot, 6, "line").Facts.Any(fact => fact.Title == "Resolution TPT today"),
             "An unchanged or non-comparable duration was emitted as a conclusion.");
@@ -2429,7 +2429,7 @@ public static class DashboardInsightsTests
                 {""Label"":""Total CMFs"",""Value"":""100"",""WeeklyTrend"":{""PreviousValue"":90}}],
             ""TptFacts"":[{""Label"":""Resolution TPT"",""Value"":""4"",""WeeklyTrend"":{""PreviousValue"":4}}],
             ""ComponentSummary"":{""Columns"":[""Ingredient"",""QS:::Open"",""QS:::Impl/Verified""],
-                ""Rows"":[[""HW"",""11(2)+6(0)"",""100+20""],[""SW"",""3(1)+0(0)"",""0+0""],[""Total"",""14(3)+6(0)"",""100+20""]]},
+                ""Rows"":[[""HW"",""11(2)+6"",""100+20""],[""SW"",""3(1)+0"",""0+0""],[""Total"",""14(3)+6"",""100+20""]]},
             ""PendingSummary"":{""Columns"":[""Ingredient"",""iDST Name"",""CMF Pending""],
                 ""Rows"":[[""HW"",""Unassigned"",""3:::OVER_TWO_DAYS:::2:::OPEN_HSDS:::14000000000""],[""HW"",""Named contact"",""1:::OVER_TWO_DAYS:::0""]]},
             ""MilestoneSummary"":{""Columns"":[""Milestone"",""Unique CMF Count""],""Rows"":[[""QS"",""6""],[""PV"",""4""]]},

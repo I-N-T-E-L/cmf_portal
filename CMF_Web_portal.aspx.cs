@@ -4422,7 +4422,6 @@ ORDER BY total_issues DESC, c.oem";
         List<Dictionary<string, int>> platformIngredientCounts = new List<Dictionary<string, int>>();
         List<Dictionary<string, int>> platformIngredientLosCounts = new List<Dictionary<string, int>>();
         List<Dictionary<string, int>> platformIngredientDuplicateCounts = new List<Dictionary<string, int>>();
-        List<Dictionary<string, int>> platformIngredientDuplicateLosCounts = new List<Dictionary<string, int>>();
         Dictionary<string, int> ingredientTotals = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         List<string> sourceTables = GetOverallAggregateSourceTables();
@@ -4446,8 +4445,7 @@ SELECT
         CASE WHEN ISNULL(LTRIM(RTRIM(component_group)), '') = '' THEN 'Unassigned' ELSE LTRIM(RTRIM(component_group)) END AS ingredient,
         SUM(CASE WHEN cmf_request = 'cmf_ok' THEN 1 ELSE 0 END) AS open_unique_count,
         SUM(CASE WHEN cmf_request = 'cmf_ok' AND LOWER(LTRIM(RTRIM(ISNULL(los, '')))) = 'yes' THEN 1 ELSE 0 END) AS open_unique_los_count,
-        SUM(CASE WHEN cmf_request = 'cmf_duplicate' THEN 1 ELSE 0 END) AS open_duplicate_count,
-        SUM(CASE WHEN cmf_request = 'cmf_duplicate' AND LOWER(LTRIM(RTRIM(ISNULL(los, '')))) = 'yes' THEN 1 ELSE 0 END) AS open_duplicate_los_count
+        SUM(CASE WHEN cmf_request = 'cmf_duplicate' THEN 1 ELSE 0 END) AS open_duplicate_count
 FROM " + tableName + @"
 WHERE status = 'open'
     AND cmf_request IN ('cmf_ok', 'cmf_duplicate')
@@ -4460,7 +4458,6 @@ GROUP BY
             Dictionary<string, int> ingredientCountsForPlatform = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
                         Dictionary<string, int> ingredientLosCountsForPlatform = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, int> ingredientDuplicateCountsForPlatform = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            Dictionary<string, int> ingredientDuplicateLosCountsForPlatform = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
             using (SqlCommand command = CmfPlatformCatalog.CreateReadCommand(sql, connection))
             using (SqlDataReader reader = command.ExecuteReader())
@@ -4498,14 +4495,9 @@ GROUP BY
                     ingredientLosCountsForPlatform.TryGetValue(ingredient, out existingLosCount);
                     ingredientLosCountsForPlatform[ingredient] = existingLosCount + losCount;
 
-                    int duplicateLosCount = Math.Max(0, Math.Min(duplicateCount, ReadInt(reader, 4)));
                     int existingDuplicateCount;
                     ingredientDuplicateCountsForPlatform.TryGetValue(ingredient, out existingDuplicateCount);
                     ingredientDuplicateCountsForPlatform[ingredient] = existingDuplicateCount + duplicateCount;
-
-                    int existingDuplicateLosCount;
-                    ingredientDuplicateLosCountsForPlatform.TryGetValue(ingredient, out existingDuplicateLosCount);
-                    ingredientDuplicateLosCountsForPlatform[ingredient] = existingDuplicateLosCount + duplicateLosCount;
 
                     int existingTotal;
                     ingredientTotals.TryGetValue(ingredient, out existingTotal);
@@ -4516,7 +4508,6 @@ GROUP BY
             platformIngredientCounts.Add(ingredientCountsForPlatform);
             platformIngredientLosCounts.Add(ingredientLosCountsForPlatform);
             platformIngredientDuplicateCounts.Add(ingredientDuplicateCountsForPlatform);
-            platformIngredientDuplicateLosCounts.Add(ingredientDuplicateLosCountsForPlatform);
         }
 
         List<HomeDashboardHeatmapRow> heatmapRows = new List<HomeDashboardHeatmapRow>();
@@ -4552,10 +4543,8 @@ GROUP BY
                 Dictionary<string, int> platformDuplicateCounts = platformIngredientDuplicateCounts[platformIndex];
                 int duplicateValue = platformDuplicateCounts.TryGetValue(ingredient, out duplicateValue) ? duplicateValue : 0;
                 row.DuplicateValues.Add(duplicateValue);
-
-                Dictionary<string, int> platformDuplicateLosCounts = platformIngredientDuplicateLosCounts[platformIndex];
-                int duplicateLosValue = platformDuplicateLosCounts.TryGetValue(ingredient, out duplicateLosValue) ? duplicateLosValue : 0;
-                row.DuplicateStatusBreakdowns.Add(BuildHeatmapOpenUniqueTooltip(duplicateValue, duplicateLosValue, true));
+                row.DuplicateStatusBreakdowns.Add(duplicateValue <= 0 ? "No issues"
+                    : "Open Duplicates: " + duplicateValue.ToString(CultureInfo.InvariantCulture));
             }
 
             heatmapRows.Add(row);
@@ -4565,7 +4554,7 @@ GROUP BY
         snapshot.ComponentRiskHeatmap = heatmapRows;
     }
 
-    private static string BuildHeatmapOpenUniqueTooltip(int openUniqueCount, int losCount, bool duplicates = false)
+    private static string BuildHeatmapOpenUniqueTooltip(int openUniqueCount, int losCount)
     {
         if (openUniqueCount <= 0)
         {
@@ -4582,7 +4571,7 @@ GROUP BY
             normalizedLos = openUniqueCount;
         }
 
-        return (duplicates ? "Open Duplicates: " : "Open Unique: ") + openUniqueCount.ToString(CultureInfo.InvariantCulture)
+        return "Open Unique: " + openUniqueCount.ToString(CultureInfo.InvariantCulture)
             + "\nLOS: " + normalizedLos.ToString(CultureInfo.InvariantCulture);
     }
 
@@ -4996,7 +4985,6 @@ SELECT
     SUM(CASE WHEN status = 'open' AND cmf_request NOT IN ('cmf_duplicate','cmf_reject') THEN 1 ELSE 0 END) AS OpenUniqueCount,
     SUM(CASE WHEN status = 'open' AND cmf_request NOT IN ('cmf_duplicate','cmf_reject') AND los = 'Yes' THEN 1 ELSE 0 END) AS OpenUniqueLosCount,
     SUM(CASE WHEN status = 'open' AND cmf_request = 'cmf_duplicate' THEN 1 ELSE 0 END) AS OpenDuplicateCount,
-    SUM(CASE WHEN status = 'open' AND cmf_request = 'cmf_duplicate' AND los = 'Yes' THEN 1 ELSE 0 END) AS OpenDuplicateLosCount,
     SUM(CASE WHEN status IN ('implemented','verified','future') AND cmf_request = 'cmf_ok' THEN 1 ELSE 0 END) AS ImplementedUniqueCount,
     SUM(CASE WHEN status IN ('implemented','verified','future') AND cmf_request = 'cmf_duplicate' THEN 1 ELSE 0 END) AS ImplementedDuplicateCount
 FROM " + componentSourceSql + @"
@@ -5024,14 +5012,13 @@ ORDER BY Component, Driver", con))
                         continue;
                     }
 
-                    int[] counts = new int[6]
+                    int[] counts = new int[5]
                     {
                         ReadInt(reader, 2),
                         ReadInt(reader, 3),
                         ReadInt(reader, 4),
                         ReadInt(reader, 5),
-                        ReadInt(reader, 6),
-                        ReadInt(reader, 7)
+                        ReadInt(reader, 6)
                     };
 
                     Dictionary<string, int[]> perDriver;
@@ -5046,7 +5033,7 @@ ORDER BY Component, Driver", con))
                     int[] totalCounts;
                     if (!totalsByDriver.TryGetValue(driver, out totalCounts))
                     {
-                        totalCounts = new int[6];
+                        totalCounts = new int[5];
                         totalsByDriver[driver] = totalCounts;
                     }
 
@@ -5072,14 +5059,14 @@ ORDER BY Component, Driver", con))
                         int[] counts;
                         if (!perDriver.TryGetValue(driver, out counts))
                         {
-                            counts = new int[6];
+                            counts = new int[5];
                         }
 
                         row.Add(
                             counts[0].ToString(CultureInfo.InvariantCulture) + "(" + counts[1].ToString(CultureInfo.InvariantCulture) + ")+" +
-                            counts[2].ToString(CultureInfo.InvariantCulture) + "(" + counts[3].ToString(CultureInfo.InvariantCulture) + ")");
+                            counts[2].ToString(CultureInfo.InvariantCulture));
                         row.Add(
-                            counts[4].ToString(CultureInfo.InvariantCulture) + "+" + counts[5].ToString(CultureInfo.InvariantCulture));
+                            counts[3].ToString(CultureInfo.InvariantCulture) + "+" + counts[4].ToString(CultureInfo.InvariantCulture));
                     }
 
                     snapshot.ComponentSummary.Rows.Add(row);
@@ -5095,14 +5082,14 @@ ORDER BY Component, Driver", con))
                         int[] counts;
                         if (!totalsByDriver.TryGetValue(driver, out counts))
                         {
-                            counts = new int[6];
+                            counts = new int[5];
                         }
 
                         totalRow.Add(
                             counts[0].ToString(CultureInfo.InvariantCulture) + "(" + counts[1].ToString(CultureInfo.InvariantCulture) + ")+" +
-                            counts[2].ToString(CultureInfo.InvariantCulture) + "(" + counts[3].ToString(CultureInfo.InvariantCulture) + ")");
+                            counts[2].ToString(CultureInfo.InvariantCulture));
                         totalRow.Add(
-                            counts[4].ToString(CultureInfo.InvariantCulture) + "+" + counts[5].ToString(CultureInfo.InvariantCulture));
+                            counts[3].ToString(CultureInfo.InvariantCulture) + "+" + counts[4].ToString(CultureInfo.InvariantCulture));
                     }
 
                     snapshot.ComponentSummary.Rows.Add(totalRow);
@@ -5715,7 +5702,7 @@ ORDER BY LTRIM(RTRIM(drivers))", con))
         for (int index = 0; index < drivers.Count; index++)
         {
             query.Append(", SUM(CASE WHEN drivers = @driver").Append(index).Append(" AND status = 'open' AND cmf_request NOT IN ('cmf_duplicate','cmf_reject') THEN 1 ELSE 0 END) AS OpenCount").Append(index);
-            query.Append(", SUM(CASE WHEN drivers = @driver").Append(index).Append(" AND status = 'open' AND los = 'Yes' THEN 1 ELSE 0 END) AS LosCount").Append(index);
+            query.Append(", SUM(CASE WHEN drivers = @driver").Append(index).Append(" AND status = 'open' AND los = 'Yes' AND cmf_request NOT IN ('cmf_duplicate','cmf_reject') THEN 1 ELSE 0 END) AS LosCount").Append(index);
             query.Append(", SUM(CASE WHEN drivers = @driver").Append(index).Append(" AND status = 'open' AND cmf_request = 'cmf_duplicate' THEN 1 ELSE 0 END) AS DuplicateCount").Append(index);
             query.Append(", SUM(CASE WHEN drivers = @driver").Append(index).Append(" AND status IN ('implemented','verified','future') AND cmf_request = 'cmf_ok' THEN 1 ELSE 0 END) AS ImplementedCount").Append(index);
         }
@@ -13370,7 +13357,7 @@ AND " + GetDashboardDateFilter().BuildPendingPredicate("pending_age_src");
                     string safeColumnName = driver.Replace(" ", "_").Replace("-", "_");
                     driverColumns[driver] = safeColumnName;
 
-                    losCaseStatements += ", SUM(CASE WHEN A.drivers = '" + driver + "' AND A.los = 'Yes' AND A.status IN ('open') THEN 1 ELSE 0 END) AS [" + safeColumnName + "_LOS], " +
+                    losCaseStatements += ", SUM(CASE WHEN A.drivers = '" + driver + "' AND A.los = 'Yes' AND A.cmf_request NOT IN ('cmf_duplicate','cmf_reject') AND A.status IN ('open') THEN 1 ELSE 0 END) AS [" + safeColumnName + "_LOS], " +
                         "SUM(CASE WHEN A.drivers = '" + driver + "' AND A.cmf_request = 'cmf_duplicate' AND A.status IN ('open') THEN 1 ELSE 0 END) AS [" + safeColumnName + "_Duplicates]";
 
                     Driver_name = safeColumnName + "_LOS";
@@ -13458,7 +13445,7 @@ AND " + GetDashboardDateFilter().BuildPendingPredicate("pending_age_src");
                     string safeColumnName = driver.Replace(" ", "_").Replace("-", "_");
                     driverColumns[driver] = safeColumnName;
 
-                    losCaseStatements += ", SUM(CASE WHEN A.drivers = '" + driver + "' AND A.los = 'Yes' AND A.status IN ('open') THEN 1 ELSE 0 END) AS [" + safeColumnName + "_LOS], " +
+                    losCaseStatements += ", SUM(CASE WHEN A.drivers = '" + driver + "' AND A.los = 'Yes' AND A.cmf_request NOT IN ('cmf_duplicate','cmf_reject') AND A.status IN ('open') THEN 1 ELSE 0 END) AS [" + safeColumnName + "_LOS], " +
                         "SUM(CASE WHEN A.drivers = '" + driver + "' AND A.cmf_request = 'cmf_duplicate' AND A.status IN ('open') THEN 1 ELSE 0 END) AS [" + safeColumnName + "_Duplicates]";
 
                     Driver_name = safeColumnName + "_LOS";

@@ -11957,6 +11957,33 @@ td:nth-child(odd), th:nth-child(odd) {
         display: flex;
     }
 
+    html:has(#cmfPulseDrawer.show),
+    body:has(#cmfPulseDrawer.show) {
+        overflow: hidden !important;
+        overscroll-behavior: none;
+    }
+
+    html:has(#cmfPulseDrawer.show) {
+        scrollbar-gutter: stable;
+    }
+
+    #cmfPulseDrawer,
+    #cmfPulseDrawerBg {
+        overscroll-behavior: none;
+    }
+
+    #cmfPulseDrawerBg {
+        touch-action: none;
+    }
+
+    #cmfPulseDrawer .cmf-pulse-messages,
+    #cmfPulseDrawer .cmf-pulse-platform-area,
+    #cmfPulseDrawer .cmf-pulse-template-bar,
+    #cmfPulseDrawer .cmf-pulse-template-guide-body,
+    #cmfPulseDrawer .cmf-pulse-input {
+        overscroll-behavior: contain;
+    }
+
     body:has(#cmfPulseDrawer.show) .cmf-dashboard-chart-tooltip {
         display: none !important;
         pointer-events: none !important;
@@ -22668,7 +22695,6 @@ td:nth-child(odd), th:nth-child(odd) {
             for (var r = 0; r < rows.length; r++) {
                 var row = rows[r] || {};
                 var statusBreakdowns = row.StatusBreakdowns || [];
-                var duplicateStatusBreakdowns = row.DuplicateStatusBreakdowns || [];
                 var ingredientLabel = String(row.Ingredient || 'Unassigned');
                 html += '<div class="overall-heatmap-ingredient">' + escapeHtml(ingredientLabel) + '</div>';
 
@@ -22677,10 +22703,8 @@ td:nth-child(odd), th:nth-child(odd) {
                     var platformLabel = String(platforms[sourceIndex] || '');
                     var normalizedValue = selectedHeatmapValue(row, sourceIndex);
                     var uniqueTooltip = String(statusBreakdowns[sourceIndex] || '');
-                    var duplicateTooltip = String(duplicateStatusBreakdowns[sourceIndex] || '');
-                    var statusTooltip = showUnique && !showDuplicates ? uniqueTooltip : (!showUnique && showDuplicates ? duplicateTooltip : '');
-                    var losCount = Math.min(normalizedValue, (showUnique ? parseOverallHeatmapLosCount(uniqueTooltip) : 0)
-                        + (showDuplicates ? parseOverallHeatmapLosCount(duplicateTooltip) : 0));
+                    var statusTooltip = showUnique && !showDuplicates ? uniqueTooltip : '';
+                    var losCount = Math.min(normalizedValue, showUnique ? parseOverallHeatmapLosCount(uniqueTooltip) : 0);
                     var colorBasisValue = applyLosSubtraction ? (normalizedValue - losCount) : normalizedValue;
                     if (isNaN(colorBasisValue) || colorBasisValue < 0) {
                         colorBasisValue = 0;
@@ -22693,7 +22717,7 @@ td:nth-child(odd), th:nth-child(odd) {
                     var isClickable = normalizedValue > 0 && !!platformLabel;
                     var tooltipText = statusTooltip || (normalizedValue > 0
                         ? (showUnique && showDuplicates ? 'Open Issues: ' : (showDuplicates ? 'Open Duplicates: ' : 'Open Unique: '))
-                            + String(normalizedValue) + '\nLOS: ' + String(losCount)
+                            + String(normalizedValue) + (showUnique ? '\n' + (showDuplicates ? 'Unique LOS: ' : 'LOS: ') + String(losCount) : '')
                         : 'No issues');
 
                     var extraAttrs = ' title="' + escapeHtml(tooltipText) + '" aria-label="' + escapeHtml(tooltipText) + '"';
@@ -24359,46 +24383,15 @@ td:nth-child(odd), th:nth-child(odd) {
 
             function formatComponentOpenMetricDisplay(rawValue) {
                 var text = String(rawValue == null ? '' : rawValue).trim();
-                var match = text.match(/^(\d+)\((\d+)\)\+(\d+)\((\d+)\)$/);
+                var match = text.match(/^(\d+)(?:\((\d+)\))?\+(\d+)$/);
                 if (!match) {
                     return text;
                 }
-
-                function formatOpenToken(baseValue, losValue) {
-                    if (losValue === 0) {
-                        return String(baseValue);
-                    }
-                    return String(baseValue) + '(' + String(losValue) + ')';
-                }
-
-                var x = parseIntegerOrZero(match[1]);
-                var y = parseIntegerOrZero(match[2]);
-                var z = parseIntegerOrZero(match[3]);
-                var w = parseIntegerOrZero(match[4]);
-                var leftToken = formatOpenToken(x, y);
-                var rightToken = formatOpenToken(z, w);
-
-                // X(Y)+0(0) -> X(Y)
-                if (z === 0 && w === 0) {
-                    return leftToken;
-                }
-
-                // X(Y)+Z(0) -> X(Y)+Z
-                if (w === 0) {
-                    return leftToken + '+' + String(z);
-                }
-
-                // 0(X)+Z(Y) -> 0(X)+Z(Y)
-                if (x === 0) {
-                    return leftToken + '+' + rightToken;
-                }
-
-                // X(0)+Z(Y) -> X+Z(Y)
-                if (y === 0) {
-                    return String(x) + '+' + rightToken;
-                }
-
-                return leftToken + '+' + rightToken;
+                var unique = parseIntegerOrZero(match[1]);
+                var uniqueLos = parseIntegerOrZero(match[2]);
+                var duplicates = parseIntegerOrZero(match[3]);
+                var leftToken = String(unique) + (uniqueLos === 0 ? '' : '(' + String(uniqueLos) + ')');
+                return duplicates === 0 ? leftToken : leftToken + '+' + String(duplicates);
             }
 
             function formatComponentImplMetricDisplay(rawValue) {
@@ -24463,27 +24456,6 @@ td:nth-child(odd), th:nth-child(odd) {
                 return isNaN(parsed) ? 0 : parsed;
             }
 
-            function parseComponentOpenMetricParts(rawValue) {
-                var text = String(rawValue == null ? '' : rawValue).trim();
-                var strictMatch = text.match(/^(\d+)\((\d+)\)\+(\d+)\((\d+)\)$/);
-                if (strictMatch) {
-                    return [
-                        parseIntegerOrZero(strictMatch[1]),
-                        parseIntegerOrZero(strictMatch[2]),
-                        parseIntegerOrZero(strictMatch[3]),
-                        parseIntegerOrZero(strictMatch[4])
-                    ];
-                }
-
-                var tokens = text.match(/\d+/g) || [];
-                return [
-                    parseIntegerOrZero(tokens[0]),
-                    parseIntegerOrZero(tokens[1]),
-                    parseIntegerOrZero(tokens[2]),
-                    parseIntegerOrZero(tokens[3])
-                ];
-            }
-
             function parseComponentImplMetricParts(rawValue) {
                 var text = String(rawValue == null ? '' : rawValue).trim();
                 var strictMatch = text.match(/^(\d+)\+(\d+)$/);
@@ -24499,10 +24471,6 @@ td:nth-child(odd), th:nth-child(odd) {
                     parseIntegerOrZero(tokens[0]),
                     parseIntegerOrZero(tokens[1])
                 ];
-            }
-
-            function formatComponentOpenMetric(parts) {
-                return String(parts[0]) + '(' + String(parts[1]) + ')+' + String(parts[2]) + '(' + String(parts[3]) + ')';
             }
 
             function formatComponentImplMetric(parts) {
